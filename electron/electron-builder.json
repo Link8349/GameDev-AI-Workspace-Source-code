@@ -1,0 +1,38 @@
+{
+  "appId": "com.gamedevai.workspace",
+  "productName": "GameDev AI Workspace",
+  "asar": true,
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "!dist/downloads/**/*",
+    "dist-electron/**/*",
+    "package.json",
+    "!node_modules/**/*"
+  ],
+  "win": {
+    "icon": "electron/assets/icon.ico",
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      },
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "portable": {
+    "artifactName": "GameDev-AI-Workspace-Portable-${version}.exe"
+  },
+  "nsis": {
+    "artifactName": "GameDev-AI-Workspace-Setup-${version}.exe",
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  }
+}

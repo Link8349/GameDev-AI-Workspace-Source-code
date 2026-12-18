@@ -1,0 +1,170 @@
+# API & IPC Contracts (Source-Generated)
+
+## Express REST Routes (67 routes in `server.ts`)
+- `GET /api/health`
+- `GET /api/download-windows-package`
+- `GET /api/team/stream`
+- `GET /api/team/workspace/:projectId`
+- `POST /api/team/teams`
+- `PATCH /api/team/hosting`
+- `POST /api/team/members`
+- `PATCH /api/team/members`
+- `DELETE /api/team/members`
+- `POST /api/team/claims`
+- `POST /api/team/knowledge`
+- `POST /api/team/knowledge/pin`
+- `DELETE /api/team/knowledge`
+- `POST /api/team/sync`
+- `GET /api/execution/workspace/:projectId`
+- `POST /api/execution/mode`
+- `POST /api/execution/tasks`
+- `POST /api/execution/tasks/approve`
+- `POST /api/execution/tasks/execute`
+- `POST /api/execution/tasks/revalidate`
+- `POST /api/execution/tasks/rollback`
+- `POST /api/execution/tasks/replay`
+- `POST /api/execution/tasks/cancel`
+- `GET /api/execution/providers`
+- `POST /api/execution/provider`
+- `GET /api/execution/worktrees/:projectId`
+- `POST /api/execution/worktrees`
+- `DELETE /api/execution/worktrees`
+- `GET /api/execution/orca/diagnostics`
+- `POST /api/execution/orca/test`
+- `POST /api/execution/orca/open`
+- `POST /api/execution/tasks/:taskId/switch-provider`
+- `POST /api/execution/tasks/:taskId/external-changes`
+- `GET /api/art-direction/:projectId`
+- `POST /api/art-direction/bible/draft`
+- `POST /api/art-direction/bible/approve`
+- `POST /api/art-direction/references`
+- `POST /api/art-direction/references/approve`
+- `POST /api/art-direction/characters`
+- `POST /api/art-direction/profiles`
+- `POST /api/art-direction/recipes`
+- `POST /api/art-direction/contracts/compile`
+- `POST /api/art-direction/contracts/approve`
+- `GET /api/animation/:projectId`
+- `GET /api/animation/:projectId/lineage/:assetVersionId`
+- `POST /api/animation/projects`
+- `POST /api/animation/tasks`
+- `POST /api/animation/jobs/approve`
+- `POST /api/animation/jobs/cancel`
+- `POST /api/animation/versions/replay`
+- `POST /api/animation/versions/frame-revision`
+- `POST /api/animation/skeletal/revisions`
+- `POST /api/animation/character3d/revisions`
+- `POST /api/animation/character3d/retarget`
+- `POST /api/animation/versions/validate`
+- `POST /api/animation/versions/review`
+- `POST /api/animation/unity/plan`
+- `POST /api/animation/unity/approve`
+- `POST /api/animation/unity/rollback`
+- `POST /api/animation/budget`
+- `GET /api/tokens/workspace/:projectId`
+- `POST /api/tokens/benchmark/run`
+- `POST /api/tokens/benchmark/compare`
+- `POST /api/tokens/context/preview`
+- `POST /api/tokens/budget`
+- `POST /api/tokens/export`
+- `GET *`
+
+## Electron IPC Channels (98 channels in `electron/main/ipcHandlers.ts`)
+- `workspace:runtime-info`
+- `projects:list`
+- `projects:register`
+- `projects:remove`
+- `projects:refresh`
+- `projects:pick-directory`
+- `projects:open-explorer`
+- `fs:tree`
+- `fs:read`
+- `fs:save`
+- `fs:create`
+- `fs:delete`
+- `fs:rename`
+- `fs:search`
+- `agent:status`
+- `agent:set-model`
+- `conversations:list`
+- `conversations:create`
+- `conversations:messages`
+- `agent:send`
+- `agent:cancel`
+- `approvals:list`
+- `approvals:decide-operation`
+- `approvals:decide-batch`
+- `git:state`
+- `git:init`
+- `git:commit`
+- `git:create-branch`
+- `git:checkout-branch`
+- `git:revert-commit`
+- `history:logs`
+- `history:snapshots`
+- `history:checkpoints`
+- `history:restore-snapshot`
+- `history:restore-task`
+- `team:workspace`
+- `team:create`
+- `team:update-hosting`
+- `team:add-member`
+- `team:update-member`
+- `team:remove-member`
+- `team:set-claim`
+- `team:create-knowledge`
+- `team:toggle-pin-knowledge`
+- `team:delete-knowledge`
+- `team:sync`
+- `execution:workspace`
+- `execution:set-mode`
+- `execution:create-task`
+- `execution:approve-plan`
+- `execution:execute-task`
+- `execution:revalidate-task`
+- `execution:rollback-task`
+- `execution:replay-task`
+- `execution:cancel-task`
+- `execution:providers`
+- `execution:set-default-provider`
+- `execution:worktrees-list`
+- `execution:worktrees-create`
+- `execution:worktrees-remove`
+- `execution:orca-diagnostics`
+- `execution:orca-test-connection`
+- `execution:orca-open`
+- `execution:switch-provider`
+- `execution:detect-external-changes`
+- `art:workspace`
+- `art:save-bible-draft`
+- `art:approve-bible-version`
+- `art:create-reference`
+- `art:approve-reference`
+- `art:upsert-character`
+- `art:upsert-profile`
+- `art:save-recipe`
+- `art:compile-contract`
+- `art:approve-contract`
+- `animation:workspace`
+- `animation:create-project`
+- `animation:create-task`
+- `animation:approve-job`
+- `animation:cancel-job`
+- `animation:replay-processing`
+- `animation:frame-revision`
+- `animation:skeletal-revision`
+- `animation:character3d-revision`
+- `animation:character3d-retarget`
+- `animation:validate-consistency`
+- `animation:review-version`
+- `animation:plan-unity-import`
+- `animation:approve-unity-import`
+- `animation:rollback-unity-import`
+- `animation:lineage`
+- `animation:update-budget`
+- `tokens:workspace`
+- `tokens:run-benchmark`
+- `tokens:compare-runs`
+- `tokens:preview-context`
+- `tokens:update-budget`
+- `tokens:export-report`

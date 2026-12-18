@@ -1,0 +1,53 @@
+{
+  "name": "gamedev-ai-workspace",
+  "private": true,
+  "version": "1.2.0",
+  "description": "Local-first Windows desktop IDE connecting Gemini CLI to Unity and Unreal Engine projects with Multi-Agent Team Collaboration and Deterministic Agent Execution.",
+  "author": "GameDev AI Workspace",
+  "type": "module",
+  "main": "dist-electron/main/index.cjs",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
+    "build": "node scripts/build-windows-zip.mjs && vite build",
+    "build:zip": "node scripts/build-windows-zip.mjs",
+    "build:electron": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron.mjs",
+    "gen:dev-context": "node scripts/generate-dev-context.mjs",
+    "package:win": "npm run build && npm run build:electron && electron-builder --config electron/electron-builder.json --win --x64",
+    "package:win:portable": "npm run build && npm run build:electron && electron-builder --config electron/electron-builder.json --win portable --x64",
+    "test": "tsx --test tests/*.test.ts",
+    "preview": "vite preview",
+    "clean": "rm -rf dist dist-electron release server.js",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "@monaco-editor/react": "^4.7.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/diff": "^7.0.2",
+    "@vitejs/plugin-react": "^6.1.1",
+    "diff": "^9.0.0",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "lucide-react": "^0.546.0",
+    "monaco-editor": "^0.58.0",
+    "motion": "^12.23.24",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  }
+}

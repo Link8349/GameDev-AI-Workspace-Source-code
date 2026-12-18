@@ -1,0 +1,1045 @@
+import crypto from 'node:crypto';
+import type { IpcMain, BrowserWindow, Dialog, Shell } from 'electron';
+import {
+  AddTeamMemberSchema,
+  ApproveArtBibleVersionSchema,
+  ApproveAssetContractSchema,
+  ApproveAnimationJobSchema,
+  ApproveExecutionPlanSchema,
+  ApproveReferenceAssetSchema,
+  ApproveUnityImportSchema,
+  CancelAnimationJobSchema,
+  CancelExecutionTaskSchema,
+  CompileAssetContractSchema,
+  CreateAnimationProjectSchema,
+  CreateAnimationTaskSchema,
+  CreateExecutionTaskSchema,
+  CreateFileSchema,
+  CreateFrameRevisionSchema,
+  CreateKnowledgeSchema,
+  CreateReferenceAssetSchema,
+  CreateTeamSchema,
+  CreateWorktreeSchema,
+  DecisionSchema,
+  DetectExternalChangesSchema,
+  EditCharacter3DClipRevisionSchema,
+  EditSkeletalClipRevisionSchema,
+  ExecuteExecutionTaskSchema,
+  GitCheckoutBranchSchema,
+  GitCommitSchema,
+  GitCreateBranchSchema,
+  GitRevertSchema,
+  KnowledgeActionSchema,
+  PlanUnityImportSchema,
+  ProjectIdSchema,
+  ReadFileSchema,
+  RegisterProjectSchema,
+  RemoveTeamMemberSchema,
+  RemoveWorktreeSchema,
+  RenameFileSchema,
+  ReplayAnimationProcessingSchema,
+  ReplayExecutionTaskSchema,
+  RestoreSnapshotSchema,
+  RestoreTaskSchema,
+  RetargetCharacter3DClipSchema,
+  RevalidateExecutionTaskSchema,
+  ReviewAnimationVersionSchema,
+  RollbackExecutionTaskSchema,
+  RollbackUnityImportSchema,
+  RunTeamSyncSchema,
+  RunVisualConsistencySchema,
+  SaveArtBibleDraftSchema,
+  SaveAssetRecipeSchema,
+  SaveFileSchema,
+  SearchFilesSchema,
+  SendMessageSchema,
+  SetDefaultExecutionProviderSchema,
+  SetExecutionModeSchema,
+  SetFileClaimSchema,
+  CompareTokenBenchmarkSchema,
+  ExportTokenBenchmarkReportSchema,
+  PreviewContextEngineeringSchema,
+  RunTokenBenchmarkSchema,
+  SwitchTaskProviderSchema,
+  UpdateAnimationBudgetSchema,
+  UpdateTeamHostingSchema,
+  UpdateTeamMemberSchema,
+  UpdateTokenBudgetPolicySchema,
+  UpsertArtDirectionProfileSchema,
+  UpsertCharacterProfileSchema,
+} from '../../shared/ipcSchemas';
+import type { ApprovalBatch, ChatMessage, Conversation } from '../../shared/types';
+import { buildEngineeredContext, updateConversationSummaryIncrementally } from '../../backend/tokens/contextEngineering';
+import { evaluateModelGateAndRoute } from '../../backend/tokens/orchestrationOptimizer';
+import type { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
+import type { GeminiAgentAdapter } from '../../backend/agent/geminiAdapter';
+import type { AnimationStudioService } from '../../backend/animation/animationStudioService';
+import type { ArtDirectionService } from '../../backend/art/artDirectionService';
+import type { WorkspaceDatabase } from '../../backend/database/sqliteDatabase';
+import type { DeterministicExecutionController } from '../../backend/execution/executionController';
+import type { ProjectFileService } from '../../backend/filesystem/fileService';
+import type { GitService } from '../../backend/git/gitService';
+import type { RecoveryService } from '../../backend/history/recoveryService';
+import type { PermissionManager } from '../../backend/permissions/permissionManager';
+import type { ProjectService } from '../../backend/projects/projectService';
+import type { TeamCollaborationService } from '../../backend/team/teamService';
+
+export interface MainServices {
+  db: WorkspaceDatabase;
+  projectService: ProjectService;
+  fileService: ProjectFileService;
+  gitService: GitService;
+  permissionManager: PermissionManager;
+  recoveryService: RecoveryService;
+  geminiAdapter: GeminiAgentAdapter;
+  teamService: TeamCollaborationService;
+  executionController: DeterministicExecutionController;
+  artDirectionService: ArtDirectionService;
+  animationStudioService: AnimationStudioService;
+  tokenEfficiencyService: TokenEfficiencyService;
+  appVersion: string;
+  getWindow: () => BrowserWindow | null;
+  dialog: Dialog;
+  shell: Shell;
+}
+
+/**
+ * Registers all Zod-validated IPC handlers on Electron's main process.
+ * No raw fs/child_process access is ever exposed to the renderer.
+ */
+export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainServices): void {
+  const {
+    db,
+    projectService,
+    fileService,
+    gitService,
+    permissionManager,
+    recoveryService,
+    geminiAdapter,
+    teamService,
+    executionController,
+    artDirectionService,
+    animationStudioService,
+    tokenEfficiencyService,
+    appVersion,
+    getWindow,
+    dialog,
+    shell,
+  } = services;
+
+  geminiAdapter.on('stream', (event) => {
+    const win = getWindow();
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('workspace:agent-stream', event);
+    }
+  });
+
+  ipcMain.handle('workspace:runtime-info', async () => ({
+    runtime: 'electron-desktop' as const,
+    platform: process.platform,
+    appVersion,
+  }));
+
+  // --- Projects ---
+  ipcMain.handle('projects:list', async () => projectService.listProjects());
+
+  ipcMain.handle('projects:register', async (_ev, rawInput) => {
+    const input = RegisterProjectSchema.parse(rawInput);
+    const project = await projectService.registerProject(input);
+    recoveryService.logActivity({
+      projectId: project.id,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Registered ${project.engineType.toUpperCase()} project "${project.name}"`,
+      result: 'success',
+    });
+    return project;
+  });
+
+  ipcMain.handle('projects:remove', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    projectService.removeProject(projectId);
+  });
+
+  ipcMain.handle('projects:refresh', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return projectService.refreshProject(projectId);
+  });
+
+  ipcMain.handle('projects:pick-directory', async () => {
+    const win = getWindow();
+    const options = {
+      title: 'Select Unity or Unreal Project Directory',
+      properties: ['openDirectory'] as Array<'openDirectory'>,
+    };
+    const res = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle('projects:open-explorer', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const errMsg = await shell.openPath(project.rootPath);
+    return { opened: !errMsg, message: errMsg || `Opened ${project.rootPath}` };
+  });
+
+  // --- Filesystem ---
+  ipcMain.handle('fs:tree', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const gitState = await gitService.getRepoState(project.rootPath);
+    const gitStatusMap = new Map(gitState.changedFiles.map((f) => [f.relativePath, f.status === 'R' ? 'M' : f.status]));
+    return fileService.scanFileTree(project.rootPath, { gitStatusMap });
+  });
+
+  ipcMain.handle('fs:read', async (_ev, rawInput) => {
+    const { projectId, relativePath } = ReadFileSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    return fileService.readFile(projectId, project.rootPath, relativePath);
+  });
+
+  ipcMain.handle('fs:save', async (_ev, rawInput) => {
+    const { projectId, relativePath, content, expectedSha256 } = SaveFileSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const doc = fileService.writeFile(projectId, project.rootPath, relativePath, content, { expectedSha256 });
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'file_modified',
+      actor: 'user',
+      summary: `Saved ${doc.relativePath}`,
+      targetPath: doc.relativePath,
+      result: 'success',
+    });
+    return doc;
+  });
+
+  ipcMain.handle('fs:create', async (_ev, rawInput) => {
+    const { projectId, relativePath, kind, initialContent } = CreateFileSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const created = fileService.createEntry(project.rootPath, relativePath, kind, initialContent ?? '');
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'file_created',
+      actor: 'user',
+      summary: `Created ${kind} ${created}`,
+      targetPath: created,
+      result: 'success',
+    });
+  });
+
+  ipcMain.handle('fs:delete', async (_ev, rawInput) => {
+    const { projectId, relativePath } = ReadFileSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const deleted = fileService.deleteEntry(project.rootPath, relativePath);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'file_deleted',
+      actor: 'user',
+      summary: `Deleted ${deleted}`,
+      targetPath: deleted,
+      result: 'success',
+    });
+  });
+
+  ipcMain.handle('fs:rename', async (_ev, rawInput) => {
+    const { projectId, oldPath, newPath } = RenameFileSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const res = fileService.renameEntry(project.rootPath, oldPath, newPath);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'file_renamed',
+      actor: 'user',
+      summary: `Renamed ${res.from} -> ${res.to}`,
+      targetPath: res.to,
+      result: 'success',
+    });
+  });
+
+  ipcMain.handle('fs:search', async (_ev, rawInput) => {
+    const { projectId, query } = SearchFilesSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    return fileService.searchInProject(project.rootPath, query);
+  });
+
+  // --- Gemini CLI & Conversations ---
+  ipcMain.handle('agent:status', async () => geminiAdapter.detectInstallation());
+
+  ipcMain.handle('agent:set-model', async (_ev, model: unknown) => {
+    if (typeof model !== 'string' || !model.trim()) {
+      throw new Error('Invalid model identifier');
+    }
+    geminiAdapter.setActiveModel(model.trim());
+    db.setSetting('active_gemini_model', model.trim());
+    return geminiAdapter.detectInstallation();
+  });
+
+  ipcMain.handle('conversations:list', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return db.listConversations(projectId);
+  });
+
+  ipcMain.handle('conversations:create', async (_ev, rawInput: { projectId: string; title?: string }) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    const now = new Date().toISOString();
+    const conv: Conversation = {
+      id: `conv_${crypto.randomUUID()}`,
+      projectId,
+      title: rawInput.title?.trim() || 'New Session',
+      cliSessionId: null,
+      model: db.getSetting('active_gemini_model') || 'gemini-2.5-pro',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.createConversation(conv);
+    return conv;
+  });
+
+  ipcMain.handle('conversations:messages', async (_ev, conversationId: unknown) => {
+    if (typeof conversationId !== 'string' || !conversationId) {
+      throw new Error('Invalid conversation ID');
+    }
+    return db.listMessages(conversationId);
+  });
+
+  ipcMain.handle('agent:send', async (_ev, rawInput) => {
+    const input = SendMessageSchema.parse(rawInput);
+    const project = projectService.getProject(input.projectId);
+    const now = new Date().toISOString();
+
+    const explicitFiles = input.referencedFiles
+      .map((relPath) => fileService.readFile(project.id, project.rootPath, relPath))
+      .filter((doc) => !doc.isBinary)
+      .map((doc) => ({ relativePath: doc.relativePath, content: doc.content }));
+
+    const userMsg: ChatMessage = {
+      id: `msg_${crypto.randomUUID()}`,
+      conversationId: input.conversationId,
+      role: 'user',
+      category: 'discussion',
+      content: input.prompt,
+      referencedFiles: input.referencedFiles,
+      toolEvents: [],
+      createdAt: now,
+    };
+    db.insertMessage(userMsg);
+
+    const recentLogs = db.listActivityLogs(project.id, 6).map((l) => `${l.eventType}: ${l.summary}`);
+    const teamSnapshot = teamService.getOrInitWorkspace(project.id);
+    const relevantKnowledge = tokenEfficiencyService.memoryOpt.retrieveScopedSharedKnowledge({
+      projectId: project.id,
+      entries: teamSnapshot.knowledge,
+      prompt: input.prompt,
+      referencedFiles: input.referencedFiles,
+      limit: 4,
+    });
+    const teamFileClaims = teamSnapshot.members.flatMap((m) =>
+      m.claimedFiles.map((relativePath) => ({
+        relativePath,
+        memberName: m.displayName,
+        agentName: m.agentName,
+      })),
+    );
+
+    const convs = db.listConversations(project.id);
+    const activeConv = convs.find((c) => c.id === input.conversationId);
+    const allMessages = db.listMessages(input.conversationId);
+    const convSummary =
+      allMessages.length >= 4
+        ? updateConversationSummaryIncrementally({
+            repo: tokenEfficiencyService.repo,
+            projectId: project.id,
+            conversationId: input.conversationId,
+            messages: allMessages,
+          })
+        : null;
+
+    const prevHash = tokenEfficiencyService.getLastSessionContextHash(input.conversationId);
+    const engineered = buildEngineeredContext({
+      project,
+      agentRole: project.engineType === 'unity' ? 'unity' : 'coding',
+      taskCategory: input.referencedFiles.length > 1 ? 'multi_file_change' : 'simple_code_edit',
+      userPrompt: input.prompt,
+      explicitFiles,
+      candidateFiles: [],
+      recentTaskSummaries: recentLogs,
+      sharedKnowledge: relevantKnowledge,
+      teamFileClaims,
+      conversationSummary: convSummary?.summary ?? null,
+      executionMode: executionController.getProjectExecutionMode(project.id),
+      resumedSessionId: activeConv?.cliSessionId ?? null,
+      previousContextHash: prevHash,
+    });
+
+    const routing = evaluateModelGateAndRoute({
+      prompt: input.prompt,
+      taskCategory: input.referencedFiles.length > 1 ? 'multi_file_change' : 'simple_code_edit',
+      agentRole: project.engineType === 'unity' ? 'unity' : 'coding',
+      contextTokens: engineered.breakdown.totalEstimatedTokens,
+      preferredModel: input.model,
+    });
+
+    const result = await geminiAdapter.sendTurn({
+      projectId: project.id,
+      projectRoot: project.rootPath,
+      conversationId: input.conversationId,
+      prompt: input.prompt,
+      contextPreamble: engineered.preamble,
+      deltaContextPreamble: engineered.breakdown.deltaModeUsed ? engineered.preamble : null,
+      model: input.model || routing.selectedModel,
+      resumeSessionId: activeConv?.cliSessionId ?? null,
+    });
+
+    if (result.sessionId) {
+      db.updateConversationSession(input.conversationId, result.sessionId);
+      tokenEfficiencyService.setLastSessionContextHash(input.conversationId, engineered.contextHash);
+    }
+
+    tokenEfficiencyService.recordRuntimeInvocation({
+      projectId: project.id,
+      conversationId: input.conversationId,
+      agentRole: project.engineType === 'unity' ? 'unity' : 'coding',
+      taskCategory: input.referencedFiles.length > 1 ? 'multi_file_change' : 'simple_code_edit',
+      provider: 'gemini',
+      model: input.model || routing.selectedModel,
+      promptText: `${engineered.preamble}\n\nUser request:\n${input.prompt}`,
+      outputText: result.fullText,
+      providerUsage: result.usageMetadata,
+      contextChars: engineered.preamble.length,
+      repeatedContextSavedTokens: engineered.breakdown.repeatedContextSavedTokens,
+      toolCallsCount: result.toolCallsCount,
+      latencyMs: result.latencyMs,
+      gateDecision: 'invoke_llm',
+      outcome: 'success',
+      metadata: {
+        deltaModeUsed: engineered.breakdown.deltaModeUsed,
+        routingReason: routing.reason,
+      },
+    });
+
+    const assistantMsg: ChatMessage = {
+      id: `msg_${crypto.randomUUID()}`,
+      conversationId: input.conversationId,
+      role: 'assistant',
+      category: 'analysis',
+      content: result.fullText,
+      referencedFiles: engineered.breakdown.includedFiles,
+      toolEvents: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.insertMessage(assistantMsg);
+    return assistantMsg;
+  });
+
+  ipcMain.handle('agent:cancel', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    geminiAdapter.cancel(projectId);
+  });
+
+  // --- Approvals & Controlled Execution ---
+  ipcMain.handle('approvals:list', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return db.listApprovalBatches(projectId);
+  });
+
+  const applyApprovedOperation = async (operationId: string): Promise<void> => {
+    const record = db.getApprovalOperation(operationId);
+    if (!record) throw new Error(`Unknown approval operation ${operationId}`);
+    const project = projectService.getProject(record.projectId);
+
+    permissionManager.verifyAuthorizedExecution(operationId, {
+      projectId: record.projectId,
+      operationType: record.operationType,
+      targetPath: record.targetPath,
+      secondaryPath: record.secondaryPath,
+      afterContent: record.afterContent,
+    });
+
+    db.updateTaskStatus(record.taskId, 'in_progress');
+    const checkpoint = await gitService.createNonDestructiveCheckpoint(
+      project.id,
+      project.rootPath,
+      record.taskId,
+      [record.targetPath],
+      record.description,
+    );
+    if (checkpoint) {
+      db.insertGitCheckpoint(checkpoint);
+    }
+
+    recoveryService.capturePreChangeSnapshot(
+      project.id,
+      project.rootPath,
+      record.taskId,
+      record.targetPath,
+      record.afterContent,
+    );
+
+    if (record.operationType === 'file_modify' || record.operationType === 'file_create' || record.operationType === 'config_change') {
+      fileService.writeFile(project.id, project.rootPath, record.targetPath, record.afterContent ?? '', {
+        agentModified: true,
+      });
+    } else if (record.operationType === 'file_delete') {
+      fileService.deleteEntry(project.rootPath, record.targetPath);
+    } else if (record.operationType === 'file_rename' && record.secondaryPath) {
+      fileService.renameEntry(project.rootPath, record.targetPath, record.secondaryPath);
+    }
+
+    permissionManager.markApplied(operationId);
+    db.updateTaskStatus(record.taskId, 'completed', new Date().toISOString());
+    recoveryService.logActivity({
+      projectId: project.id,
+      taskId: record.taskId,
+      eventType: 'approval_approved',
+      actor: 'agent',
+      summary: `Applied approved ${record.operationType}: ${record.targetPath}`,
+      targetPath: record.targetPath,
+      result: 'success',
+    });
+    teamService.recordExternalWorkspaceEvent({
+      projectId: project.id,
+      memberName: 'Local Operator',
+      agentName: 'Local Gemini CLI',
+      eventType: 'approval_applied',
+      summary: `Applied approved ${record.operationType} on ${record.targetPath}`,
+      targetPath: record.targetPath,
+      severity: 'success',
+    });
+  };
+
+  ipcMain.handle('approvals:decide-operation', async (_ev, rawInput): Promise<ApprovalBatch> => {
+    const { id, decision } = DecisionSchema.parse(rawInput);
+    const updated = permissionManager.recordDecision(id, decision);
+    if (decision === 'approve') {
+      await applyApprovedOperation(id);
+    } else {
+      recoveryService.logActivity({
+        projectId: updated.projectId,
+        taskId: updated.taskId,
+        eventType: 'approval_rejected',
+        actor: 'user',
+        summary: `Rejected ${updated.operationType} on ${updated.targetPath}`,
+        targetPath: updated.targetPath,
+        result: 'rejected',
+      });
+    }
+    const batches = db.listApprovalBatches(updated.projectId);
+    return batches.find((b) => b.id === updated.batchId)!;
+  });
+
+  ipcMain.handle('approvals:decide-batch', async (_ev, rawInput): Promise<ApprovalBatch> => {
+    const { id, decision } = DecisionSchema.parse(rawInput);
+    // Find batch across registered projects
+    const projects = projectService.listProjects();
+    let targetBatch: ApprovalBatch | undefined;
+    for (const p of projects) {
+      targetBatch = db.listApprovalBatches(p.id).find((b) => b.id === id);
+      if (targetBatch) break;
+    }
+    if (!targetBatch) throw new Error(`Approval batch not found: ${id}`);
+
+    for (const op of targetBatch.operations) {
+      if (op.status !== 'pending') continue;
+      permissionManager.recordDecision(op.id, decision);
+      if (decision === 'approve') {
+        await applyApprovedOperation(op.id);
+      } else {
+        recoveryService.logActivity({
+          projectId: op.projectId,
+          taskId: op.taskId,
+          eventType: 'approval_rejected',
+          actor: 'user',
+          summary: `Rejected ${op.operationType} on ${op.targetPath}`,
+          targetPath: op.targetPath,
+          result: 'rejected',
+        });
+      }
+    }
+    return db.listApprovalBatches(targetBatch.projectId).find((b) => b.id === id)!;
+  });
+
+  // --- Git ---
+  ipcMain.handle('git:state', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    return gitService.getRepoState(project.rootPath);
+  });
+
+  ipcMain.handle('git:init', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    await gitService.initRepository(project.rootPath);
+    await projectService.refreshProject(projectId);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: 'Initialized Git repository',
+      result: 'success',
+    });
+    return gitService.getRepoState(project.rootPath);
+  });
+
+  ipcMain.handle('git:commit', async (_ev, rawInput) => {
+    const { projectId, message, files } = GitCommitSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    await gitService.commitFiles(project.rootPath, message, files);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Git commit: ${message}`,
+      result: 'success',
+    });
+    teamService.recordExternalWorkspaceEvent({
+      projectId,
+      memberName: 'Local Operator',
+      agentName: null,
+      eventType: 'git_commit',
+      summary: `Committed changes: ${message}`,
+      severity: 'success',
+    });
+    return gitService.getRepoState(project.rootPath);
+  });
+
+  ipcMain.handle('git:create-branch', async (_ev, rawInput) => {
+    const { projectId, branchName, checkout } = GitCreateBranchSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    await gitService.createBranch(project.rootPath, branchName, checkout);
+    await projectService.refreshProject(projectId);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Created Git branch "${branchName}"`,
+      result: 'success',
+    });
+    return gitService.getRepoState(project.rootPath);
+  });
+
+  ipcMain.handle('git:checkout-branch', async (_ev, rawInput) => {
+    const { projectId, branchName } = GitCheckoutBranchSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    await gitService.checkoutBranch(project.rootPath, branchName);
+    await projectService.refreshProject(projectId);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Switched to Git branch "${branchName}"`,
+      result: 'success',
+    });
+    return gitService.getRepoState(project.rootPath);
+  });
+
+  ipcMain.handle('git:revert-commit', async (_ev, rawInput) => {
+    const { projectId, commitHash } = GitRevertSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    await gitService.revertCommitSafely(project.rootPath, commitHash);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Safely reverted commit ${commitHash.slice(0, 7)}`,
+      result: 'success',
+    });
+    return gitService.getRepoState(project.rootPath);
+  });
+
+  // --- History & Recovery ---
+  ipcMain.handle('history:logs', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return db.listActivityLogs(projectId);
+  });
+
+  ipcMain.handle('history:snapshots', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return db.listFileSnapshots(projectId);
+  });
+
+  ipcMain.handle('history:checkpoints', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return db.listGitCheckpoints(projectId);
+  });
+
+  ipcMain.handle('history:restore-snapshot', async (_ev, rawInput) => {
+    const { snapshotId } = RestoreSnapshotSchema.parse(rawInput);
+    const snap = db.getFileSnapshot(snapshotId);
+    if (!snap) throw new Error(`Snapshot not found: ${snapshotId}`);
+    const project = projectService.getProject(snap.projectId);
+    return recoveryService.restoreFileSnapshot(project.rootPath, snapshotId);
+  });
+
+  ipcMain.handle('history:restore-task', async (_ev, rawInput) => {
+    const { taskId } = RestoreTaskSchema.parse(rawInput);
+    const projects = projectService.listProjects();
+    for (const project of projects) {
+      const snaps = db.listSnapshotsForTask(taskId);
+      if (snaps.length > 0 && snaps[0].projectId === project.id) {
+        return recoveryService.rollbackTask(project.id, project.rootPath, taskId);
+      }
+    }
+    throw new Error(`No rollback snapshots found for task ${taskId}`);
+  });
+
+  // --- Multi-Agent Team Collaboration ---
+  ipcMain.handle('team:workspace', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    const pendingApprovalPaths = db
+      .listApprovalBatches(projectId)
+      .flatMap((b) => b.operations.filter((o) => o.status === 'pending').map((o) => o.targetPath));
+    return teamService.getOrInitWorkspace(projectId, { pendingApprovalPaths });
+  });
+
+  ipcMain.handle('team:create', async (_ev, rawInput) => {
+    const input = CreateTeamSchema.parse(rawInput);
+    return teamService.createTeam(input);
+  });
+
+  ipcMain.handle('team:update-hosting', async (_ev, rawInput) => {
+    const input = UpdateTeamHostingSchema.parse(rawInput);
+    const team = db.getTeam(input.teamId);
+    const project = team ? db.getProject(team.projectId) : null;
+    return teamService.updateTeamHosting(input, project?.rootPath);
+  });
+
+  ipcMain.handle('team:add-member', async (_ev, rawInput) => {
+    const input = AddTeamMemberSchema.parse(rawInput);
+    return teamService.addMember(input);
+  });
+
+  ipcMain.handle('team:update-member', async (_ev, rawInput) => {
+    const input = UpdateTeamMemberSchema.parse(rawInput);
+    return teamService.updateMember(input);
+  });
+
+  ipcMain.handle('team:remove-member', async (_ev, rawInput) => {
+    const input = RemoveTeamMemberSchema.parse(rawInput);
+    return teamService.removeMember(input.teamId, input.memberId, input.actorMemberId);
+  });
+
+  ipcMain.handle('team:set-claim', async (_ev, rawInput) => {
+    const input = SetFileClaimSchema.parse(rawInput);
+    return teamService.setFileClaim(input);
+  });
+
+  ipcMain.handle('team:create-knowledge', async (_ev, rawInput) => {
+    const input = CreateKnowledgeSchema.parse(rawInput);
+    return teamService.createSharedKnowledge(input);
+  });
+
+  ipcMain.handle('team:toggle-pin-knowledge', async (_ev, rawInput) => {
+    const input = KnowledgeActionSchema.parse(rawInput);
+    return teamService.togglePinKnowledge(input.teamId, input.entryId, input.actorMemberId);
+  });
+
+  ipcMain.handle('team:delete-knowledge', async (_ev, rawInput) => {
+    const input = KnowledgeActionSchema.parse(rawInput);
+    return teamService.deleteSharedKnowledge(input.teamId, input.entryId, input.actorMemberId);
+  });
+
+  ipcMain.handle('team:sync', async (_ev, rawInput) => {
+    const input = RunTeamSyncSchema.parse(rawInput);
+    const project = db.getProject(input.projectId);
+    const pendingApprovalPaths = db
+      .listApprovalBatches(input.projectId)
+      .flatMap((b) => b.operations.filter((o) => o.status === 'pending').map((o) => o.targetPath));
+    return teamService.runSync(input, {
+      projectRoot: project?.rootPath,
+      pendingApprovalPaths,
+    });
+  });
+
+  // --- Deterministic Agent Execution Framework ---
+  ipcMain.handle('execution:workspace', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return executionController.getExecutionWorkspace(projectId);
+  });
+
+  ipcMain.handle('execution:set-mode', async (_ev, rawInput) => {
+    const { projectId, mode } = SetExecutionModeSchema.parse(rawInput);
+    return executionController.setProjectExecutionMode(projectId, mode);
+  });
+
+  ipcMain.handle('execution:create-task', async (_ev, rawInput) => {
+    const input = CreateExecutionTaskSchema.parse(rawInput);
+    return executionController.createAndPlanTask(input);
+  });
+
+  ipcMain.handle('execution:approve-plan', async (_ev, rawInput) => {
+    const input = ApproveExecutionPlanSchema.parse(rawInput);
+    return executionController.approveOrRejectPlan(input);
+  });
+
+  ipcMain.handle('execution:execute-task', async (_ev, rawInput) => {
+    const input = ExecuteExecutionTaskSchema.parse(rawInput);
+    return executionController.executeApprovedTask(input);
+  });
+
+  ipcMain.handle('execution:revalidate-task', async (_ev, rawInput) => {
+    const input = RevalidateExecutionTaskSchema.parse(rawInput);
+    return executionController.revalidateBlockedTask(input);
+  });
+
+  ipcMain.handle('execution:rollback-task', async (_ev, rawInput) => {
+    const input = RollbackExecutionTaskSchema.parse(rawInput);
+    return executionController.rollbackExecutionTask(input);
+  });
+
+  ipcMain.handle('execution:replay-task', async (_ev, rawInput) => {
+    const input = ReplayExecutionTaskSchema.parse(rawInput);
+    return executionController.replayExecutionTask(input);
+  });
+
+  ipcMain.handle('execution:cancel-task', async (_ev, rawInput) => {
+    const input = CancelExecutionTaskSchema.parse(rawInput);
+    return executionController.cancelTask(input);
+  });
+
+  // --- Hybrid Execution Providers & Managed Git Worktrees (Global Phase 1) ---
+  ipcMain.handle('execution:providers', async () => executionController.listExecutionProviders());
+
+  ipcMain.handle('execution:set-default-provider', async (_ev, rawInput) => {
+    const { projectId, providerId } = SetDefaultExecutionProviderSchema.parse(rawInput);
+    return executionController.setDefaultExecutionProvider(projectId, providerId);
+  });
+
+  ipcMain.handle('execution:worktrees-list', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return executionController.listManagedWorktrees(projectId);
+  });
+
+  ipcMain.handle('execution:worktrees-create', async (_ev, rawInput) => {
+    const input = CreateWorktreeSchema.parse(rawInput);
+    return executionController.createManagedWorktree(input);
+  });
+
+  ipcMain.handle('execution:worktrees-remove', async (_ev, rawInput) => {
+    const input = RemoveWorktreeSchema.parse(rawInput);
+    return executionController.removeManagedWorktree(input);
+  });
+
+  // --- Orca CLI Diagnostics, Safe Provider Switching & External Change Detection (Global Phase 2) ---
+  ipcMain.handle('execution:orca-diagnostics', async () => executionController.getOrcaDiagnostics());
+
+  ipcMain.handle('execution:orca-test-connection', async () => executionController.testOrcaConnection());
+
+  ipcMain.handle('execution:orca-open', async () => executionController.openOrcaApp());
+
+  ipcMain.handle('execution:switch-provider', async (_ev, rawInput) => {
+    const input = SwitchTaskProviderSchema.parse(rawInput);
+    return executionController.switchTaskProvider(input);
+  });
+
+  ipcMain.handle('execution:detect-external-changes', async (_ev, rawInput) => {
+    const input = DetectExternalChangesSchema.parse(rawInput);
+    return executionController.detectExternalChanges(input.taskId, input.virtualFiles);
+  });
+
+  // --- Project Art Direction System & Basic Recipe System (Global Phase 3) ---
+  ipcMain.handle('art:workspace', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return artDirectionService.getWorkspace(projectId);
+  });
+
+  ipcMain.handle('art:save-bible-draft', async (_ev, rawInput) => {
+    const input = SaveArtBibleDraftSchema.parse(rawInput);
+    return artDirectionService.saveArtBibleDraft(
+      input as unknown as Parameters<typeof artDirectionService.saveArtBibleDraft>[0],
+    );
+  });
+
+  ipcMain.handle('art:approve-bible-version', async (_ev, rawInput) => {
+    const input = ApproveArtBibleVersionSchema.parse(rawInput);
+    return artDirectionService.approveArtBibleVersion(input);
+  });
+
+  ipcMain.handle('art:create-reference', async (_ev, rawInput) => {
+    const input = CreateReferenceAssetSchema.parse(rawInput);
+    return artDirectionService.createReferenceAsset(input);
+  });
+
+  ipcMain.handle('art:approve-reference', async (_ev, rawInput) => {
+    const input = ApproveReferenceAssetSchema.parse(rawInput);
+    return artDirectionService.approveReferenceAsset(input);
+  });
+
+  ipcMain.handle('art:upsert-character', async (_ev, rawInput) => {
+    const input = UpsertCharacterProfileSchema.parse(rawInput);
+    return artDirectionService.upsertCharacterProfile(input);
+  });
+
+  ipcMain.handle('art:upsert-profile', async (_ev, rawInput) => {
+    const input = UpsertArtDirectionProfileSchema.parse(rawInput);
+    return artDirectionService.upsertArtDirectionProfile(input);
+  });
+
+  ipcMain.handle('art:save-recipe', async (_ev, rawInput) => {
+    const input = SaveAssetRecipeSchema.parse(rawInput);
+    return artDirectionService.saveAssetRecipe(input);
+  });
+
+  ipcMain.handle('art:compile-contract', async (_ev, rawInput) => {
+    const input = CompileAssetContractSchema.parse(rawInput);
+    return artDirectionService.compileAssetContract(input);
+  });
+
+  ipcMain.handle('art:approve-contract', async (_ev, rawInput) => {
+    const input = ApproveAssetContractSchema.parse(rawInput);
+    return artDirectionService.approveAssetContract(input);
+  });
+
+  // --- Animation Art Studio, Visual Consistency Validator, Lineage & Unity 2D Import (Global Phase 4) ---
+  ipcMain.handle('animation:workspace', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return animationStudioService.getWorkspace(projectId);
+  });
+
+  ipcMain.handle('animation:create-project', async (_ev, rawInput) => {
+    const input = CreateAnimationProjectSchema.parse(rawInput);
+    const animationProject = animationStudioService.createAnimationProject(input);
+    return { animationProject, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:create-task', async (_ev, rawInput) => {
+    const input = CreateAnimationTaskSchema.parse(rawInput);
+    const result = animationStudioService.createAnimationTaskAndJob(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:approve-job', async (_ev, rawInput) => {
+    const input = ApproveAnimationJobSchema.parse(rawInput);
+    const result = await animationStudioService.approveAndExecuteJob(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:cancel-job', async (_ev, rawInput) => {
+    const input = CancelAnimationJobSchema.parse(rawInput);
+    const job = await animationStudioService.cancelJob(input);
+    return { job, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:replay-processing', async (_ev, rawInput) => {
+    const input = ReplayAnimationProcessingSchema.parse(rawInput);
+    const result = animationStudioService.replayProcessing(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:frame-revision', async (_ev, rawInput) => {
+    const input = CreateFrameRevisionSchema.parse(rawInput);
+    const result = animationStudioService.createFrameRevision(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:skeletal-revision', async (_ev, rawInput) => {
+    const input = EditSkeletalClipRevisionSchema.parse(rawInput);
+    const result = animationStudioService.createSkeletalClipRevision(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:character3d-revision', async (_ev, rawInput) => {
+    const input = EditCharacter3DClipRevisionSchema.parse(rawInput);
+    const result = animationStudioService.createCharacter3DClipRevision(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:character3d-retarget', async (_ev, rawInput) => {
+    const input = RetargetCharacter3DClipSchema.parse(rawInput);
+    const result = animationStudioService.retargetCharacter3DClip(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:validate-consistency', async (_ev, rawInput) => {
+    const input = RunVisualConsistencySchema.parse(rawInput);
+    const validationRun = animationStudioService.runVisualConsistencyValidation(input);
+    return { validationRun, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:review-version', async (_ev, rawInput) => {
+    const input = ReviewAnimationVersionSchema.parse(rawInput);
+    const version = animationStudioService.reviewAnimationVersion(input);
+    return { version, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:plan-unity-import', async (_ev, rawInput) => {
+    const input = PlanUnityImportSchema.parse(rawInput);
+    const importRecord = animationStudioService.planUnityImport(input);
+    return { importRecord, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:approve-unity-import', async (_ev, rawInput) => {
+    const input = ApproveUnityImportSchema.parse(rawInput);
+    const importRecord = await animationStudioService.approveAndExecuteUnityImport(input);
+    return { importRecord, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:rollback-unity-import', async (_ev, rawInput) => {
+    const input = RollbackUnityImportSchema.parse(rawInput);
+    const result = await animationStudioService.rollbackUnityImport(input);
+    return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  ipcMain.handle('animation:lineage', async (_ev, rawInput) => {
+    const parsed = rawInput as { projectId?: string; assetVersionId?: string };
+    const { projectId } = ProjectIdSchema.parse({ projectId: parsed?.projectId });
+    const assetVersionId = String(parsed?.assetVersionId ?? '').trim();
+    if (!assetVersionId) throw new Error('assetVersionId is required.');
+    return animationStudioService.getAssetLineageManifest(projectId, assetVersionId);
+  });
+
+  ipcMain.handle('animation:update-budget', async (_ev, rawInput) => {
+    const input = UpdateAnimationBudgetSchema.parse(rawInput);
+    const budget = animationStudioService.updateCostBudget(input);
+    return { budget, workspace: animationStudioService.getWorkspace(input.projectId) };
+  });
+
+  // --- Token Efficiency Optimization, Context Engineering & Permanent Benchmark ---
+
+  ipcMain.handle('tokens:workspace', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return tokenEfficiencyService.getWorkspaceSnapshot(projectId);
+  });
+
+  ipcMain.handle('tokens:run-benchmark', async (_ev, rawInput) => {
+    const input = RunTokenBenchmarkSchema.parse(rawInput);
+    return tokenEfficiencyService.runBenchmark(input);
+  });
+
+  ipcMain.handle('tokens:compare-runs', async (_ev, rawInput) => {
+    const input = CompareTokenBenchmarkSchema.parse(rawInput);
+    return tokenEfficiencyService.compareBenchmarkRuns(input.baselineRunId, input.optimizedRunId);
+  });
+
+  ipcMain.handle('tokens:preview-context', async (_ev, rawInput) => {
+    const input = PreviewContextEngineeringSchema.parse(rawInput);
+    const project = projectService.getProject(input.projectId);
+    const teamSnapshot = teamService.getOrInitWorkspace(input.projectId);
+    const explicitFiles = (input.referencedFiles ?? [])
+      .map((rel) => {
+        try {
+          const doc = fileService.readFile(project.id, project.rootPath, rel);
+          return doc.isBinary ? null : { relativePath: doc.relativePath, content: doc.content };
+        } catch {
+          return null;
+        }
+      })
+      .filter((x): x is { relativePath: string; content: string } => x !== null);
+    return tokenEfficiencyService.previewContextEngineering({
+      request: input,
+      project,
+      explicitFiles,
+      candidateFiles: [],
+      sharedKnowledge: teamSnapshot.knowledge,
+    });
+  });
+
+  ipcMain.handle('tokens:update-budget', async (_ev, rawInput) => {
+    const input = UpdateTokenBudgetPolicySchema.parse(rawInput);
+    const policy = tokenEfficiencyService.updateBudgetPolicy(input);
+    return { policy, workspace: tokenEfficiencyService.getWorkspaceSnapshot(input.projectId) };
+  });
+
+  ipcMain.handle('tokens:export-report', async (_ev, rawInput) => {
+    const input = ExportTokenBenchmarkReportSchema.parse(rawInput);
+    return tokenEfficiencyService.exportReport(input.projectId, input.format);
+  });
+}

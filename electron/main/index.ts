@@ -1,0 +1,152 @@
+import path from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { LocalGeminiCliAdapter } from '../../backend/agent/geminiAdapter';
+import { WorkspaceDatabase } from '../../backend/database/sqliteDatabase';
+import { ProjectFileService } from '../../backend/filesystem/fileService';
+import { GitService } from '../../backend/git/gitService';
+import { RecoveryService } from '../../backend/history/recoveryService';
+import { PermissionManager } from '../../backend/permissions/permissionManager';
+import { ProjectService } from '../../backend/projects/projectService';
+import {
+  DeterministicExecutionController,
+  DiskExecutionFileAccessor,
+} from '../../backend/execution/executionController';
+import { NativeGeminiExecutionProvider } from '../../backend/execution/nativeGeminiProvider';
+import { OrcaGeminiExecutionProvider } from '../../backend/execution/orcaCliProvider';
+import { ExecutionProviderRegistry } from '../../backend/execution/providerInterface';
+import { ArtDirectionService } from '../../backend/art/artDirectionService';
+import { AnimationStudioService } from '../../backend/animation/animationStudioService';
+import { TeamCollaborationService } from '../../backend/team/teamService';
+import { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
+import { registerWorkspaceIpcHandlers } from './ipcHandlers';
+
+let mainWindow: BrowserWindow | null = null;
+let database: WorkspaceDatabase | null = null;
+
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 1100,
+    minHeight: 700,
+    backgroundColor: '#0e1116',
+    title: 'GameDev AI Workspace',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  if (devUrl) {
+    win.loadURL(devUrl);
+  } else {
+    win.loadFile(path.resolve(__dirname, '../../dist/index.html'));
+  }
+
+  win.on('closed', () => {
+    mainWindow = null;
+  });
+
+  return win;
+}
+
+app.whenReady().then(() => {
+  const userDataDir = app.getPath('userData');
+  const dbPath = path.join(userDataDir, 'gamedev-ai-workspace.sqlite');
+  const migrationsDir = path.resolve(__dirname, '../migrations');
+
+  database = new WorkspaceDatabase(dbPath, migrationsDir);
+  const gitService = new GitService();
+  const projectService = new ProjectService(database, gitService);
+  const fileService = new ProjectFileService();
+  const permissionManager = new PermissionManager(database);
+  const recoveryService = new RecoveryService(database);
+  const geminiAdapter = new LocalGeminiCliAdapter();
+  const teamService = new TeamCollaborationService(database, gitService);
+  const providerRegistry = new ExecutionProviderRegistry();
+  providerRegistry.register(new NativeGeminiExecutionProvider(geminiAdapter));
+  providerRegistry.register(new OrcaGeminiExecutionProvider({ db: database }));
+  const executionController = new DeterministicExecutionController({
+    db: database,
+    teamService,
+    gitService,
+    recoveryService,
+    providerRegistry,
+    resolver: {
+      resolveAccessor: (projectId: string) => {
+        const project = projectService.getProject(projectId);
+        return new DiskExecutionFileAccessor(project.rootPath);
+      },
+      resolveProjectMeta: (projectId: string) => {
+        const project = projectService.getProject(projectId);
+        return {
+          engineType: project.engineType,
+          engineVersion: project.engineVersion,
+          rootPath: project.rootPath,
+          gitBranch: project.gitBranch,
+        };
+      },
+    },
+  });
+
+  const artDirectionService = new ArtDirectionService({
+    db: database,
+    teamService,
+  });
+
+  const animationStudioService = new AnimationStudioService({
+    db: database,
+    storageBaseDir: path.join(userDataDir, 'animation-artifacts'),
+    virtualUnityBaseDir: path.join(userDataDir, 'virtual-unity-projects'),
+    gitService,
+    recoveryService,
+  });
+
+  const tokenEfficiencyService = new TokenEfficiencyService({
+    db: database,
+    appVersion: app.getVersion(),
+    workspaceRootDir: path.resolve(__dirname, '../..'),
+  });
+
+  // Crash recovery on startup: detect any interrupted in-progress tasks (legacy + deterministic)
+  recoveryService.recoverInterruptedTasks();
+  executionController.recoverInterruptedExecutionTasks();
+
+  registerWorkspaceIpcHandlers(ipcMain, {
+    db: database,
+    projectService,
+    fileService,
+    gitService,
+    permissionManager,
+    recoveryService,
+    geminiAdapter,
+    teamService,
+    executionController,
+    artDirectionService,
+    animationStudioService,
+    tokenEfficiencyService,
+    appVersion: app.getVersion(),
+    getWindow: () => mainWindow,
+    dialog,
+    shell,
+  });
+
+  mainWindow = createMainWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      mainWindow = createMainWindow();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    database?.close();
+    app.quit();
+  }
+});

@@ -1,0 +1,23 @@
+{
+  "name": "GameDev AI Workspace",
+  "version": "1.2.0",
+  "previousVersion": "1.1.0",
+  "upgradeCompatibleWith": ["1.0.0", "1.1.0"],
+  "appId": "com.gamedevai.workspace",
+  "sqliteMigrations": [
+    "001_initial_schema.sql",
+    "002_team_collaboration.sql",
+    "003_deterministic_execution.sql",
+    "004_execution_hardening.sql"
+  ],
+  "archive": "GameDev-AI-Workspace-v1.2.0.zip",
+  "releasedAt": "2026-12-16T18:08:00Z",
+  "highlights": [
+    "Deterministic Agent Execution Framework with Flexible, Controlled, and Strict Deterministic modes",
+    "Structured Execution Specifications & strict 12-state Execution Lifecycle State Machine with crash recovery",
+    "Centralized Execution Controller with RBAC, path-traversal protection, planned-scope checks, and SHA-256 project state fingerprinting",
+    "Idempotency keys, task-scoped file locks coordinated with Team Collaboration claims, and safe per-task selective rollback",
+    "Post-task validation gate, immutable audit & trace logs, Execution Replay, and deterministic context assembly",
+    "Additive SQLite Migration 003 preserving 100% of v1.0.0 and v1.1.0 user data on in-place upgrade"
+  ]
+}

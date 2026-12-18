@@ -1,0 +1,6 @@
+{
+  "name": "GameDev AI Workspace",
+  "description": "Local-first Windows desktop IDE connecting your locally installed Gemini CLI agent to Unity and Unreal Engine projects with strict approval gates, Monaco editing, Git checkpoints, and snapshot recovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

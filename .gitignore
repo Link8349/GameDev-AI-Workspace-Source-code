@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+dist-electron/
+release/
+public/downloads/
+.playwright-cli/
+.aistudio/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.data/

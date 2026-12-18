@@ -1,0 +1,603 @@
+{
+  "identifier": "PRE_TOKEN_OPTIMIZATION_BASELINE",
+  "createdAt": "2026-12-18T11:11:33.401Z",
+  "packageName": "gamedev-ai-workspace",
+  "packageVersion": "1.2.0",
+  "milestoneVersion": "v1.8.0-phase6",
+  "gitState": {
+    "gitRepoPresent": false,
+    "note": "No .git directory exists in workspace root; full working tree + .data SQLite state archived."
+  },
+  "archiveFile": "PRE_TOKEN_OPTIMIZATION_BASELINE.tar.gz",
+  "archiveBytes": 1485943,
+  "archiveSha256": "29c87c2f29443343b28a4ef258708fa3fbec579774751a932a7a0700e6c7b726",
+  "totalFiles": 117,
+  "totalUncompressedBytes": 4562713,
+  "files": [
+    {
+      "path": ".data/gamedev-team-hub.sqlite",
+      "bytes": 4096,
+      "sha256": "89a2318c76452be80e1d743f163f3dd96623b2b05604aa06985c6b5501238362"
+    },
+    {
+      "path": ".data/gamedev-team-hub.sqlite-shm",
+      "bytes": 32768,
+      "sha256": "8343c24f4bb75780686a1e5584d56785ccb7f3f33f7301ea76b14d7286fb09af"
+    },
+    {
+      "path": ".data/gamedev-team-hub.sqlite-wal",
+      "bytes": 1050632,
+      "sha256": "9d261525ca03a7ec463af43bc5b40c6e25efd57506065eb46ca4fecbdd0ed52a"
+    },
+    {
+      "path": ".env.example",
+      "bytes": 445,
+      "sha256": "b6d12c728de0aac8b0bc6239e53aa8088c1431bcb4f9a3d61e5e8a2df1c7c400"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/bug_report.md",
+      "bytes": 530,
+      "sha256": "a1ef9cef49a15624039f25b5bff91225861c5fd7d9dbd483461c349fa26fd11a"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/feature_request.md",
+      "bytes": 443,
+      "sha256": "b902e9a7797832a06092b668c1f8903393f1fea59373159b14fd988637ee971f"
+    },
+    {
+      "path": ".github/PULL_REQUEST_TEMPLATE.md",
+      "bytes": 429,
+      "sha256": "8c06369ae9421c76bba741eb2674ecac7c3caf42921bcd3bab675f1e64c2ece1"
+    },
+    {
+      "path": ".github/workflows/build-windows.yml",
+      "bytes": 835,
+      "sha256": "71d72fbba5c38142516c4784cf7b634240f971aa4d9438b0e1229ae211fb0d1b"
+    },
+    {
+      "path": ".github/workflows/pages.yml",
+      "bytes": 1052,
+      "sha256": "2f7d3a2da1f4dbe505beaacdbb5465e223f42bae771c46e9148a2a43065a9a0d"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "bytes": 1325,
+      "sha256": "e905bd18e48859b618b85997073aa221ca3fa24e778fdbc5002096336fa1598a"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 150,
+      "sha256": "babf1376e5457faae79aa84fcf80a7a645cce8f809e13f54f1e4189ff70757d3"
+    },
+    {
+      "path": "backend/agent/contextSelector.ts",
+      "bytes": 5481,
+      "sha256": "a26a4c79129ce01b93d76324948c9a3651e5ee7f48ed3d879c39937346b1a4be"
+    },
+    {
+      "path": "backend/agent/geminiAdapter.ts",
+      "bytes": 11209,
+      "sha256": "d0ec42a8797520f2815b92e49a0a27965b689fa0c884a79fa4f568dfed8325a7"
+    },
+    {
+      "path": "backend/animation/animationStudioService.ts",
+      "bytes": 80606,
+      "sha256": "0b0c2ef32de6f0c4bb1b0d666529f614cd77e26597b6c2f950e3ad19eab10a51"
+    },
+    {
+      "path": "backend/animation/assetProcessingPipeline.ts",
+      "bytes": 18797,
+      "sha256": "11cfb8d12cfc1ee45367e5a9630754e40e7b3a289c65fd0a7bf5ab04f0f7e63c"
+    },
+    {
+      "path": "backend/animation/character3dEngine.ts",
+      "bytes": 64450,
+      "sha256": "b2b41000df01d20b39ed7ccf1c96d3428c2f3ae8cda7a0b0e091603f6cfe20c7"
+    },
+    {
+      "path": "backend/animation/cloudProviderLayer.ts",
+      "bytes": 31554,
+      "sha256": "b9ef6916702089bf7d03aebbd8a3bd0bcfbefd2310ca8680ef32e5fee7998d1e"
+    },
+    {
+      "path": "backend/animation/pngCodec.ts",
+      "bytes": 20303,
+      "sha256": "6be2d513dbe70b9255e20a144732151271d8666293d0fe8a9f8535dadd8d9c64"
+    },
+    {
+      "path": "backend/animation/skeletal2dEngine.ts",
+      "bytes": 42415,
+      "sha256": "ecad3b232020f8c3c8626393d100ecd18da41b00a1122b850c35502e6317d697"
+    },
+    {
+      "path": "backend/animation/unityAssetImporter.ts",
+      "bytes": 56662,
+      "sha256": "4a8e82f57c9ab37e1e4e7c58dacf1cf47438eda4839d40bb66b2b6bf18ccf03c"
+    },
+    {
+      "path": "backend/animation/visualConsistencyValidator.ts",
+      "bytes": 48612,
+      "sha256": "5780e789758247bc1249c95c5b73501b15dfc927d615716f982b580a1d56312b"
+    },
+    {
+      "path": "backend/art/artDirectionCompiler.ts",
+      "bytes": 26511,
+      "sha256": "edaa0f12a3976908aa063ed027c48f66242c3ffc4793ccc1ba635f7c9e5078a1"
+    },
+    {
+      "path": "backend/art/artDirectionService.ts",
+      "bytes": 40245,
+      "sha256": "fe3d5fe2fb59ae9a6b4856cfe098ef5fb4b825606a49eb7adf7ed405c896c98d"
+    },
+    {
+      "path": "backend/database/migrations/001_initial_schema.sql",
+      "bytes": 5154,
+      "sha256": "e0989f119bd64f34a59acc8fce779077033d9eb12108496d99fb76041a68738f"
+    },
+    {
+      "path": "backend/database/migrations/002_team_collaboration.sql",
+      "bytes": 3753,
+      "sha256": "a18268569fa65f4cd0926398f306ab1f357e0d4ca8b2183f05e8ad4587503fe4"
+    },
+    {
+      "path": "backend/database/migrations/003_deterministic_execution.sql",
+      "bytes": 3480,
+      "sha256": "b208e48874f451dc152d90cd79758dddc4fb4a24c92156498f9cf101765fb27b"
+    },
+    {
+      "path": "backend/database/migrations/004_execution_hardening.sql",
+      "bytes": 233,
+      "sha256": "ce4e80dbadca3aa6669675735486c0b414495411545d7f06e26698ac33b4a4b7"
+    },
+    {
+      "path": "backend/database/migrations/005_hybrid_execution_providers.sql",
+      "bytes": 3493,
+      "sha256": "b784d94bbb3a13c1b7b1a91a5bed748ca7776912c3b06f23d7f73e634a22aa41"
+    },
+    {
+      "path": "backend/database/migrations/006_orca_provider_sessions_and_switching.sql",
+      "bytes": 1696,
+      "sha256": "cd6172347fe6be7e0d3c0b9ece92f1aab7d1a547cb48a634e63e03d5a86ee4bb"
+    },
+    {
+      "path": "backend/database/migrations/007_project_art_direction.sql",
+      "bytes": 7020,
+      "sha256": "baa86d9cf0a7643ec3317f0bf0156bb3692f81d4ea946acb248b2ba0bf104966"
+    },
+    {
+      "path": "backend/database/migrations/008_animation_studio_and_lineage.sql",
+      "bytes": 10710,
+      "sha256": "e3acfd23fe7328ccbe8091418fbe7f752182974df962d4e3d17937a31caccc04"
+    },
+    {
+      "path": "backend/database/migrations/009_skeletal_2d_animation.sql",
+      "bytes": 2578,
+      "sha256": "3ca38d931059f13bf4c23d2746d1c6bf2e1ac28640d7d05c35f2089e8b156d7b"
+    },
+    {
+      "path": "backend/database/migrations/010_character_3d_animation.sql",
+      "bytes": 3492,
+      "sha256": "4f477f7c183fda5e1a93b44b3c92916805d72ca388536c398691cb23c4453c70"
+    },
+    {
+      "path": "backend/database/sqliteDatabase.ts",
+      "bytes": 136544,
+      "sha256": "a73af93d16657d5dd51fbd18f7f942e02296edf25b4a930a933d11802a2d90c1"
+    },
+    {
+      "path": "backend/execution/executionController.ts",
+      "bytes": 123810,
+      "sha256": "b0b7564e3ba8547717cb939b19fddbf6f262721cccc182b385439ca6a11b6760"
+    },
+    {
+      "path": "backend/execution/nativeGeminiProvider.ts",
+      "bytes": 13823,
+      "sha256": "9df48b13812d68484be090ee2d69afbe6dbd7938615e6e021ea982a4cd20699c"
+    },
+    {
+      "path": "backend/execution/orcaCliProvider.ts",
+      "bytes": 41912,
+      "sha256": "55682c1ed33feaa0b2269d16c596177d769ec188cde25aa9b528a5c57283794b"
+    },
+    {
+      "path": "backend/execution/providerInterface.ts",
+      "bytes": 6481,
+      "sha256": "beb27a0152d765feb31cb673c3adcc3dbaed851caefb19bd1b1ed3fc17563b6f"
+    },
+    {
+      "path": "backend/execution/stateFingerprint.ts",
+      "bytes": 6688,
+      "sha256": "59a4e01544449b091329ac86da757c3d9b24f78f27291cd9356b02020449aada"
+    },
+    {
+      "path": "backend/execution/stateMachine.ts",
+      "bytes": 2066,
+      "sha256": "213acf148ab613d3558155420a934be46ef3c868275d9e383d939c18b0cb5579"
+    },
+    {
+      "path": "backend/filesystem/fileService.ts",
+      "bytes": 8633,
+      "sha256": "ec02653d181e9993b8821395ad3606e4a9731711aff541743eeea338af89937c"
+    },
+    {
+      "path": "backend/filesystem/pathBoundary.ts",
+      "bytes": 5908,
+      "sha256": "ab8f18a5ab6fd4327a5817c53af66ebe26a645ae368670a6e0c306b2003e0f23"
+    },
+    {
+      "path": "backend/git/gitService.ts",
+      "bytes": 21900,
+      "sha256": "db6fbb92a4a9d050d5f47b7f6f019ff53ff97463020679f21c2189008d9f3c15"
+    },
+    {
+      "path": "backend/history/recoveryService.ts",
+      "bytes": 6507,
+      "sha256": "11cc66dc52453e524ea2d5c71b43b9a70e12cb5973e5c3fc85ff2c079446ccfa"
+    },
+    {
+      "path": "backend/permissions/permissionManager.ts",
+      "bytes": 7805,
+      "sha256": "68ee8c21a2826964a2794e623bbedf93f65925e47600e1613b9f2981391c8536"
+    },
+    {
+      "path": "backend/projects/projectService.ts",
+      "bytes": 3406,
+      "sha256": "2d7fdfcf665b31227cdffc05a66f18684a41e634ce0599c9d958abd6f5931695"
+    },
+    {
+      "path": "backend/team/conflictAnalyzer.ts",
+      "bytes": 4645,
+      "sha256": "9b5ac0a3698aa97cb7d2a079c20038befca3636ab3e7b9b76892e9a6bc7d45aa"
+    },
+    {
+      "path": "backend/team/teamService.ts",
+      "bytes": 30024,
+      "sha256": "e194db664681025750c0c1d4ff052dc09b363bfc9125361a0e879f89afda1482"
+    },
+    {
+      "path": "build-windows-exe.bat",
+      "bytes": 5840,
+      "sha256": "a21e302468f24ee442a807569bebdf00b7e74ffd89f9b5709593e7086dd852d7"
+    },
+    {
+      "path": "bun.lock",
+      "bytes": 124134,
+      "sha256": "67eb803587ce04c19ca91e1d091f1d80b876c54aaf0ae03c6808fbb6d0608e2f"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "bytes": 4484,
+      "sha256": "cced44b8337929c9bb7eb175faf20227cf9b1abbce3316caf953c6abc1a9a5f9"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "bytes": 1293,
+      "sha256": "82ca1b6e53649d8e6360fb38d2c07ef677dec3aa6abf045a8c809e80faa35e1f"
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "bytes": 5519,
+      "sha256": "c8d6f3c51391fa39b420f0d8bb542ad93884a6a6af25991e2bcdfbfd225ba3a2"
+    },
+    {
+      "path": "docs/USER_GUIDE.md",
+      "bytes": 81305,
+      "sha256": "4393ecfeec04c5952b4095761633de5b08900ec56ca190823781169b06f4e84e"
+    },
+    {
+      "path": "docs/WINDOWS_SETUP.md",
+      "bytes": 2348,
+      "sha256": "2fbc3efe8f76494d78700dbaf8815c2c6e9df0f55a6fa6592967c9da160c0457"
+    },
+    {
+      "path": "electron/assets/icon.ico",
+      "bytes": 2119,
+      "sha256": "29f2ee80d7288cb55304a6990a68d70209ad9b8ce92e7a67dc6cfe620ebbcecc"
+    },
+    {
+      "path": "electron/electron-builder.json",
+      "bytes": 807,
+      "sha256": "409cf4d36e52f2fcdfabbc19a37d28916eb3492fcfe1d6d399e6b7678d273929"
+    },
+    {
+      "path": "electron/main/index.ts",
+      "bytes": 4895,
+      "sha256": "0d2682ed9eaae0a2fc74c491172a7ce5a7afddb2f90a21585c117020dcee011a"
+    },
+    {
+      "path": "electron/main/ipcHandlers.ts",
+      "bytes": 36610,
+      "sha256": "b9dbfcb3935e7eabe00aeb6900ad1643e4628485db35456e8de1ac6f8347cf29"
+    },
+    {
+      "path": "electron/preload/index.ts",
+      "bytes": 9183,
+      "sha256": "089ef6b23d7c0dce2bea087a45b3462e03c7b527f22569fc234695efa5109531"
+    },
+    {
+      "path": "index.html",
+      "bytes": 1399,
+      "sha256": "4b7ca0198e20671543caea2382cac925fb1fd1e8f9faeddd910e57924468c71f"
+    },
+    {
+      "path": "integrations/engineAdapter.ts",
+      "bytes": 439,
+      "sha256": "43e207c89b7bc18f6b7ba8b823f7faf19f71115cb3d513d17461d1d6f959ecab"
+    },
+    {
+      "path": "integrations/unity/unityAdapter.ts",
+      "bytes": 5471,
+      "sha256": "2b9a96fecf736bb721e6f9542ca3c899eb3771e0bb327c9fac2280928d9087c3"
+    },
+    {
+      "path": "integrations/unreal/unrealAdapter.ts",
+      "bytes": 3076,
+      "sha256": "19a5c233eb53c83ddd735c86aae87c76cf8adae361c2f38baaa30446ed25eeb0"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1090,
+      "sha256": "cdb15a466b63cc58ed0b42af3c87a62fb2a8bdf63ebeec1abef372d4a58b7b68"
+    },
+    {
+      "path": "metadata.json",
+      "bytes": 361,
+      "sha256": "e94a0329e21f847e01d645ba8da3236e26e1e3bda9bff5d67d2af936a18deb5c"
+    },
+    {
+      "path": "package.json",
+      "bytes": 1913,
+      "sha256": "8f7f21435cf193a821a8ee47491b1beb2456d1f65ec97fdf91597bdbbabbd178"
+    },
+    {
+      "path": "public/assets/aistudio/GameDev_AI_Workspace_Integrated_Master_Prompt_24957579.pdf",
+      "bytes": 277088,
+      "sha256": "24957579b46ac349f9cdb61d74463e7bbdd19d5a2cfb28fcdee676f50a18d54c"
+    },
+    {
+      "path": "public/assets/aistudio/Pasted_text_2026-12-18_120212_656d1c7e.pdf",
+      "bytes": 112681,
+      "sha256": "656d1c7e72ba780c1d20d04cee462e66d652f3c9fbcc9e263aff0de665c670b0"
+    },
+    {
+      "path": "public/downloads/GameDev-AI-Workspace-Windows11.zip",
+      "bytes": 546495,
+      "sha256": "91739b63f4ebe44eff7ad44f4d05691ce2a829d602639bc804809d644fa726f4"
+    },
+    {
+      "path": "publish-to-github.bat",
+      "bytes": 2341,
+      "sha256": "8142ad2ce431266abe39f46423b4d8d947ac78e0c3fdfd8b26369ad7163d006d"
+    },
+    {
+      "path": "README_UPDATE_v1.1.0.md",
+      "bytes": 5109,
+      "sha256": "6cd4cd0e2e4505302d1dce20d5931dc214ee97527471010cb3eb54c7fa6d30c0"
+    },
+    {
+      "path": "README_UPDATE_v1.2.0.md",
+      "bytes": 3467,
+      "sha256": "f76db3f18c9a297da50233e0c1d1da7ef1fd4bcdb603acb526551e85729dc43e"
+    },
+    {
+      "path": "README.md",
+      "bytes": 5978,
+      "sha256": "3b0ddd0d7876b33de0b98f51ca4907e13cdf7c32784154d852a68addececbe6a"
+    },
+    {
+      "path": "scripts/build-electron.mjs",
+      "bytes": 1626,
+      "sha256": "a15d88d0e2169dc83c621cc5bc73d919a711ddb7e7a87ae725b1a7b73836b3fc"
+    },
+    {
+      "path": "scripts/build-windows-zip.mjs",
+      "bytes": 6271,
+      "sha256": "8d93c18f07d4795cf3a4ce13d662e83be76c656f8c83cbf00d66d2bec01cc450"
+    },
+    {
+      "path": "server.ts",
+      "bytes": 31900,
+      "sha256": "b62613a9cbff8bac240e2448bcf53381a69bc1edaed7379a9031c5e664cd7c52"
+    },
+    {
+      "path": "shared/ipcSchemas.ts",
+      "bytes": 30371,
+      "sha256": "c13b9913ce3257a9cbc95e4fe6fc01517f676076dfd21ae66fd04de88cdafc2c"
+    },
+    {
+      "path": "shared/types.ts",
+      "bytes": 76182,
+      "sha256": "2faf2af978eebc89f781063dc062343537635622380334f1463c4bfde689786e"
+    },
+    {
+      "path": "src/App.tsx",
+      "bytes": 64897,
+      "sha256": "eed264c210cf8b0e6cc2b2e20573a4474ff15ba592f12025a04a669523b869a2"
+    },
+    {
+      "path": "src/components/AgentWorkspace.tsx",
+      "bytes": 18554,
+      "sha256": "0cb7bfc8a518b65ac734c9814097706be0221f4fa20de3f25f2cead7b5934264"
+    },
+    {
+      "path": "src/components/AnimationStudioWorkspace.tsx",
+      "bytes": 195184,
+      "sha256": "e7e8982ae71e5d6d7cbaba3cbfe0223edfb294af70813a9009155389726692e2"
+    },
+    {
+      "path": "src/components/ArtDirectionWorkspace.tsx",
+      "bytes": 126145,
+      "sha256": "7bccb96e245c0999de1776977f214197c71787f32649ee2958a59fedb80e4dce"
+    },
+    {
+      "path": "src/components/BottomPanel.tsx",
+      "bytes": 15156,
+      "sha256": "8a1940e89699f6b7753c6156331cc9bb0bd9632e006fd2fa04a8ae6e97f601d0"
+    },
+    {
+      "path": "src/components/Character3DPreviewCanvas.tsx",
+      "bytes": 20069,
+      "sha256": "eb25b2ccac7a5014395913d29e8304eac750f053e844b0d4c895154995911047"
+    },
+    {
+      "path": "src/components/CodeEditorPane.tsx",
+      "bytes": 13775,
+      "sha256": "5de0a3baff4965016980c03ab30f2cad9f2b03294995fff802f6e9971b3dabec"
+    },
+    {
+      "path": "src/components/ContextualHelp.tsx",
+      "bytes": 3568,
+      "sha256": "e66d4927874769b8daaff13a6c496f8139641d6dd316334ca6248258b1a0976c"
+    },
+    {
+      "path": "src/components/ExecutionWorkspace.tsx",
+      "bytes": 103709,
+      "sha256": "346fdcd83bda8cc4f418cdcba1c2f03a067019ab1fad4a0f4bdbc05ec0b6f90e"
+    },
+    {
+      "path": "src/components/HelpDocumentationWorkspace.tsx",
+      "bytes": 67690,
+      "sha256": "12896c0b6a94fba8bd6590531d047c2dd727976a96d04ae79636ad770bfa9561"
+    },
+    {
+      "path": "src/components/LeftSidebar.tsx",
+      "bytes": 37885,
+      "sha256": "c24ada8247f829105d1e9200a4427c16e4cf43324e33338d7f26f702fed31248"
+    },
+    {
+      "path": "src/components/Modals.tsx",
+      "bytes": 15615,
+      "sha256": "468529c5735db19b38c378ffb1a1b93408d6916da34f9ae4698626f7640e2ddb"
+    },
+    {
+      "path": "src/components/monacoSetup.ts",
+      "bytes": 1832,
+      "sha256": "6c84137359e1d9b75bb66eb6ce5dc6d8d1956de405a22a372b70b9c98662b811"
+    },
+    {
+      "path": "src/components/RightInspector.tsx",
+      "bytes": 21695,
+      "sha256": "c3b053fcfa3230c5b5d53c3f15c30a821b1797fe72b9830c815502ad23ebabe1"
+    },
+    {
+      "path": "src/components/Skeletal2DPreviewCanvas.tsx",
+      "bytes": 9574,
+      "sha256": "9fde77a959f8d3c8a8319df3c5a34f1bb1aa582b02b40b931777ad08982daa86"
+    },
+    {
+      "path": "src/components/TeamWorkspace.tsx",
+      "bytes": 68980,
+      "sha256": "badf22f3786ba7dc245e784f4c80821e78cbd98f223306f96ef02cecb2cb53d6"
+    },
+    {
+      "path": "src/components/TopBar.tsx",
+      "bytes": 10000,
+      "sha256": "56b72fb589a550bd8de1f34096b74d9953751a2dfb89e5f63d93e0dcf97f0a22"
+    },
+    {
+      "path": "src/index.css",
+      "bytes": 935,
+      "sha256": "8373159bd371389f9cce69b9d0f337cc0e06ecde0c442a296300a37990ba5a26"
+    },
+    {
+      "path": "src/main.tsx",
+      "bytes": 159,
+      "sha256": "30d02ee59cb6576973dea4368093b2dcae692a40668f288fdbc66a114873fcd3"
+    },
+    {
+      "path": "src/services/browserPreviewAdapter.ts",
+      "bytes": 80362,
+      "sha256": "78330200f5de4d76476a7b76f9454eb670cbebdd7ee782defebf800b722ab4de"
+    },
+    {
+      "path": "src/services/downloadPackage.ts",
+      "bytes": 1702,
+      "sha256": "6eed029eebbb7befd67be9364581d9114ebe835443927b834d1c00892917cfc1"
+    },
+    {
+      "path": "src/services/workspaceClient.ts",
+      "bytes": 893,
+      "sha256": "6af5d9f7c1cd8e289a6879316b4691d0354c0765a4b992d384d28c2662fec879"
+    },
+    {
+      "path": "tests/animationStudioAndValidator.test.ts",
+      "bytes": 37284,
+      "sha256": "257a7ece836ed09a73cede32204be4b2463a69efb40f00b06db2fee0e5b6bdf1"
+    },
+    {
+      "path": "tests/artDirectionSystem.test.ts",
+      "bytes": 36407,
+      "sha256": "0cb1ec804851cfdec8580b8548e7f9ba7a8db7de0c73bc013f988c365c9d21e6"
+    },
+    {
+      "path": "tests/character3dAnimation.test.ts",
+      "bytes": 33423,
+      "sha256": "e60f156848f771522c413ae7b54ea2d45c5096c42ab4ba781d5e5cef95ec9ab8"
+    },
+    {
+      "path": "tests/deterministicExecution.test.ts",
+      "bytes": 29072,
+      "sha256": "649f5bef85404650ecfeba9e5d6f13b20fac73f1103b8ba20fa6ae18a63a8131"
+    },
+    {
+      "path": "tests/gitAndUnity.test.ts",
+      "bytes": 3804,
+      "sha256": "2be9376e2a6be6db3e124537f1a9da2aac06889fcfe30555d9a99099cbb44ac2"
+    },
+    {
+      "path": "tests/hybridProviderAndWorktree.test.ts",
+      "bytes": 25460,
+      "sha256": "cdb68f1e7555908384fc755fff7d211ba209c7c7fb0cb95888e266ba8aab3f37"
+    },
+    {
+      "path": "tests/orcaProviderAndSwitching.test.ts",
+      "bytes": 36711,
+      "sha256": "63a6564445868b7f6aceeefaab70fb82d3bacd0e11eca8055f3f49d9aaa7a9b8"
+    },
+    {
+      "path": "tests/pathBoundary.test.ts",
+      "bytes": 3391,
+      "sha256": "be6748a419c5ba38272605d666c1bceec7934db70b72297dcf00e4f858e3652d"
+    },
+    {
+      "path": "tests/permissionManager.test.ts",
+      "bytes": 3797,
+      "sha256": "dac96c2859bc84ac073d7fbd1e26e2f1ad525334b0ce53807f927899d2767637"
+    },
+    {
+      "path": "tests/securityAcceptance.test.ts",
+      "bytes": 36095,
+      "sha256": "aa704c3c6344fc39ac66495937e8e916641dc823c8f2acf90cb81e7e593e55df"
+    },
+    {
+      "path": "tests/skeletal2dAnimation.test.ts",
+      "bytes": 27206,
+      "sha256": "6694820d1c34d3906c49e0078b34848bd4cf7298ba663c82e5c0d20f5f9a4b5f"
+    },
+    {
+      "path": "tests/sqliteAndRecovery.test.ts",
+      "bytes": 3372,
+      "sha256": "f2ff46c9e043498e390d62c210e0af9839b0120ab20d64af15a39f2f87116718"
+    },
+    {
+      "path": "tests/teamCollaboration.test.ts",
+      "bytes": 12663,
+      "sha256": "47a694723e901da0d97570f0fb064a8861bb94e649099a26a86b29db05919722"
+    },
+    {
+      "path": "tsconfig.electron.json",
+      "bytes": 461,
+      "sha256": "d0027dac8d9822824caa3d352f0943b084da44b32549bd6ffee69078f98875cd"
+    },
+    {
+      "path": "tsconfig.json",
+      "bytes": 590,
+      "sha256": "9b19163641242db92cc126f2c14728698894e528780b8fb2a9f9deda7cc6dc3e"
+    },
+    {
+      "path": "vite.config.ts",
+      "bytes": 1492,
+      "sha256": "e0172ca93bc7e42286ac69baf02fab2163cdd9f7bf2b25e4dddc1dac1cb59430"
+    }
+  ]
+}

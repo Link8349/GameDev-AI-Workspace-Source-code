@@ -1,0 +1,19 @@
+{
+  "name": "GameDev AI Workspace",
+  "version": "1.1.0",
+  "previousVersion": "1.0.0",
+  "upgradeCompatibleWith": ["1.0.0"],
+  "appId": "com.gamedevai.workspace",
+  "sqliteMigrations": ["001_initial_schema.sql", "002_team_collaboration.sql"],
+  "archive": "GameDev-AI-Workspace-v1.1.0.zip",
+  "releasedAt": "2026-12-15T16:23:00Z",
+  "highlights": [
+    "Multi-Agent Team Collaboration workspace (Team Workspace, Team Members, Shared Knowledge, Synchronization)",
+    "Independent per-member local Gemini CLI agents with zero shared credentials",
+    "Role-based access control (owner, lead, developer, reviewer)",
+    "Soft file claims and Unity/Unreal lock-sensitive scene & prefab overlap conflict detection",
+    "Pinned Shared Project Intelligence automatically injected into Gemini CLI context preambles",
+    "Live Team Activity Feed in Bottom Panel & Team Coordination in File Info Inspector",
+    "Additive SQLite Migration 002 preserving 100% of v1.0.0 user data on in-place upgrade"
+  ]
+}

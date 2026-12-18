@@ -1,0 +1,38 @@
+name: Build Windows 11 EXE
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build renderer and Electron bundles
+        run: |
+          npm run build
+          npm run build:electron
+
+      - name: Package Windows 11 Portable and Installer EXE
+        run: npm run package:win
+
+      - name: Upload Windows 11 EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameDev-AI-Workspace-Windows11-EXE
+          path: release/*.exe
