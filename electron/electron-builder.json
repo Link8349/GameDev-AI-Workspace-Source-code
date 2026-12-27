@@ -8,7 +8,10 @@
   "files": [
     "dist/**/*",
     "!dist/downloads/**/*",
+    "!dist/assets/aistudio/**/*.pdf",
+    "!dist/assets/aistudio/Paste_December_19__2026_-_7_37PM_c3f71bc5",
     "dist-electron/**/*",
+    "!dist-electron/**/*.map",
     "package.json",
     "!node_modules/**/*"
   ],

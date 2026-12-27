@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActivityLogEntry,
   AddTeamMemberInput,
@@ -68,18 +68,35 @@ import type {
   UpsertCharacterProfileInput,
   VisualConsistencyRunRecord,
 } from '../shared/types';
-import { getWorkspaceClient } from './services/workspaceClient';
+import {
+  getWorkspaceClient,
+  isElectronDesktopRuntime,
+  resolveRuntimeEnvironment,
+} from './services/workspaceClient';
 import { downloadWindowsPackage } from './services/downloadPackage';
 import { TopBar, type CenterMode } from './components/TopBar';
 import { LeftSidebar, type LeftSidebarSection } from './components/LeftSidebar';
 import { CodeEditorPane, type OpenEditorTab } from './components/CodeEditorPane';
+import { disposeEditorModelByPath, disposeEditorModelsExcept } from './components/monacoSetup';
 import { AgentWorkspace } from './components/AgentWorkspace';
-import { AnimationStudioWorkspace } from './components/AnimationStudioWorkspace';
-import { ArtDirectionWorkspace } from './components/ArtDirectionWorkspace';
-import { ExecutionWorkspace } from './components/ExecutionWorkspace';
-import { HelpDocumentationWorkspace } from './components/HelpDocumentationWorkspace';
-import { TeamWorkspace, type TeamWorkspaceTab } from './components/TeamWorkspace';
-import { TokenBenchmarkWorkspace } from './components/TokenBenchmarkWorkspace';
+import type { TeamWorkspaceTab } from './components/TeamWorkspace';
+import {
+  WorkspaceErrorBoundary,
+  WorkspaceLoadingFallback,
+  sanitizeErrorMessage,
+  type SanitizedWorkspaceErrorLog,
+} from './components/WorkspaceErrorBoundary';
+import {
+  LAZY_WORKSPACE_CONTROLLERS,
+  LAZY_WORKSPACE_LABELS,
+  animationStudioLazy,
+  artDirectionLazy,
+  executionLazy,
+  helpDocumentationLazy,
+  teamLazy,
+  tokenBenchmarkLazy,
+  type LazyWorkspaceId,
+} from './components/lazyWorkspaces';
 import { RightInspector, type RightInspectorTab } from './components/RightInspector';
 import { BottomPanel, type BottomPanelTab } from './components/BottomPanel';
 import {
@@ -88,6 +105,15 @@ import {
   RuntimeGuideModal,
   TextPromptModal,
 } from './components/Modals';
+import {
+  ProjectTransitionGuard,
+  SelfMutationEchoTracker,
+  planReconnectReconciliation,
+  planScopedRefresh,
+  planTeamUpdateAction,
+  useDeferredWorkspaceCache,
+  type MutationRefreshKind,
+} from './hooks/useDeferredWorkspaceCache';
 
 function flattenTextFilePaths(nodes: FileNode[]): string[] {
   const out: string[] = [];
@@ -102,7 +128,9 @@ export default function App() {
   const client = useMemo(() => getWorkspaceClient(), []);
 
   // Runtime & Layout State
-  const [runtime, setRuntime] = useState<RuntimeEnvironment>('browser-preview');
+  const [runtime, setRuntime] = useState<RuntimeEnvironment>(() =>
+    isElectronDesktopRuntime() ? 'electron-desktop' : 'browser-preview',
+  );
   const [leftSection, setLeftSection] = useState<LeftSidebarSection>('explorer');
   const [centerMode, setCenterMode] = useState<CenterMode>('editor');
   const [rightTab, setRightTab] = useState<RightInspectorTab>('approvals');
@@ -160,13 +188,43 @@ export default function App() {
   const [gitCheckpoints, setGitCheckpoints] = useState<GitCheckpointRecord[]>([]);
   const [teamSnapshot, setTeamSnapshot] = useState<TeamWorkspaceSnapshot | null>(null);
   const [executionWorkspace, setExecutionWorkspace] = useState<ExecutionWorkspaceSnapshot | null>(null);
-  const [artDirectionWorkspace, setArtDirectionWorkspace] = useState<ArtDirectionWorkspaceSnapshot | null>(null);
-  const [animationWorkspace, setAnimationWorkspace] = useState<AnimationStudioWorkspaceSnapshot | null>(null);
-  const [tokenWorkspace, setTokenWorkspace] = useState<import('../shared/tokenTypes').TokenEfficiencyWorkspaceSnapshot | null>(null);
-  const [orcaDiagnostics, setOrcaDiagnostics] = useState<OrcaDiagnosticsReport | null>(null);
+  const { controller: deferredCache } = useDeferredWorkspaceCache({ maxProjects: 8 });
+  const projectGuardRef = useRef(new ProjectTransitionGuard());
+  const echoTrackerRef = useRef(new SelfMutationEchoTracker());
+  const activeProjectIdRef = useRef<string | null>(null);
+  const centerModeRef = useRef<CenterMode>('editor');
+
+  useEffect(() => {
+    activeProjectIdRef.current = activeProjectId;
+    deferredCache.setActiveProject(activeProjectId);
+  }, [activeProjectId, deferredCache]);
+
+  useEffect(() => {
+    centerModeRef.current = centerMode;
+  }, [centerMode]);
+
+  const artDirectionEntry = deferredCache.getEntry(activeProjectId, 'art_direction');
+  const animationEntry = deferredCache.getEntry(activeProjectId, 'animation_studio');
+  const tokenEntry = deferredCache.getEntry(activeProjectId, 'token_benchmark');
+  const orcaEntry = deferredCache.getOrcaEntry();
+  const animationUiState = deferredCache.getAnimationStudioUiState(activeProjectId);
+
+  const artDirectionWorkspace: ArtDirectionWorkspaceSnapshot | null = artDirectionEntry.data;
+  const animationWorkspace: AnimationStudioWorkspaceSnapshot | null = animationEntry.data;
+  const tokenWorkspace = tokenEntry.data;
+  const orcaDiagnostics: OrcaDiagnosticsReport | null = orcaEntry.data;
+
   const [activeMemberId, setActiveMemberId] = useState<string | null>(null);
   const [teamTab, setTeamTab] = useState<TeamWorkspaceTab>('overview');
   const [helpTopicId, setHelpTopicId] = useState<string | null>(null);
+  const [lazyRetryVersions, setLazyRetryVersions] = useState<Record<LazyWorkspaceId, number>>({
+    animation_studio: 0,
+    art_direction: 0,
+    execution: 0,
+    team: 0,
+    token_benchmark: 0,
+    help: 0,
+  });
   const [outputLines, setOutputLines] = useState<string[]>([
     '[workspace] GameDev AI Workspace initialized.',
   ]);
@@ -236,187 +294,368 @@ export default function App() {
     document.body.style.cursor = kind === 'bottom' ? 'row-resize' : 'col-resize';
   };
 
-  // Load project-scoped data
+  const deferredSliceFetchers = useMemo(
+    () => ({
+      art_direction: (pid: string) => client.getArtDirectionWorkspace(pid),
+      animation_studio: (pid: string) => client.getAnimationStudioWorkspace(pid),
+      token_benchmark: (pid: string) => client.getTokenEfficiencyWorkspace(pid),
+    }),
+    [client],
+  );
+
+  // Demand-driven Category C loading when active project or workspace view changes
+  useEffect(() => {
+    if (centerMode === 'execution') {
+      void deferredCache.ensureOrcaDiagnostics(() => client.getOrcaDiagnostics());
+    }
+    if (!activeProjectId) return;
+    if (
+      centerMode === 'art_direction' ||
+      centerMode === 'animation_studio' ||
+      centerMode === 'token_benchmark'
+    ) {
+      void deferredCache.ensureSlicesForWorkspace(activeProjectId, centerMode, deferredSliceFetchers);
+    }
+  }, [activeProjectId, centerMode, client, deferredCache, deferredSliceFetchers]);
+
+  // Load project-scoped data (Category B active-project critical, scoped per mutation kind)
   const refreshProjectState = useCallback(
-    async (projectId: string, options: { resetTabs?: boolean } = {}) => {
-      const [projList, tree, convs, batches, git, logs, snaps, ckpts, teamSnap, execSnap, artSnap, animSnap, tokenSnap] = await Promise.all([
-        client.listProjects(),
-        client.getFileTree(projectId),
-        client.listConversations(projectId),
-        client.listApprovalBatches(projectId),
-        client.getGitState(projectId),
-        client.listActivityLogs(projectId),
-        client.listSnapshots(projectId),
-        client.listGitCheckpoints(projectId),
-        client.getTeamWorkspace(projectId).catch(() => null),
-        client.getExecutionWorkspace(projectId).catch(() => null),
-        client.getArtDirectionWorkspace(projectId).catch(() => null),
-        client.getAnimationStudioWorkspace(projectId).catch(() => null),
-        client.getTokenEfficiencyWorkspace(projectId).catch(() => null),
+    async (
+      projectId: string,
+      options: {
+        resetTabs?: boolean;
+        kind?: MutationRefreshKind;
+        includeProjects?: boolean;
+      } = {},
+    ) => {
+      const kind: MutationRefreshKind = options.kind ?? (options.resetTabs ? 'full_project_load' : 'manual_refresh');
+      const plan = planScopedRefresh(kind, { includeProjects: options.includeProjects });
+
+      // Full project transitions establish a new active-project generation; scoped
+      // same-project mutation refreshes validate against the current active generation
+      // without invalidating unrelated concurrent work.
+      const transitionToken =
+        kind === 'full_project_load'
+          ? projectGuardRef.current.begin(projectId)
+          : { projectId, generation: projectGuardRef.current.getGeneration() };
+
+      const isStillValid = () =>
+        kind === 'full_project_load'
+          ? projectGuardRef.current.isCurrent(transitionToken)
+          : projectGuardRef.current.isActiveProject(projectId) &&
+            projectGuardRef.current.getGeneration() === transitionToken.generation;
+
+      const [
+        projList,
+        tree,
+        convs,
+        batches,
+        git,
+        logs,
+        snaps,
+        ckpts,
+        teamSnap,
+        execSnap,
+      ] = await Promise.all([
+        plan.listProjects ? client.listProjects() : Promise.resolve(null),
+        plan.fileTree ? client.getFileTree(projectId) : Promise.resolve(null),
+        plan.conversations ? client.listConversations(projectId) : Promise.resolve(null),
+        plan.approvalBatches ? client.listApprovalBatches(projectId) : Promise.resolve(null),
+        plan.gitState ? client.getGitState(projectId) : Promise.resolve(null),
+        plan.activityLogs ? client.listActivityLogs(projectId) : Promise.resolve(null),
+        plan.snapshots ? client.listSnapshots(projectId) : Promise.resolve(null),
+        plan.gitCheckpoints ? client.listGitCheckpoints(projectId) : Promise.resolve(null),
+        plan.teamWorkspace ? client.getTeamWorkspace(projectId).catch(() => null) : Promise.resolve(undefined),
+        plan.executionWorkspace ? client.getExecutionWorkspace(projectId).catch(() => null) : Promise.resolve(undefined),
       ]);
 
-      setProjects(projList);
-      setFileTree(tree);
-      setConversations(convs);
-      setApprovalBatches(batches);
-      setGitState(git);
-      setActivityLogs(logs);
-      setSnapshots(snaps);
-      setGitCheckpoints(ckpts);
-      setTeamSnapshot(teamSnap);
-      if (teamSnap) {
-        setActiveMemberId((curr) =>
-          curr && teamSnap.members.some((m) => m.id === curr) ? curr : (teamSnap.members[0]?.id ?? null),
-        );
-      } else {
-        setActiveMemberId(null);
-      }
-      setExecutionWorkspace(execSnap);
-      setArtDirectionWorkspace(artSnap);
-      setAnimationWorkspace(animSnap);
-      setTokenWorkspace(tokenSnap);
+      if (!isStillValid()) return;
 
-      const firstConv = convs[0] ?? null;
-      if (firstConv) {
-        const currentConvId = activeConversationIdRef.current;
-        const resolvedConvId =
-          !options.resetTabs && currentConvId && convs.some((c) => c.id === currentConvId)
-            ? currentConvId
-            : firstConv.id;
-        setActiveConversationId(resolvedConvId);
-        const convMsgs = await client.getMessages(resolvedConvId);
-        setMessages(convMsgs);
-      } else {
-        setActiveConversationId(null);
-        setMessages([]);
-      }
-
-      if (options.resetTabs) {
-        const textPaths = flattenTextFilePaths(tree);
-        const preferred =
-          textPaths.find((p) => p.endsWith('CharacterMotor.cs')) ??
-          textPaths.find((p) => p.endsWith('.cs') || p.endsWith('.h')) ??
-          textPaths[0] ??
-          null;
-        if (preferred) {
-          const doc = await client.readFile(projectId, preferred);
-          setOpenTabs([{ doc, draftContent: doc.content, isDirty: false }]);
-          setActiveTabPath(doc.relativePath);
+      if (projList !== null) setProjects(projList);
+      if (tree !== null) setFileTree(tree);
+      if (convs !== null) setConversations(convs);
+      if (batches !== null) setApprovalBatches(batches);
+      if (git !== null) setGitState(git);
+      if (logs !== null) setActivityLogs(logs);
+      if (snaps !== null) setSnapshots(snaps);
+      if (ckpts !== null) setGitCheckpoints(ckpts);
+      if (teamSnap !== undefined) {
+        setTeamSnapshot(teamSnap);
+        if (teamSnap) {
+          setActiveMemberId((curr) =>
+            curr && teamSnap.members.some((m) => m.id === curr) ? curr : (teamSnap.members[0]?.id ?? null),
+          );
         } else {
-          setOpenTabs([]);
-          setActiveTabPath(null);
+          setActiveMemberId(null);
         }
-        setAttachedFiles([]);
-      } else {
-        // Refresh content of open tabs cleanly outside any state updater
-        const currentTabs = openTabsRef.current;
-        const refreshed = (
-          await Promise.all(
-            currentTabs.map(async (tab) => {
-              try {
-                const fresh = await client.readFile(projectId, tab.doc.relativePath);
-                return tab.isDirty ? { ...tab, doc: fresh } : { doc: fresh, draftContent: fresh.content, isDirty: false };
-              } catch {
-                return null;
-              }
-            }),
-          )
-        ).filter((t): t is OpenEditorTab => t !== null);
+      }
+      if (execSnap !== undefined) {
+        setExecutionWorkspace(execSnap);
+      }
 
-        setOpenTabs(refreshed);
-        const currentActive = activeTabPathRef.current;
-        if (currentActive && !refreshed.some((t) => t.doc.relativePath === currentActive)) {
-          setActiveTabPath(refreshed[refreshed.length - 1]?.doc.relativePath ?? null);
+      if (plan.conversations && convs !== null) {
+        const firstConv = convs[0] ?? null;
+        if (firstConv) {
+          const currentConvId = activeConversationIdRef.current;
+          const resolvedConvId =
+            !options.resetTabs && currentConvId && convs.some((c) => c.id === currentConvId)
+              ? currentConvId
+              : firstConv.id;
+          setActiveConversationId(resolvedConvId);
+          const convMsgs = await client.getMessages(resolvedConvId);
+          if (!isStillValid()) return;
+          setMessages(convMsgs);
+        } else {
+          setActiveConversationId(null);
+          setMessages([]);
+        }
+      }
+
+      if (plan.openTabs) {
+        if (options.resetTabs) {
+          // Clear prior project's editor models so undo stacks never bleed across projects sharing relative paths.
+          disposeEditorModelsExcept(new Set());
+          const textPaths = flattenTextFilePaths(tree ?? []);
+          const preferred =
+            textPaths.find((p) => p.endsWith('CharacterMotor.cs')) ??
+            textPaths.find((p) => p.endsWith('.cs') || p.endsWith('.h')) ??
+            textPaths[0] ??
+            null;
+          if (preferred) {
+            const doc = await client.readFile(projectId, preferred);
+            if (!isStillValid()) return;
+            setOpenTabs([{ doc, draftContent: doc.content, isDirty: false }]);
+            setActiveTabPath(doc.relativePath);
+          } else {
+            setOpenTabs([]);
+            setActiveTabPath(null);
+          }
+          setAttachedFiles([]);
+        } else {
+          // Refresh content of open tabs cleanly outside any state updater
+          const currentTabs = openTabsRef.current;
+          const refreshed = (
+            await Promise.all(
+              currentTabs.map(async (tab) => {
+                try {
+                  const fresh = await client.readFile(projectId, tab.doc.relativePath);
+                  return tab.isDirty ? { ...tab, doc: fresh } : { doc: fresh, draftContent: fresh.content, isDirty: false };
+                } catch {
+                  return null;
+                }
+              }),
+            )
+          ).filter((t): t is OpenEditorTab => t !== null);
+
+          if (!isStillValid()) return;
+          setOpenTabs(refreshed);
+          const currentActive = activeTabPathRef.current;
+          if (currentActive && !refreshed.some((t) => t.doc.relativePath === currentActive)) {
+            setActiveTabPath(refreshed[refreshed.length - 1]?.doc.relativePath ?? null);
+          }
         }
       }
     },
     [client],
   );
 
-  // Initial workspace boot
+  // Initial workspace boot (Category A once + Category B for initial project)
   useEffect(() => {
     let active = true;
     (async () => {
-      const [rt, projList, cliStatus, orcaDiag] = await Promise.all([
-        client.getRuntimeInfo(),
-        client.listProjects(),
-        client.getGeminiStatus(),
-        client.getOrcaDiagnostics().catch(() => null),
-      ]);
-      if (!active) return;
-      setRuntime(rt.runtime);
-      setProjects(projList);
-      setGeminiStatus(cliStatus);
-      if (orcaDiag) setOrcaDiagnostics(orcaDiag);
-      appendOutput(
-        rt.runtime === 'electron-desktop'
-          ? `Connected to Electron desktop runtime (${rt.platform}).`
-          : 'Running in Browser Preview mode with development fixtures (Electron IPC unavailable in browser).',
-      );
-      if (projList.length > 0) {
-        setActiveProjectId(projList[0].id);
-        await refreshProjectState(projList[0].id, { resetTabs: true });
+      try {
+        const [rt, projList, cliStatus] = await Promise.all([
+          client.getRuntimeInfo(),
+          client.listProjects(),
+          client.getGeminiStatus(),
+        ]);
+        if (!active) return;
+        const effectiveRuntime = resolveRuntimeEnvironment(rt.runtime);
+        setRuntime(effectiveRuntime);
+        setProjects(projList);
+        setGeminiStatus(cliStatus);
+        appendOutput(
+          effectiveRuntime === 'electron-desktop'
+            ? `Connected to Electron desktop runtime (${rt.platform}).`
+            : 'Running in Browser Preview mode with development fixtures (Electron IPC unavailable in browser).',
+        );
+        if (projList.length > 0) {
+          setActiveProjectId(projList[0].id);
+          await refreshProjectState(projList[0].id, {
+            resetTabs: true,
+            kind: 'full_project_load',
+            includeProjects: false,
+          });
+        }
+      } catch (err) {
+        if (!active) return;
+        const safeDetail = sanitizeErrorMessage(err);
+        reportError(
+          new Error(
+            `Failed to initialize workspace runtime: ${safeDetail} Please reload the app or try again.`,
+          ),
+          'Failed to initialize workspace runtime. Please reload the app or try again.',
+        );
       }
     })();
     return () => {
       active = false;
     };
-  }, [client, appendOutput, refreshProjectState]);
+  }, [client, appendOutput, refreshProjectState, reportError]);
 
-  // Live SSE Team Synchronization listener when connected to the Express Team Hub
+  // Live SSE Team Synchronization listener when connected to the Express Team Hub.
+  // Keeps one persistent connection across project switches, separates team/execution scopes,
+  // marks unopened deferred slices stale without background fetches, and reconciles on reconnect.
   useEffect(() => {
-    if (runtime === 'electron-desktop' || !activeProjectId || typeof EventSource === 'undefined') return;
+    if (
+      runtime === 'electron-desktop' ||
+      isElectronDesktopRuntime() ||
+      typeof EventSource === 'undefined'
+    ) {
+      return;
+    }
     const es = new EventSource('/api/team/stream');
-    const onTeamUpdate = (ev: MessageEvent) => {
-      let updateScope: string | undefined;
-      try {
-        const data = JSON.parse(String(ev.data)) as { projectId?: string; teamId?: string };
-        if (data.projectId && data.projectId !== activeProjectId) return;
-        updateScope = data.teamId;
-      } catch {
-        // Ignore malformed event payload
-      }
-      if (updateScope === 'art-direction') {
-        client
-          .getArtDirectionWorkspace(activeProjectId)
-          .then((artSnap) => setArtDirectionWorkspace(artSnap))
-          .catch(() => {});
-        return;
-      }
-      if (updateScope === 'animation-studio') {
-        client
-          .getAnimationStudioWorkspace(activeProjectId)
-          .then((animSnap) => setAnimationWorkspace(animSnap))
-          .catch(() => {});
-        return;
-      }
-      if (updateScope === 'token-benchmark') {
-        client
-          .getTokenEfficiencyWorkspace(activeProjectId)
-          .then((tokSnap) => setTokenWorkspace(tokSnap))
-          .catch(() => {});
-        return;
-      }
-      client
-        .getTeamWorkspace(activeProjectId)
+    let hasConnectedOnce = false;
+    let wasDisconnected = false;
+    let reconciling = false;
+
+    const refreshScopedTeam = (projectId: string) => {
+      const gen = projectGuardRef.current.getGeneration();
+      return client
+        .getTeamWorkspace(projectId)
         .then((snap) => {
+          if (
+            !projectGuardRef.current.isActiveProject(projectId) ||
+            projectGuardRef.current.getGeneration() !== gen
+          ) {
+            return;
+          }
           setTeamSnapshot(snap);
           setActiveMemberId((curr) =>
             curr && snap.members.some((m) => m.id === curr) ? curr : (snap.members[0]?.id ?? null),
           );
         })
         .catch(() => {});
-      client
-        .getExecutionWorkspace(activeProjectId)
-        .then((execSnap) => setExecutionWorkspace(execSnap))
+    };
+
+    const refreshScopedExecution = (projectId: string) => {
+      const gen = projectGuardRef.current.getGeneration();
+      return client
+        .getExecutionWorkspace(projectId)
+        .then((execSnap) => {
+          if (
+            !projectGuardRef.current.isActiveProject(projectId) ||
+            projectGuardRef.current.getGeneration() !== gen
+          ) {
+            return;
+          }
+          setExecutionWorkspace(execSnap);
+        })
         .catch(() => {});
     };
+
+    const refreshDeferredSlice = (projectId: string, slice: 'art_direction' | 'animation_studio' | 'token_benchmark') => {
+      if (slice === 'art_direction') {
+        return deferredCache.ensureSlice(projectId, 'art_direction', deferredSliceFetchers.art_direction, {
+          force: true,
+        });
+      }
+      if (slice === 'animation_studio') {
+        return deferredCache.ensureSlice(projectId, 'animation_studio', deferredSliceFetchers.animation_studio, {
+          force: true,
+        });
+      }
+      return deferredCache.ensureSlice(projectId, 'token_benchmark', deferredSliceFetchers.token_benchmark, {
+        force: true,
+      });
+    };
+
+    const onTeamUpdate = (ev: MessageEvent) => {
+      let eventProjectId: string | undefined;
+      let eventTeamId: string | undefined;
+      try {
+        const data = JSON.parse(String(ev.data)) as { projectId?: string; teamId?: string };
+        eventProjectId = data.projectId;
+        eventTeamId = data.teamId;
+      } catch {
+        // Ignore malformed event payload
+        return;
+      }
+
+      const action = planTeamUpdateAction({
+        eventProjectId,
+        eventTeamId,
+        activeProjectId: activeProjectIdRef.current,
+        activeCenterMode: centerModeRef.current,
+        echoTracker: echoTrackerRef.current,
+      });
+
+      if (action.suppressedEcho || !action.targetProjectId) return;
+
+      for (const slice of action.markStaleDeferredSlices) {
+        deferredCache.markStale(action.targetProjectId, slice);
+      }
+      for (const slice of action.refreshDeferredSlices) {
+        void refreshDeferredSlice(action.targetProjectId, slice);
+      }
+      if (action.refreshTeam) {
+        void refreshScopedTeam(action.targetProjectId);
+      }
+      if (action.refreshExecution) {
+        void refreshScopedExecution(action.targetProjectId);
+      }
+    };
+
+    const handleConnectionReady = () => {
+      if (!hasConnectedOnce) {
+        hasConnectedOnce = true;
+        return;
+      }
+      if (!wasDisconnected || reconciling) return;
+      wasDisconnected = false;
+      reconciling = true;
+
+      const currentProjectId = activeProjectIdRef.current;
+      const currentMode = centerModeRef.current;
+      const plan = planReconnectReconciliation(currentProjectId, currentMode);
+
+      if (plan.markAllDeferredStale) {
+        deferredCache.markAllProjectSlicesStale();
+      }
+
+      const tasks: Array<Promise<unknown>> = [];
+      if (currentProjectId) {
+        if (plan.refreshTeam) tasks.push(refreshScopedTeam(currentProjectId));
+        if (plan.refreshExecution) tasks.push(refreshScopedExecution(currentProjectId));
+        for (const slice of plan.refreshActiveDeferredSlices) {
+          tasks.push(refreshDeferredSlice(currentProjectId, slice));
+        }
+      }
+
+      void Promise.all(tasks).finally(() => {
+        reconciling = false;
+      });
+    };
+
+    const handleError = () => {
+      if (hasConnectedOnce) {
+        wasDisconnected = true;
+      }
+    };
+
     es.addEventListener('team-update', onTeamUpdate as EventListener);
+    es.addEventListener('connected', handleConnectionReady as EventListener);
+    es.addEventListener('open', handleConnectionReady as EventListener);
+    es.addEventListener('error', handleError as EventListener);
+
     return () => {
       es.removeEventListener('team-update', onTeamUpdate as EventListener);
+      es.removeEventListener('connected', handleConnectionReady as EventListener);
+      es.removeEventListener('open', handleConnectionReady as EventListener);
+      es.removeEventListener('error', handleError as EventListener);
       es.close();
     };
-  }, [runtime, activeProjectId, client]);
+  }, [runtime, client, deferredCache, deferredSliceFetchers]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,
@@ -446,7 +685,11 @@ export default function App() {
   // Handlers
   const handleSelectProject = async (projectId: string) => {
     setActiveProjectId(projectId);
-    await refreshProjectState(projectId, { resetTabs: true });
+    await refreshProjectState(projectId, {
+      resetTabs: true,
+      kind: 'full_project_load',
+      includeProjects: false,
+    });
     appendOutput(`Switched workspace to project ${projectId}.`);
   };
 
@@ -455,22 +698,33 @@ export default function App() {
     const updatedList = await client.listProjects();
     setProjects(updatedList);
     setActiveProjectId(created.id);
-    await refreshProjectState(created.id, { resetTabs: true });
+    await refreshProjectState(created.id, {
+      resetTabs: true,
+      kind: 'full_project_load',
+      includeProjects: false,
+    });
     appendOutput(`Registered ${created.engineType.toUpperCase()} project "${created.name}".`);
     flashNotice(`Registered project "${created.name}".`);
   };
 
   const handleRemoveProject = async (projectId: string) => {
     await client.removeProject(projectId);
+    deferredCache.evictProject(projectId);
     const updatedList = await client.listProjects();
     setProjects(updatedList);
     if (activeProjectId === projectId) {
       const next = updatedList[0] ?? null;
       setActiveProjectId(next?.id ?? null);
       if (next) {
-        await refreshProjectState(next.id, { resetTabs: true });
+        await refreshProjectState(next.id, {
+          resetTabs: true,
+          kind: 'full_project_load',
+          includeProjects: false,
+        });
       } else {
+        projectGuardRef.current.setActiveProject(null);
         setFileTree([]);
+        disposeEditorModelsExcept(new Set());
         setOpenTabs([]);
         setActiveTabPath(null);
         setConversations([]);
@@ -485,9 +739,6 @@ export default function App() {
         setTeamSnapshot(null);
         setActiveMemberId(null);
         setExecutionWorkspace(null);
-        setArtDirectionWorkspace(null);
-        setAnimationWorkspace(null);
-        setTokenWorkspace(null);
       }
     }
     flashNotice('Removed project from workspace (local files untouched).');
@@ -495,10 +746,24 @@ export default function App() {
 
   const handleRefreshProject = async (projectId: string) => {
     await client.refreshProject(projectId);
-    const updatedList = await client.listProjects();
-    setProjects(updatedList);
     if (projectId === activeProjectId) {
-      await refreshProjectState(projectId);
+      // Single listProjects() inside manual_refresh + mark cached deferred slices stale
+      await refreshProjectState(projectId, { kind: 'manual_refresh', includeProjects: true });
+      deferredCache.markStale(projectId, 'art_direction');
+      deferredCache.markStale(projectId, 'animation_studio');
+      deferredCache.markStale(projectId, 'token_benchmark');
+      if (
+        centerModeRef.current === 'art_direction' ||
+        centerModeRef.current === 'animation_studio' ||
+        centerModeRef.current === 'token_benchmark'
+      ) {
+        await deferredCache.ensureSlicesForWorkspace(projectId, centerModeRef.current, deferredSliceFetchers, {
+          force: true,
+        });
+      }
+    } else {
+      const updatedList = await client.listProjects();
+      setProjects(updatedList);
     }
     appendOutput('Refreshed project structure and Git state.');
   };
@@ -562,6 +827,7 @@ export default function App() {
       }
       return filtered;
     });
+    disposeEditorModelByPath(relativePath);
   };
 
   const handleChangeDraft = (relativePath: string, value: string) => {
@@ -585,7 +851,7 @@ export default function App() {
           t.doc.relativePath === relativePath ? { doc: saved, draftContent: saved.content, isDirty: false } : t,
         ),
       );
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, { kind: 'file_save' });
       appendOutput(`Saved ${relativePath}.`);
       flashNotice(`Saved ${relativePath.split('/').pop()}.`);
     } catch (err) {
@@ -608,7 +874,7 @@ export default function App() {
         ? `using UnityEngine;\n\npublic class ${relativePath.split('/').pop()?.replace('.cs', '') || 'NewBehaviour'} : MonoBehaviour\n{\n}\n`
         : '';
     await client.createFile(activeProjectId, relativePath, createEntryModal, initialContent);
-    await refreshProjectState(activeProjectId);
+    await refreshProjectState(activeProjectId, { kind: 'structural_file_mutation' });
     if (createEntryModal === 'file') {
       await handleOpenFile(relativePath);
     }
@@ -628,8 +894,9 @@ export default function App() {
       activeTabPathRef.current = newPath;
       setActiveTabPath(newPath);
     }
+    disposeEditorModelByPath(oldPath);
     setAttachedFiles((prev) => prev.map((p) => (p === oldPath ? newPath : p)));
-    await refreshProjectState(activeProjectId);
+    await refreshProjectState(activeProjectId, { kind: 'structural_file_mutation' });
     appendOutput(`Renamed ${oldPath} -> ${newPath}.`);
   };
 
@@ -640,7 +907,7 @@ export default function App() {
       await client.deleteFile(activeProjectId, target);
       handleCloseTab(target);
       setAttachedFiles((prev) => prev.filter((p) => p !== target));
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, { kind: 'structural_file_mutation' });
       appendOutput(`Deleted ${target}.`);
     } catch (err) {
       reportError(err, 'Failed to delete file.');
@@ -679,8 +946,8 @@ export default function App() {
       if (!convId) {
         const created = await client.createConversation(activeProjectId, prompt.slice(0, 42));
         convId = created.id;
+        activeConversationIdRef.current = convId;
         setActiveConversationId(convId);
-        setConversations(await client.listConversations(activeProjectId));
       }
       await client.sendMessage({
         projectId: activeProjectId,
@@ -689,8 +956,7 @@ export default function App() {
         referencedFiles: attachedFiles,
         model: geminiStatus?.activeModel ?? 'gemini-2.5-pro',
       });
-      setMessages(await client.getMessages(convId));
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, { kind: 'chat_mutation' });
     } catch (err) {
       reportError(err, 'Failed to send prompt to Gemini CLI.');
     }
@@ -700,7 +966,9 @@ export default function App() {
     if (!activeProjectId) return;
     try {
       await client.decideApprovalOperation(operationId, decision);
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, {
+        kind: decision === 'approve' ? 'approval_applied' : 'approval_rejected',
+      });
       appendOutput(
         decision === 'approve'
           ? `Approved and applied operation ${operationId} (snapshot + checkpoint recorded).`
@@ -716,7 +984,9 @@ export default function App() {
     if (!activeProjectId) return;
     try {
       await client.decideApprovalBatch(batchId, decision);
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, {
+        kind: decision === 'approve' ? 'approval_applied' : 'approval_rejected',
+      });
       appendOutput(
         decision === 'approve'
           ? `Approved and applied batch ${batchId} with pre-change snapshots and Git checkpoint.`
@@ -732,7 +1002,7 @@ export default function App() {
     if (!activeProjectId) return;
     try {
       const res = await client.restoreFileSnapshot(snapshotId);
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, { kind: 'rollback_mutation' });
       appendOutput(`Restored ${res.restoredPath} from snapshot.`);
       flashNotice(`Restored ${res.restoredPath} and logged recovery operation.`);
     } catch (err) {
@@ -744,7 +1014,7 @@ export default function App() {
     if (!activeProjectId) return;
     try {
       const res = await client.restoreTaskRollback(taskId);
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, { kind: 'rollback_mutation' });
       appendOutput(`Rolled back task ${taskId} (${res.restoredCount} files restored).`);
       flashNotice(`Rolled back task (${res.restoredCount} files restored).`);
     } catch (err) {
@@ -754,6 +1024,7 @@ export default function App() {
 
   // --- Multi-Agent Team Collaboration Handlers ---
   const applyTeamUpdate = useCallback((snap: TeamWorkspaceSnapshot, message?: string) => {
+    echoTrackerRef.current.recordAuthoritativeMutation(snap.team.projectId, 'team');
     setTeamSnapshot(snap);
     setActiveMemberId((curr) =>
       curr && snap.members.some((m) => m.id === curr) ? curr : (snap.members[0]?.id ?? null),
@@ -851,6 +1122,7 @@ export default function App() {
   const handleSetExecutionMode = async (mode: ExecutionMode) => {
     if (!activeProjectId) return;
     const snap = await client.setProjectExecutionMode(activeProjectId, mode);
+    echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
     setExecutionWorkspace(snap);
     appendOutput(`[execution] Switched execution mode to ${mode}.`);
     flashNotice(`Execution mode set to ${mode.replace('_', ' ')}.`);
@@ -858,7 +1130,8 @@ export default function App() {
 
   const handleCreateExecutionTask = async (input: CreateExecutionTaskInput) => {
     const detail = await client.createExecutionTask(input);
-    await refreshProjectState(input.projectId);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'execution');
+    await refreshProjectState(input.projectId, { kind: 'execution_metadata_mutation' });
     appendOutput(`[execution] Staged task ${detail.task.id} (${detail.task.state}).`);
     flashNotice(`Task staged -> ${detail.task.state}.`);
     return detail;
@@ -866,7 +1139,10 @@ export default function App() {
 
   const handleApproveExecutionPlan = async (input: ApproveExecutionPlanInput) => {
     const detail = await client.approveExecutionPlan(input);
-    if (activeProjectId) await refreshProjectState(activeProjectId);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+      await refreshProjectState(activeProjectId, { kind: 'execution_metadata_mutation' });
+    }
     appendOutput(`[execution] Plan ${input.decision}d -> ${detail.task.state}.`);
     flashNotice(`Execution plan ${input.decision}d (${detail.task.state}).`);
     return detail;
@@ -874,7 +1150,10 @@ export default function App() {
 
   const handleExecuteExecutionTask = async (input: ExecuteExecutionTaskInput) => {
     const detail = await client.executeExecutionTask(input);
-    if (activeProjectId) await refreshProjectState(activeProjectId);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+      await refreshProjectState(activeProjectId, { kind: 'execution_mutating_run' });
+    }
     appendOutput(`[execution] Executed task ${detail.task.id} -> ${detail.task.state}.`);
     flashNotice(`Task execution reached state: ${detail.task.state}.`);
     return detail;
@@ -882,7 +1161,10 @@ export default function App() {
 
   const handleRevalidateExecutionTask = async (input: RevalidateExecutionTaskInput) => {
     const detail = await client.revalidateExecutionTask(input);
-    if (activeProjectId) await refreshProjectState(activeProjectId);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+      await refreshProjectState(activeProjectId, { kind: 'execution_metadata_mutation' });
+    }
     appendOutput(`[execution] Revalidated task ${detail.task.id} -> ${detail.task.state}.`);
     flashNotice(`Revalidated task (${detail.task.state}).`);
     return detail;
@@ -890,7 +1172,10 @@ export default function App() {
 
   const handleRollbackExecutionTask = async (input: RollbackExecutionTaskInput) => {
     const res = await client.rollbackExecutionTask(input);
-    if (activeProjectId) await refreshProjectState(activeProjectId);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+      await refreshProjectState(activeProjectId, { kind: 'rollback_mutation' });
+    }
     appendOutput(`[execution] ${res.summary}`);
     flashNotice(res.summary);
     return res;
@@ -898,7 +1183,10 @@ export default function App() {
 
   const handleReplayExecutionTask = async (input: ReplayExecutionTaskInput) => {
     const res = await client.replayExecutionTask(input);
-    if (activeProjectId) await refreshProjectState(activeProjectId);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+      await refreshProjectState(activeProjectId, { kind: 'execution_mutating_run' });
+    }
     appendOutput(`[execution] ${res.summary}`);
     flashNotice(res.summary);
     return res;
@@ -906,7 +1194,10 @@ export default function App() {
 
   const handleCancelExecutionTask = async (input: CancelExecutionTaskInput) => {
     const detail = await client.cancelExecutionTask(input);
-    if (activeProjectId) await refreshProjectState(activeProjectId);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+      await refreshProjectState(activeProjectId, { kind: 'execution_metadata_mutation' });
+    }
     appendOutput(`[execution] Cancelled task ${detail.task.id}.`);
     flashNotice(`Cancelled task ${detail.task.id}.`);
     return detail;
@@ -922,6 +1213,7 @@ export default function App() {
   const handleSetDefaultExecutionProvider = async (providerId: ExecutionProviderId) => {
     if (!activeProjectId) return;
     const snap = await client.setDefaultExecutionProvider(activeProjectId, providerId);
+    echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
     setExecutionWorkspace(snap);
     appendOutput(`[providers] Default execution provider set to ${providerId}.`);
     flashNotice(`Default execution provider set to ${providerId}.`);
@@ -938,6 +1230,7 @@ export default function App() {
 
   const handleCreateWorktree = async (input: CreateWorktreeInput) => {
     const created = await client.createManagedWorktree(input);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'execution');
     await handleRefreshWorktrees();
     appendOutput(`[worktrees] Created Git worktree on branch "${created.branchName}".`);
     flashNotice(`Created isolated Git worktree on branch "${created.branchName}".`);
@@ -945,6 +1238,9 @@ export default function App() {
 
   const handleRemoveWorktree = async (input: RemoveWorktreeInput) => {
     const res = await client.removeManagedWorktree(input);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+    }
     setExecutionWorkspace((prev) =>
       prev ? { ...prev, worktrees: res.worktrees, worktreeConflicts: res.conflicts } : prev,
     );
@@ -954,24 +1250,25 @@ export default function App() {
 
   const handleRefreshOrcaDiagnostics = async () => {
     const [diag, reports] = await Promise.all([
-      client.getOrcaDiagnostics(),
+      deferredCache.ensureOrcaDiagnostics(() => client.getOrcaDiagnostics(), { force: true }),
       client.listExecutionProviders(),
     ]);
-    setOrcaDiagnostics(diag);
     setExecutionWorkspace((prev) => (prev ? { ...prev, providers: reports } : prev));
-    appendOutput(
-      `[orca] Rechecked Orca CLI capabilities (installed=${diag.installed}, connected=${diag.runtimeConnected}, enforcement=${diag.approvalEnforcementLevel}).`,
-    );
-    flashNotice(
-      diag.installed
-        ? `Orca CLI ${diag.version ?? 'unknown'} checked (${diag.approvalEnforcementLevel} / ${diag.executionTrustLevel}).`
-        : 'Orca CLI not detected on this host (fail-closed).',
-    );
+    if (diag) {
+      appendOutput(
+        `[orca] Rechecked Orca CLI capabilities (installed=${diag.installed}, connected=${diag.runtimeConnected}, enforcement=${diag.approvalEnforcementLevel}).`,
+      );
+      flashNotice(
+        diag.installed
+          ? `Orca CLI ${diag.version ?? 'unknown'} checked (${diag.approvalEnforcementLevel} / ${diag.executionTrustLevel}).`
+          : 'Orca CLI not detected on this host (fail-closed).',
+      );
+    }
   };
 
   const handleTestOrcaConnection = async () => {
     const diag = await client.testOrcaConnection();
-    setOrcaDiagnostics(diag);
+    deferredCache.setAuthoritativeOrcaDiagnostics(diag);
     appendOutput(
       `[orca] Connection test completed (connected=${diag.runtimeConnected}, geminiAgent=${diag.geminiAgentInstalled}).`,
     );
@@ -985,14 +1282,17 @@ export default function App() {
 
   const handleOpenOrcaApp = async () => {
     const res = await client.openOrcaApp();
-    setOrcaDiagnostics(res.diagnostics);
+    deferredCache.setAuthoritativeOrcaDiagnostics(res.diagnostics);
     appendOutput(`[orca] ${res.message}`);
     flashNotice(res.message, res.opened ? 'info' : 'error');
   };
 
   const handleSwitchTaskProvider = async (input: SwitchTaskProviderInput): Promise<SwitchTaskProviderResult> => {
     const res = await client.switchTaskProvider(input);
-    if (activeProjectId) await refreshProjectState(activeProjectId);
+    if (activeProjectId) {
+      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
+      await refreshProjectState(activeProjectId, { kind: 'execution_metadata_mutation' });
+    }
     appendOutput(
       `[providers] Switched task ${input.taskId} from ${res.switchAudit.fromProvider} -> ${res.switchAudit.toProvider} (attempt #${res.switchAudit.newAttemptNumber}; new approval required).`,
     );
@@ -1010,13 +1310,13 @@ export default function App() {
   // --- Project Art Direction System Handlers (Global Phase 3) ---
   const handleRefreshArtDirection = async () => {
     if (!activeProjectId) return;
-    const snap = await client.getArtDirectionWorkspace(activeProjectId);
-    setArtDirectionWorkspace(snap);
+    await deferredCache.ensureSlice(activeProjectId, 'art_direction', deferredSliceFetchers.art_direction, { force: true });
   };
 
   const handleSaveArtBibleDraft = async (input: SaveArtBibleDraftInput) => {
     const snap = await client.saveArtBibleDraft(input);
-    setArtDirectionWorkspace(snap);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', snap);
     appendOutput(`[art] Saved Project Art Bible draft v${snap.artBible?.latestVersion ?? '?'}.`);
   };
 
@@ -1024,7 +1324,9 @@ export default function App() {
     input: ApproveArtBibleVersionInput,
   ): Promise<ArtDirectionImpactReportRecord> => {
     const res = await client.approveArtBibleVersion(input);
-    setArtDirectionWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', res.workspace);
+    deferredCache.invalidate(input.projectId, 'animation_studio');
     appendOutput(`[art] ${res.impactReport.summary}`);
     flashNotice(res.impactReport.summary);
     return res.impactReport;
@@ -1032,31 +1334,36 @@ export default function App() {
 
   const handleCreateReferenceAsset = async (input: CreateReferenceAssetInput) => {
     const snap = await client.createReferenceAsset(input);
-    setArtDirectionWorkspace(snap);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', snap);
     appendOutput(`[art] Registered reference asset "${input.name}" [${input.role}].`);
   };
 
   const handleApproveReferenceAsset = async (input: ApproveReferenceAssetInput) => {
     const snap = await client.approveReferenceAsset(input);
-    setArtDirectionWorkspace(snap);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', snap);
     appendOutput(`[art] Marked reference ${input.referenceId} as ${input.decision}.`);
   };
 
   const handleUpsertCharacterProfile = async (input: UpsertCharacterProfileInput) => {
     const snap = await client.upsertCharacterProfile(input);
-    setArtDirectionWorkspace(snap);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', snap);
     appendOutput(`[art] Saved persistent character identity "${input.name}".`);
   };
 
   const handleUpsertArtDirectionProfile = async (input: UpsertArtDirectionProfileInput) => {
     const snap = await client.upsertArtDirectionProfile(input);
-    setArtDirectionWorkspace(snap);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', snap);
     appendOutput(`[art] Saved production profile "${input.name}" [${input.category}].`);
   };
 
   const handleSaveAssetRecipe = async (input: SaveAssetRecipeInput) => {
     const snap = await client.saveAssetRecipe(input);
-    setArtDirectionWorkspace(snap);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', snap);
     appendOutput(`[art] Saved Asset Production Recipe "${input.name}".`);
   };
 
@@ -1064,7 +1371,8 @@ export default function App() {
     input: CompileAssetContractInput,
   ): Promise<AssetProductionContractRecord> => {
     const res = await client.compileAssetContract(input);
-    setArtDirectionWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', res.workspace);
     appendOutput(
       `[art] Compiled contract ${res.contract.id} for "${res.contract.assetId}" (${res.contract.approvalStatus}).`,
     );
@@ -1075,7 +1383,9 @@ export default function App() {
     input: ApproveAssetContractInput,
   ): Promise<AssetProductionContractRecord> => {
     const res = await client.approveAssetContract(input);
-    setArtDirectionWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'art-direction');
+    deferredCache.setAuthoritativeData(input.projectId, 'art_direction', res.workspace);
+    deferredCache.invalidate(input.projectId, 'animation_studio');
     appendOutput(`[art] Approved Asset Production Contract ${res.contract.id}.`);
     flashNotice(`Approved contract ${res.contract.id}.`);
     return res.contract;
@@ -1084,19 +1394,22 @@ export default function App() {
   // --- Animation Art Studio Handlers (Global Phase 4) ---
   const handleRefreshAnimationStudio = async () => {
     if (!activeProjectId) return;
-    const snap = await client.getAnimationStudioWorkspace(activeProjectId);
-    setAnimationWorkspace(snap);
+    await deferredCache.ensureSlicesForWorkspace(activeProjectId, 'animation_studio', deferredSliceFetchers, {
+      force: true,
+    });
   };
 
   const handleCreateAnimationProject = async (input: CreateAnimationProjectInput) => {
     const res = await client.createAnimationProject(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(`[animation] Created Animation Project "${res.animationProject.name}".`);
   };
 
   const handleCreateAnimationTask = async (input: CreateAnimationTaskInput) => {
     const res = await client.createAnimationTask(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(
       `[animation] ${res.deduplicated ? 'Deduplicated' : 'Staged'} task "${res.task.title}" (job ${res.job.id}, ${res.job.status}).`,
     );
@@ -1104,31 +1417,36 @@ export default function App() {
 
   const handleApproveAnimationJob = async (input: ApproveAnimationJobInput) => {
     const res = await client.approveAnimationJob(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(`[animation] Job ${res.job.id} -> ${res.job.status}.`);
   };
 
   const handleCancelAnimationJob = async (input: CancelAnimationJobInput) => {
     const res = await client.cancelAnimationJob(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(`[animation] Cancelled job ${res.job.id} (${res.job.cancellationState}).`);
   };
 
   const handleReplayAnimationProcessing = async (input: ReplayAnimationProcessingInput) => {
     const res = await client.replayAnimationProcessing(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(`[animation] Replayed local PNG processing -> rev ${res.version.revisionNumber} (0 cloud calls).`);
   };
 
   const handleCreateAnimationFrameRevision = async (input: CreateFrameRevisionInput) => {
     const res = await client.createAnimationFrameRevision(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(`[animation] Created frame revision rev ${res.version.revisionNumber} for frame #${input.frameIndex}.`);
   };
 
   const handleCreateSkeletalClipRevision = async (input: EditSkeletalClipRevisionInput) => {
     const res = await client.createSkeletalClipRevision(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(
       `[animation] Created 2D skeletal revision rev ${res.version.revisionNumber} (${res.clip.keyframes.length} keyframes, validation=${res.validationRun.overallStatus}).`,
     );
@@ -1136,7 +1454,8 @@ export default function App() {
 
   const handleCreateCharacter3DClipRevision = async (input: EditCharacter3DClipRevisionInput) => {
     const res = await client.createCharacter3DClipRevision(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(
       `[animation] Created 3D character revision rev ${res.version.revisionNumber} (${res.clip.keyframes.length} keyframes, rootMotion=${res.clip.rootMotionMode}, validation=${res.validationRun.overallStatus}).`,
     );
@@ -1144,7 +1463,8 @@ export default function App() {
 
   const handleRetargetCharacter3DClip = async (input: RetargetCharacter3DClipInput) => {
     const res = await client.retargetCharacter3DClip(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(
       `[animation] Retargeted 3D clip -> target=${res.retargetingReport.targetRigType} (compatible=${res.retargetingReport.compatible}, mapped=${res.retargetingReport.mappedBones.length}, unmapped=${res.retargetingReport.unmappedAnimatedBones.length}).`,
     );
@@ -1155,7 +1475,8 @@ export default function App() {
     input: RunVisualConsistencyInput,
   ): Promise<VisualConsistencyRunRecord> => {
     const res = await client.runVisualConsistencyValidation(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(
       `[animation] Visual Consistency Validation -> ${res.validationRun.overallStatus} (canApprove=${res.validationRun.canApprove}).`,
     );
@@ -1164,13 +1485,15 @@ export default function App() {
 
   const handleReviewAnimationVersion = async (input: ReviewAnimationVersionInput) => {
     const res = await client.reviewAnimationVersion(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(`[animation] Marked revision ${res.version.revisionNumber} as ${res.version.reviewStatus}.`);
   };
 
   const handlePlanUnityImport = async (input: PlanUnityImportInput): Promise<UnityAssetImportRecord> => {
     const res = await client.planUnityAssetImport(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(
       `[animation] Planned Unity 2D import ${res.importRecord.id} -> ${res.importRecord.destinationDir} (${res.importRecord.proposedFiles.length} files).`,
     );
@@ -1179,9 +1502,10 @@ export default function App() {
 
   const handleApproveUnityImport = async (input: ApproveUnityImportInput): Promise<UnityAssetImportRecord> => {
     const res = await client.approveUnityAssetImport(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     if (activeProjectId) {
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, { kind: 'unity_import_mutation' });
     }
     appendOutput(`[animation] Unity 2D import ${res.importRecord.id} -> ${res.importRecord.approvalStatus}.`);
     return res.importRecord;
@@ -1189,9 +1513,10 @@ export default function App() {
 
   const handleRollbackUnityImport = async (input: RollbackUnityImportInput) => {
     const res = await client.rollbackUnityAssetImport(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     if (activeProjectId) {
-      await refreshProjectState(activeProjectId);
+      await refreshProjectState(activeProjectId, { kind: 'unity_import_mutation' });
     }
     appendOutput(
       `[animation] Rolled back Unity import ${input.importId}: restored=${res.restoredFiles.length}, deleted=${res.deletedFiles.length}, preservedExternal=${res.preservedExternalEdits.length}.`,
@@ -1212,7 +1537,8 @@ export default function App() {
 
   const handleUpdateAnimationBudget = async (input: UpdateAnimationBudgetInput) => {
     const res = await client.updateAnimationCostBudget(input);
-    setAnimationWorkspace(res.workspace);
+    echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'animation-studio');
+    deferredCache.setAuthoritativeData(input.projectId, 'animation_studio', res.workspace);
     appendOutput(
       `[animation] Updated animation cost limits (per-job $${res.budget.perJobLimitUsd.toFixed(2)}, project $${res.budget.projectBudgetLimitUsd.toFixed(2)}).`,
     );
@@ -1222,6 +1548,29 @@ export default function App() {
     setHelpTopicId(topicId);
     setCenterMode('help');
   };
+
+  const handleRetryLazyWorkspace = useCallback((workspaceId: LazyWorkspaceId) => {
+    const nextGen = LAZY_WORKSPACE_CONTROLLERS[workspaceId].retry();
+    setLazyRetryVersions((prev) => ({ ...prev, [workspaceId]: nextGen }));
+    appendOutput(`[workspace] Retrying load for ${LAZY_WORKSPACE_LABELS[workspaceId]} (attempt #${nextGen + 1}).`);
+  }, [appendOutput]);
+
+  const handleLazyWorkspaceError = useCallback(
+    (record: SanitizedWorkspaceErrorLog) => {
+      const label =
+        LAZY_WORKSPACE_LABELS[record.workspaceId as LazyWorkspaceId] ?? record.workspaceId;
+      appendOutput(`[workspace-error] ${label} failed (${record.errorName}): ${record.message}`);
+      flashNotice(`${label} failed to load. You can retry or switch to another workspace.`, 'error');
+    },
+    [appendOutput, flashNotice],
+  );
+
+  const LazyTeamWorkspace = teamLazy.getComponent();
+  const LazyHelpDocumentationWorkspace = helpDocumentationLazy.getComponent();
+  const LazyArtDirectionWorkspace = artDirectionLazy.getComponent();
+  const LazyAnimationStudioWorkspace = animationStudioLazy.getComponent();
+  const LazyTokenBenchmarkWorkspace = tokenBenchmarkLazy.getComponent();
+  const LazyExecutionWorkspace = executionLazy.getComponent();
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0e1116] text-slate-200 overflow-hidden">
@@ -1279,33 +1628,45 @@ export default function App() {
           onInitGit={async () => {
             if (!activeProjectId) return;
             await client.initGitRepo(activeProjectId);
-            setProjects(await client.listProjects());
-            await refreshProjectState(activeProjectId);
+            await refreshProjectState(activeProjectId, {
+              kind: 'git_commit_or_branch',
+              includeProjects: true,
+            });
           }}
           onGitCommit={async (message) => {
             if (!activeProjectId) return;
             await client.gitCommit(activeProjectId, message);
-            await refreshProjectState(activeProjectId);
+            await refreshProjectState(activeProjectId, {
+              kind: 'git_commit_or_branch',
+              includeProjects: false,
+            });
             flashNotice('Created Git commit.');
           }}
           onGitCreateBranch={async (name) => {
             if (!activeProjectId) return;
             await client.gitCreateBranch(activeProjectId, name, true);
-            setProjects(await client.listProjects());
-            await refreshProjectState(activeProjectId);
+            await refreshProjectState(activeProjectId, {
+              kind: 'git_commit_or_branch',
+              includeProjects: true,
+            });
             flashNotice(`Created and switched to branch "${name}".`);
           }}
           onGitCheckoutBranch={async (name) => {
             if (!activeProjectId) return;
             await client.gitCheckoutBranch(activeProjectId, name);
-            setProjects(await client.listProjects());
-            await refreshProjectState(activeProjectId);
+            await refreshProjectState(activeProjectId, {
+              kind: 'git_checkout_or_revert',
+              includeProjects: true,
+            });
             flashNotice(`Switched to branch "${name}".`);
           }}
           onGitRevertCommit={async (hash) => {
             if (!activeProjectId) return;
             await client.gitRevertCommit(activeProjectId, hash);
-            await refreshProjectState(activeProjectId);
+            await refreshProjectState(activeProjectId, {
+              kind: 'git_checkout_or_revert',
+              includeProjects: false,
+            });
             flashNotice(`Safely reverted commit ${hash.slice(0, 7)}.`);
           }}
           conversations={conversations}
@@ -1333,130 +1694,227 @@ export default function App() {
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {centerMode === 'team' ? (
-              <TeamWorkspace
-                projectId={activeProjectId ?? ''}
-                projectBranch={activeProject?.gitBranch ?? null}
-                snapshot={teamSnapshot}
-                activeMemberId={activeMemberId}
-                onSelectActiveMember={setActiveMemberId}
-                activeTab={teamTab}
-                onChangeTab={setTeamTab}
-                availableFilePaths={availableFilePaths}
-                onOpenFile={handleOpenFile}
-                onCreateTeam={handleCreateTeam}
-                onUpdateHosting={handleUpdateTeamHosting}
-                onAddMember={handleAddTeamMember}
-                onUpdateMember={handleUpdateTeamMember}
-                onRemoveMember={handleRemoveTeamMember}
-                onSetFileClaim={handleSetFileClaim}
-                onCreateKnowledge={handleCreateSharedKnowledge}
-                onTogglePinKnowledge={handleTogglePinKnowledge}
-                onDeleteKnowledge={handleDeleteSharedKnowledge}
-                onRunSync={handleRunTeamSync}
-              />
+              <WorkspaceErrorBoundary
+                workspaceId="team"
+                workspaceLabel={LAZY_WORKSPACE_LABELS.team}
+                resetKey={activeProjectId}
+                onRetry={() => handleRetryLazyWorkspace('team')}
+                onReturnToSafeWorkspace={() => setCenterMode('editor')}
+                onError={handleLazyWorkspaceError}
+              >
+                <Suspense fallback={<WorkspaceLoadingFallback workspaceLabel={LAZY_WORKSPACE_LABELS.team} />}>
+                  <LazyTeamWorkspace
+                    key={`team-${lazyRetryVersions.team}`}
+                    projectId={activeProjectId ?? ''}
+                    projectBranch={activeProject?.gitBranch ?? null}
+                    snapshot={teamSnapshot}
+                    activeMemberId={activeMemberId}
+                    onSelectActiveMember={setActiveMemberId}
+                    activeTab={teamTab}
+                    onChangeTab={setTeamTab}
+                    availableFilePaths={availableFilePaths}
+                    onOpenFile={handleOpenFile}
+                    onCreateTeam={handleCreateTeam}
+                    onUpdateHosting={handleUpdateTeamHosting}
+                    onAddMember={handleAddTeamMember}
+                    onUpdateMember={handleUpdateTeamMember}
+                    onRemoveMember={handleRemoveTeamMember}
+                    onSetFileClaim={handleSetFileClaim}
+                    onCreateKnowledge={handleCreateSharedKnowledge}
+                    onTogglePinKnowledge={handleTogglePinKnowledge}
+                    onDeleteKnowledge={handleDeleteSharedKnowledge}
+                    onRunSync={handleRunTeamSync}
+                  />
+                </Suspense>
+              </WorkspaceErrorBoundary>
             ) : centerMode === 'help' ? (
-              <HelpDocumentationWorkspace initialTopicId={helpTopicId} />
+              <WorkspaceErrorBoundary
+                workspaceId="help"
+                workspaceLabel={LAZY_WORKSPACE_LABELS.help}
+                resetKey={activeProjectId}
+                onRetry={() => handleRetryLazyWorkspace('help')}
+                onReturnToSafeWorkspace={() => setCenterMode('editor')}
+                onError={handleLazyWorkspaceError}
+              >
+                <Suspense fallback={<WorkspaceLoadingFallback workspaceLabel={LAZY_WORKSPACE_LABELS.help} />}>
+                  <LazyHelpDocumentationWorkspace
+                    key={`help-${lazyRetryVersions.help}`}
+                    initialTopicId={helpTopicId}
+                  />
+                </Suspense>
+              </WorkspaceErrorBoundary>
             ) : centerMode === 'art_direction' ? (
-              <ArtDirectionWorkspace
-                project={activeProject}
-                workspace={artDirectionWorkspace}
-                teamSnapshot={teamSnapshot}
-                activeMemberId={activeMemberId}
-                onRefresh={handleRefreshArtDirection}
-                onSaveArtBibleDraft={handleSaveArtBibleDraft}
-                onApproveArtBibleVersion={handleApproveArtBibleVersion}
-                onCreateReferenceAsset={handleCreateReferenceAsset}
-                onApproveReferenceAsset={handleApproveReferenceAsset}
-                onUpsertCharacterProfile={handleUpsertCharacterProfile}
-                onUpsertArtDirectionProfile={handleUpsertArtDirectionProfile}
-                onSaveAssetRecipe={handleSaveAssetRecipe}
-                onCompileAssetContract={handleCompileAssetContract}
-                onApproveAssetContract={handleApproveAssetContract}
-                onOpenHelpTopic={handleOpenHelpTopic}
-              />
+              <WorkspaceErrorBoundary
+                workspaceId="art_direction"
+                workspaceLabel={LAZY_WORKSPACE_LABELS.art_direction}
+                resetKey={activeProjectId}
+                onRetry={() => handleRetryLazyWorkspace('art_direction')}
+                onReturnToSafeWorkspace={() => setCenterMode('editor')}
+                onError={handleLazyWorkspaceError}
+              >
+                <Suspense fallback={<WorkspaceLoadingFallback workspaceLabel={LAZY_WORKSPACE_LABELS.art_direction} />}>
+                  <LazyArtDirectionWorkspace
+                    key={`art_direction-${lazyRetryVersions.art_direction}`}
+                    project={activeProject}
+                    workspace={artDirectionWorkspace}
+                    teamSnapshot={teamSnapshot}
+                    activeMemberId={activeMemberId}
+                    onRefresh={handleRefreshArtDirection}
+                    onSaveArtBibleDraft={handleSaveArtBibleDraft}
+                    onApproveArtBibleVersion={handleApproveArtBibleVersion}
+                    onCreateReferenceAsset={handleCreateReferenceAsset}
+                    onApproveReferenceAsset={handleApproveReferenceAsset}
+                    onUpsertCharacterProfile={handleUpsertCharacterProfile}
+                    onUpsertArtDirectionProfile={handleUpsertArtDirectionProfile}
+                    onSaveAssetRecipe={handleSaveAssetRecipe}
+                    onCompileAssetContract={handleCompileAssetContract}
+                    onApproveAssetContract={handleApproveAssetContract}
+                    onOpenHelpTopic={handleOpenHelpTopic}
+                    loadingState={artDirectionEntry.status}
+                    loadError={artDirectionEntry.error}
+                    onRetryLoad={handleRefreshArtDirection}
+                  />
+                </Suspense>
+              </WorkspaceErrorBoundary>
             ) : centerMode === 'animation_studio' ? (
-              <AnimationStudioWorkspace
-                project={activeProject}
-                artDirectionWorkspace={artDirectionWorkspace}
-                workspace={animationWorkspace}
-                activeMemberId={activeMemberId}
-                onRefresh={handleRefreshAnimationStudio}
-                onCreateProject={handleCreateAnimationProject}
-                onCreateTask={handleCreateAnimationTask}
-                onApproveJob={handleApproveAnimationJob}
-                onCancelJob={handleCancelAnimationJob}
-                onReplayProcessing={handleReplayAnimationProcessing}
-                onCreateFrameRevision={handleCreateAnimationFrameRevision}
-                onCreateSkeletalClipRevision={handleCreateSkeletalClipRevision}
-                onCreateCharacter3DClipRevision={handleCreateCharacter3DClipRevision}
-                onRetargetCharacter3DClip={handleRetargetCharacter3DClip}
-                onRunValidation={handleRunVisualConsistency}
-                onReviewVersion={handleReviewAnimationVersion}
-                onPlanUnityImport={handlePlanUnityImport}
-                onApproveUnityImport={handleApproveUnityImport}
-                onRollbackUnityImport={handleRollbackUnityImport}
-                onLoadLineage={handleLoadAssetLineage}
-                onUpdateBudget={handleUpdateAnimationBudget}
-                onOpenHelpTopic={handleOpenHelpTopic}
-                onSwitchToArtDirection={() => setCenterMode('art_direction')}
-              />
+              <WorkspaceErrorBoundary
+                workspaceId="animation_studio"
+                workspaceLabel={LAZY_WORKSPACE_LABELS.animation_studio}
+                resetKey={activeProjectId}
+                onRetry={() => handleRetryLazyWorkspace('animation_studio')}
+                onReturnToSafeWorkspace={() => setCenterMode('editor')}
+                onError={handleLazyWorkspaceError}
+              >
+                <Suspense fallback={<WorkspaceLoadingFallback workspaceLabel={LAZY_WORKSPACE_LABELS.animation_studio} />}>
+                  <LazyAnimationStudioWorkspace
+                    key={`animation_studio-${lazyRetryVersions.animation_studio}`}
+                    project={activeProject}
+                    artDirectionWorkspace={artDirectionWorkspace}
+                    workspace={animationWorkspace}
+                    activeMemberId={activeMemberId}
+                    onRefresh={handleRefreshAnimationStudio}
+                    onCreateProject={handleCreateAnimationProject}
+                    onCreateTask={handleCreateAnimationTask}
+                    onApproveJob={handleApproveAnimationJob}
+                    onCancelJob={handleCancelAnimationJob}
+                    onReplayProcessing={handleReplayAnimationProcessing}
+                    onCreateFrameRevision={handleCreateAnimationFrameRevision}
+                    onCreateSkeletalClipRevision={handleCreateSkeletalClipRevision}
+                    onCreateCharacter3DClipRevision={handleCreateCharacter3DClipRevision}
+                    onRetargetCharacter3DClip={handleRetargetCharacter3DClip}
+                    onRunValidation={handleRunVisualConsistency}
+                    onReviewVersion={handleReviewAnimationVersion}
+                    onPlanUnityImport={handlePlanUnityImport}
+                    onApproveUnityImport={handleApproveUnityImport}
+                    onRollbackUnityImport={handleRollbackUnityImport}
+                    onLoadLineage={handleLoadAssetLineage}
+                    onUpdateBudget={handleUpdateAnimationBudget}
+                    onOpenHelpTopic={handleOpenHelpTopic}
+                    onSwitchToArtDirection={() => setCenterMode('art_direction')}
+                    loadingState={animationUiState.status}
+                    loadError={animationUiState.error}
+                    onRetryLoad={handleRefreshAnimationStudio}
+                  />
+                </Suspense>
+              </WorkspaceErrorBoundary>
             ) : centerMode === 'token_benchmark' ? (
-              <TokenBenchmarkWorkspace
-                project={activeProject}
-                workspace={tokenWorkspace}
-                onRefresh={async () => {
-                  if (!activeProjectId) return;
-                  const snap = await client.getTokenEfficiencyWorkspace(activeProjectId);
-                  setTokenWorkspace(snap);
-                }}
-                onRunBenchmark={async (input) => {
-                  const res = await client.runTokenBenchmark(input);
-                  setTokenWorkspace(res.workspace);
-                }}
-                onCompareRuns={(baselineRunId, optimizedRunId) =>
-                  client.compareTokenBenchmarkRuns(baselineRunId, optimizedRunId)
-                }
-                onPreviewContext={(input) => client.previewContextEngineering(input)}
-                onUpdateBudgetPolicy={async (input) => {
-                  const res = await client.updateTokenBudgetPolicy(input);
-                  setTokenWorkspace(res.workspace);
-                }}
-                onExportReport={async (format) => {
-                  if (!activeProjectId) throw new Error('No active project selected.');
-                  return client.exportTokenBenchmarkReport(activeProjectId, format);
-                }}
-              />
+              <WorkspaceErrorBoundary
+                workspaceId="token_benchmark"
+                workspaceLabel={LAZY_WORKSPACE_LABELS.token_benchmark}
+                resetKey={activeProjectId}
+                onRetry={() => handleRetryLazyWorkspace('token_benchmark')}
+                onReturnToSafeWorkspace={() => setCenterMode('editor')}
+                onError={handleLazyWorkspaceError}
+              >
+                <Suspense fallback={<WorkspaceLoadingFallback workspaceLabel={LAZY_WORKSPACE_LABELS.token_benchmark} />}>
+                  <LazyTokenBenchmarkWorkspace
+                    key={`token_benchmark-${lazyRetryVersions.token_benchmark}`}
+                    project={activeProject}
+                    workspace={tokenWorkspace}
+                    loadingState={tokenEntry.status}
+                    loadError={tokenEntry.error}
+                    onRetryLoad={async () => {
+                      if (!activeProjectId) return;
+                      await deferredCache.ensureSlice(
+                        activeProjectId,
+                        'token_benchmark',
+                        deferredSliceFetchers.token_benchmark,
+                        { force: true },
+                      );
+                    }}
+                    onRefresh={async () => {
+                      if (!activeProjectId) return;
+                      await deferredCache.ensureSlice(
+                        activeProjectId,
+                        'token_benchmark',
+                        deferredSliceFetchers.token_benchmark,
+                        { force: true },
+                      );
+                    }}
+                    onRunBenchmark={async (input) => {
+                      const res = await client.runTokenBenchmark(input);
+                      echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'token-benchmark');
+                      deferredCache.setAuthoritativeData(input.projectId, 'token_benchmark', res.workspace);
+                    }}
+                    onCompareRuns={(baselineRunId, optimizedRunId) =>
+                      client.compareTokenBenchmarkRuns(baselineRunId, optimizedRunId)
+                    }
+                    onPreviewContext={(input) => client.previewContextEngineering(input)}
+                    onUpdateBudgetPolicy={async (input) => {
+                      const res = await client.updateTokenBudgetPolicy(input);
+                      echoTrackerRef.current.recordAuthoritativeMutation(input.projectId, 'token-benchmark');
+                      deferredCache.setAuthoritativeData(input.projectId, 'token_benchmark', res.workspace);
+                    }}
+                    onExportReport={async (format) => {
+                      if (!activeProjectId) throw new Error('No active project selected.');
+                      return client.exportTokenBenchmarkReport(activeProjectId, format);
+                    }}
+                  />
+                </Suspense>
+              </WorkspaceErrorBoundary>
             ) : centerMode === 'execution' ? (
-              <ExecutionWorkspace
-                project={activeProject}
-                runtime={runtime}
-                workspace={executionWorkspace}
-                orcaDiagnostics={orcaDiagnostics}
-                teamSnapshot={teamSnapshot}
-                activeMemberId={activeMemberId}
-                availableFilePaths={availableFilePaths}
-                activeModel={geminiStatus?.activeModel ?? 'gemini-2.5-pro'}
-                onChangeMode={handleSetExecutionMode}
-                onRefreshProviders={handleRefreshExecutionProviders}
-                onSetDefaultProvider={handleSetDefaultExecutionProvider}
-                onRefreshOrcaDiagnostics={handleRefreshOrcaDiagnostics}
-                onTestOrcaConnection={handleTestOrcaConnection}
-                onOpenOrcaApp={handleOpenOrcaApp}
-                onSwitchTaskProvider={handleSwitchTaskProvider}
-                onDetectExternalChanges={handleDetectExternalChanges}
-                onRefreshWorktrees={handleRefreshWorktrees}
-                onCreateWorktree={handleCreateWorktree}
-                onRemoveWorktree={handleRemoveWorktree}
-                onCreateTask={handleCreateExecutionTask}
-                onApprovePlan={handleApproveExecutionPlan}
-                onExecuteTask={handleExecuteExecutionTask}
-                onRevalidateTask={handleRevalidateExecutionTask}
-                onRollbackTask={handleRollbackExecutionTask}
-                onReplayTask={handleReplayExecutionTask}
-                onCancelTask={handleCancelExecutionTask}
-                onOpenFile={handleOpenFile}
-                onOpenHelpTopic={handleOpenHelpTopic}
-              />
+              <WorkspaceErrorBoundary
+                workspaceId="execution"
+                workspaceLabel={LAZY_WORKSPACE_LABELS.execution}
+                resetKey={activeProjectId}
+                onRetry={() => handleRetryLazyWorkspace('execution')}
+                onReturnToSafeWorkspace={() => setCenterMode('editor')}
+                onError={handleLazyWorkspaceError}
+              >
+                <Suspense fallback={<WorkspaceLoadingFallback workspaceLabel={LAZY_WORKSPACE_LABELS.execution} />}>
+                  <LazyExecutionWorkspace
+                    key={`execution-${lazyRetryVersions.execution}`}
+                    project={activeProject}
+                    runtime={runtime}
+                    workspace={executionWorkspace}
+                    orcaDiagnostics={orcaDiagnostics}
+                    teamSnapshot={teamSnapshot}
+                    activeMemberId={activeMemberId}
+                    availableFilePaths={availableFilePaths}
+                    activeModel={geminiStatus?.activeModel ?? 'gemini-2.5-pro'}
+                    onChangeMode={handleSetExecutionMode}
+                    onRefreshProviders={handleRefreshExecutionProviders}
+                    onSetDefaultProvider={handleSetDefaultExecutionProvider}
+                    onRefreshOrcaDiagnostics={handleRefreshOrcaDiagnostics}
+                    onTestOrcaConnection={handleTestOrcaConnection}
+                    onOpenOrcaApp={handleOpenOrcaApp}
+                    onSwitchTaskProvider={handleSwitchTaskProvider}
+                    onDetectExternalChanges={handleDetectExternalChanges}
+                    onRefreshWorktrees={handleRefreshWorktrees}
+                    onCreateWorktree={handleCreateWorktree}
+                    onRemoveWorktree={handleRemoveWorktree}
+                    onCreateTask={handleCreateExecutionTask}
+                    onApprovePlan={handleApproveExecutionPlan}
+                    onExecuteTask={handleExecuteExecutionTask}
+                    onRevalidateTask={handleRevalidateExecutionTask}
+                    onRollbackTask={handleRollbackExecutionTask}
+                    onReplayTask={handleReplayExecutionTask}
+                    onCancelTask={handleCancelExecutionTask}
+                    onOpenFile={handleOpenFile}
+                    onOpenHelpTopic={handleOpenHelpTopic}
+                  />
+                </Suspense>
+              </WorkspaceErrorBoundary>
             ) : centerMode === 'agent' ? (
               <AgentWorkspace
                 geminiStatus={geminiStatus}

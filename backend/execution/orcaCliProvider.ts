@@ -19,6 +19,11 @@ import {
   type AgentExecutionProvider,
   type ProviderDetectionResult,
 } from './providerInterface';
+import {
+  buildWindowsSpawnSpec,
+  resolveWindowsCmdEntrypoint,
+  selectPreferredWindowsExecutable,
+} from '../utils/windowsCommandShim';
 
 export const MINIMUM_SUPPORTED_ORCA_VERSION = '0.5.0';
 
@@ -54,40 +59,85 @@ export interface OrcaCliProviderOptions {
   explicitExecutablePath?: string | null;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
+  execPath?: string;
+  existsSync?: (filePath: string) => boolean;
+  readFileSync?: (filePath: string, encoding: BufferEncoding) => string;
   minimumSupportedVersion?: string;
 }
 
-function defaultExecFileRunner(
-  executable: string,
-  args: string[],
-  options?: { cwd?: string; timeoutMs?: number },
-): Promise<OrcaCommandResult> {
-  return new Promise((resolve) => {
-    execFile(
-      executable,
-      args,
-      {
-        cwd: options?.cwd,
-        timeout: options?.timeoutMs ?? 12_000,
-        windowsHide: true,
-        maxBuffer: 4 * 1024 * 1024,
-      },
-      (error, stdout, stderr) => {
-        if (!error) {
-          resolve({ exitCode: 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
-          return;
-        }
-        const code = typeof (error as { code?: unknown }).code === 'number'
-          ? (error as { code: number }).code
-          : 1;
-        resolve({
-          exitCode: code,
-          stdout: String(stdout ?? ''),
-          stderr: String(stderr ?? '') || error.message,
-        });
-      },
-    );
-  });
+export interface CreateOrcaRunnerOptions {
+  platform?: NodeJS.Platform;
+  execPath?: string;
+  env?: NodeJS.ProcessEnv;
+  execFileFn?: typeof execFile;
+  existsSync?: (filePath: string) => boolean;
+  readFileSync?: (filePath: string, encoding: BufferEncoding) => string;
+}
+
+export function createDefaultOrcaCommandRunner(
+  runnerOptions: CreateOrcaRunnerOptions = {},
+): OrcaCommandRunner {
+  const execFileImpl = runnerOptions.execFileFn ?? execFile;
+  const platform = runnerOptions.platform ?? process.platform;
+  const execPath = runnerOptions.execPath ?? process.execPath;
+  const baseEnv = runnerOptions.env ?? process.env;
+  const existsSyncFn = runnerOptions.existsSync ?? fs.existsSync;
+  const readFileSyncFn = runnerOptions.readFileSync ?? ((p, enc) => fs.readFileSync(p, enc));
+
+  return (
+    executable: string,
+    args: string[],
+    options?: { cwd?: string; timeoutMs?: number },
+  ): Promise<OrcaCommandResult> => {
+    let spawnSpec;
+    try {
+      spawnSpec = buildWindowsSpawnSpec(executable, args, {
+        platform,
+        execPath,
+        env: baseEnv,
+        resolveScript: (cmdPath) =>
+          resolveWindowsCmdEntrypoint(cmdPath, {
+            readFileSync: readFileSyncFn,
+            existsSync: existsSyncFn,
+          }),
+      });
+    } catch (err) {
+      return Promise.resolve({
+        exitCode: 1,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    return new Promise((resolve) => {
+      execFileImpl(
+        spawnSpec.command,
+        spawnSpec.args,
+        {
+          cwd: options?.cwd,
+          timeout: options?.timeoutMs ?? 12_000,
+          windowsHide: true,
+          maxBuffer: 4 * 1024 * 1024,
+          env: spawnSpec.env,
+          ...(spawnSpec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+        },
+        (error, stdout, stderr) => {
+          if (!error) {
+            resolve({ exitCode: 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+            return;
+          }
+          const code = typeof (error as { code?: unknown }).code === 'number'
+            ? (error as { code: number }).code
+            : 1;
+          resolve({
+            exitCode: code,
+            stdout: String(stdout ?? ''),
+            stderr: String(stderr ?? '') || error.message,
+          });
+        },
+      );
+    });
+  };
 }
 
 /**
@@ -248,12 +298,25 @@ export class OrcaGeminiExecutionProvider implements AgentExecutionProvider {
   private latestDiagnostics: OrcaDiagnosticsReport | null = null;
   private readonly memorySessions = new Map<string, { snapshot: AgentSessionSnapshot; events: NormalizedExecutionEvent[] }>();
 
+  private readonly existsSyncFn: (filePath: string) => boolean;
+  private readonly hasCustomFs: boolean;
+
   constructor(options: OrcaCliProviderOptions = {}) {
     this.db = options.db;
-    this.runCommand = options.commandRunner ?? defaultExecFileRunner;
-    this.explicitExecutablePath = options.explicitExecutablePath;
     this.platform = options.platform ?? process.platform;
     this.env = options.env ?? process.env;
+    this.existsSyncFn = options.existsSync ?? fs.existsSync;
+    this.hasCustomFs = Boolean(options.existsSync);
+    this.runCommand =
+      options.commandRunner ??
+      createDefaultOrcaCommandRunner({
+        platform: this.platform,
+        execPath: options.execPath,
+        env: this.env,
+        existsSync: this.existsSyncFn,
+        readFileSync: options.readFileSync,
+      });
+    this.explicitExecutablePath = options.explicitExecutablePath;
     this.minimumSupportedVersion = options.minimumSupportedVersion ?? MINIMUM_SUPPORTED_ORCA_VERSION;
   }
 
@@ -274,32 +337,49 @@ export class OrcaGeminiExecutionProvider implements AgentExecutionProvider {
     const locator = this.platform === 'win32' ? 'where' : 'which';
     const locateRes = await this.runCommand(locator, ['orca'], { timeoutMs: 4_000 });
     if (locateRes.exitCode === 0 && locateRes.stdout.trim()) {
-      const firstLine = locateRes.stdout
+      const lines = locateRes.stdout
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .find(Boolean);
-      if (firstLine) {
-        return firstLine;
+        .filter(Boolean);
+      const requireExists = this.hasCustomFs || this.platform === process.platform;
+      const selected = selectPreferredWindowsExecutable(lines, {
+        platform: this.platform,
+        existsSync: this.existsSyncFn,
+        requireExists,
+        rejectExtensionlessOnWindows: true,
+      });
+      if (selected) {
+        return selected;
       }
     }
 
     // 2. Windows standard Orca Desktop installation locations
     if (this.platform === 'win32') {
+      const pathApi = path.win32;
       const candidates: string[] = [];
       if (this.env.LOCALAPPDATA) {
-        candidates.push(path.join(this.env.LOCALAPPDATA, 'Programs', 'Orca', 'orca.exe'));
-        candidates.push(path.join(this.env.LOCALAPPDATA, 'Orca', 'bin', 'orca.exe'));
+        candidates.push(pathApi.join(this.env.LOCALAPPDATA, 'Programs', 'Orca', 'orca.exe'));
+        candidates.push(pathApi.join(this.env.LOCALAPPDATA, 'Orca', 'bin', 'orca.exe'));
+        candidates.push(pathApi.join(this.env.LOCALAPPDATA, 'Orca', 'bin', 'orca.cmd'));
       }
       if (this.env.ProgramFiles) {
-        candidates.push(path.join(this.env.ProgramFiles, 'Orca', 'orca.exe'));
+        candidates.push(pathApi.join(this.env.ProgramFiles, 'Orca', 'orca.exe'));
+      }
+      if (this.env.APPDATA) {
+        candidates.push(pathApi.join(this.env.APPDATA, 'npm', 'orca.cmd'));
       }
       if (this.env.USERPROFILE) {
-        candidates.push(path.join(this.env.USERPROFILE, '.orca', 'bin', 'orca.exe'));
+        candidates.push(pathApi.join(this.env.USERPROFILE, '.orca', 'bin', 'orca.exe'));
+        candidates.push(pathApi.join(this.env.USERPROFILE, '.orca', 'bin', 'orca.cmd'));
       }
-      for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
+      const selectedFallback = selectPreferredWindowsExecutable(candidates, {
+        platform: 'win32',
+        existsSync: this.existsSyncFn,
+        requireExists: true,
+        rejectExtensionlessOnWindows: true,
+      });
+      if (selectedFallback) {
+        return selectedFallback;
       }
     }
 

@@ -1,0 +1,955 @@
+# MASTER COMPLETION DIRECTIVE
+## QPO — W-04 Portable / NSIS Data Isolation
+### Complete Implementation, Legacy Data Migration, Windows Release Verification & Recovery
+
+---
+
+# 0. MISSION
+
+Complete the remaining W-04 implementation for GameDev AI Workspace.
+
+The objective is to deliver a reliable, production-ready Windows desktop application in which:
+
+1. Portable installations store all application-owned persistent data beside the Portable executable, inside its `data` directory.
+2. NSIS installations retain their existing independent AppData storage.
+3. Development installations use their own isolated AppData directory.
+4. Existing legacy data is never silently overwritten, deleted, merged, or abandoned.
+5. Portable and NSIS installations can operate independently, including simultaneous installations.
+6. Application shutdown, SQLite persistence, and recovery remain reliable.
+7. Actual Windows Portable and NSIS builds are verified before claiming Windows release readiness.
+
+This is a continuation of the existing QPO project, not a new implementation.
+
+Preserve all existing functionality, architectural decisions, security protections, deterministic execution, approval gates, recovery mechanisms, tests, and checkpoints.
+
+**The authorized objective is to complete W-04B, W-04C, and W-04D sequentially, using the existing completed W-04A implementation as the foundation.**
+
+Do not restart or rewrite W-04A unless a demonstrable defect requires a narrowly scoped correction.
+
+---
+
+# 1. CONFIRMED USER DECISIONS
+
+These decisions are final and must not be changed without asking the user.
+
+| Area | Decision |
+|---|---|
+| Portable data root | `<PORTABLE_EXECUTABLE_DIR>\data` |
+| NSIS data root | `%APPDATA%\GameDev AI Workspace` |
+| Development data root | `%APPDATA%\gamedev-ai-workspace-dev` |
+| UNC Network Shares | Block Portable execution; fail closed |
+| Legacy data migration | Separate, explicit migration phase |
+| Portable data independence | Required |
+| NSIS backward compatibility | Required |
+| Backup and recovery | Mandatory |
+| User approval | Required for destructive or ambiguous data operations |
+| Windows verification | Required before claiming Windows release readiness |
+
+Do not use:
+
+- `process.cwd()` for Portable data-root resolution.
+- `path.dirname(process.execPath)` for Portable data-root resolution.
+- Electron temporary extraction directories as persistent storage.
+- Silent fallback from an invalid Portable directory to NSIS AppData.
+- Automatic merging of legacy databases.
+- Automatic deletion of old data.
+
+---
+
+# 2. KNOWN PROJECT STATE
+
+The project has already completed:
+
+- W-04A distribution detection and data-root resolver.
+- Windows command execution compatibility work W-01.
+- Windows path-boundary security work W-02.
+- ASAR source-map exclusion W-03.
+- Existing QPO optimization phases.
+- F-01 Electron runtime detection remediation.
+
+The existing W-04A module is:
+
+`backend/utils/appDataPaths.ts`
+
+Its tests are:
+
+`tests/w04PortableDataIsolation.test.ts`
+
+The reported W-04A state:
+
+- 33 focused tests passing.
+- 206 total tests passing.
+- Development, Portable, and NSIS detection implemented.
+- UNC path rejection implemented.
+- Ambiguous temporary extraction detection implemented.
+- Portable write-probe validation implemented.
+- Resolver remains independent from Electron startup.
+
+The latest W-04A checkpoints are:
+
+- `QPO_PRE_PHASE_4A_W04`
+- `QPO_POST_PHASE_4A_W04`
+
+The latest reported post-checkpoint contains 170 files and includes `.data/` and all 12 SQLite migrations.
+
+Historical checkpoints must remain intact.
+
+Before implementation, independently inspect the current repository and verify this state. Do not rely solely on this description if the actual source tree differs.
+
+---
+
+# 3. EXECUTION GOVERNANCE
+
+Complete the work in this order:
+
+1. W-04B — Electron Integration.
+2. W-04C — Legacy Data Migration.
+3. W-04D — Native Windows Verification.
+4. Final W-04 Integration Audit.
+5. Final Release Readiness Report.
+
+Each phase must have its own:
+
+- Immutable pre-implementation backup.
+- SHA-256 manifest.
+- Restore verification.
+- Explicit scope.
+- Implementation report.
+- Automated regression tests.
+- Post-implementation checkpoint.
+- Independent verification.
+
+Do not overwrite previous checkpoints.
+
+Use unique checkpoint names:
+
+- `QPO_PRE_PHASE_4B_W04`
+- `QPO_POST_PHASE_4B_W04`
+- `QPO_PRE_PHASE_4C_W04`
+- `QPO_POST_PHASE_4C_W04`
+- `QPO_PRE_PHASE_4D_W04`
+- `QPO_POST_PHASE_4D_W04`
+- `QPO_PRE_FINAL_W04_AUDIT`
+- `QPO_POST_FINAL_W04_AUDIT`
+
+Include `.data/`, databases, WAL/SHM files when applicable, migrations, source files, tests, configuration, and relevant release artifacts.
+
+Perform isolated restore verification for every checkpoint.
+
+If a checkpoint fails verification, stop immediately.
+
+## Approval and questions
+
+You are authorized to implement the W-04B, W-04C, and W-04D scope described in this directive.
+
+Do not ask for approval again merely to proceed from one correctly completed phase to the next.
+
+However, you MUST stop and ask the user whenever:
+
+- Existing data ownership is ambiguous.
+- A migration choice could cause data loss or unexpected duplication.
+- A destructive operation is proposed.
+- A previously unknown storage location is discovered.
+- A required implementation decision cannot be resolved safely from existing architecture.
+- Windows-specific testing requires user access, interaction, or an external machine.
+- A new dependency or significant architectural change becomes necessary.
+- The implementation cannot preserve existing functionality or security guarantees.
+
+Ask only the specific question needed to unblock the work.
+
+When asking a question, explain:
+1. What was discovered.
+2. Why it matters.
+3. The available safe choices.
+4. Your recommended choice and why.
+
+Do not guess user intent in matters involving existing data.
+
+After asking, stop the affected operation and preserve the current checkpoint.
+
+Do not block unrelated safe read-only investigation while waiting for an answer.
+
+---
+
+# 4. W-04B — ELECTRON INTEGRATION
+
+## Objective
+
+Integrate the completed W-04A resolver into the Electron main process.
+
+The integration must establish the correct persistent storage roots before Electron initializes user data or creates application instances.
+
+## 4.1 Early Initialization Order
+
+Inspect:
+
+`electron/main/index.ts`
+
+Determine the earliest safe initialization point.
+
+The required order is:
+
+1. Read Electron application packaging state.
+2. Read Portable environment variables.
+3. Resolve the distribution and data root using W-04A.
+4. Validate the selected data root.
+5. Configure `app.setPath('userData', ...)`.
+6. Configure `app.setPath('sessionData', ...)`.
+7. Establish the single-instance lock.
+8. Continue normal application startup.
+9. Initialize SQLite and application services.
+10. Register IPC and create BrowserWindow.
+
+Both `userData` and `sessionData` must be configured before `app.whenReady()`.
+
+The data paths must also be established before `app.requestSingleInstanceLock()`.
+
+Do not allow Chromium to initialize its default profile or cache in the shared AppData location before the Portable-specific paths are configured.
+
+If the actual Electron API lifecycle or existing architecture requires a different safe ordering, investigate and explain the reason before changing the sequence.
+
+## 4.2 Distribution-Specific Storage
+
+### Portable
+
+Use:
+
+`<PORTABLE_EXECUTABLE_DIR>\data`
+
+The following application-owned persistent content must live under this root:
+
+- SQLite database.
+- SQLite WAL and SHM files.
+- Application settings.
+- Snapshots and execution history.
+- Logs and audit history.
+- Animation Studio artifacts.
+- Unity import rollback backups.
+- Virtual Unity projects.
+- Chromium session/profile/cache data.
+- Any additional application-owned persistent storage discovered during the audit.
+
+Keep the existing internal relative structure where possible.
+
+Do not move external user projects into the Portable data directory.
+
+### NSIS
+
+Keep:
+
+`%APPDATA%\GameDev AI Workspace`
+
+Do not relocate existing NSIS databases or user data.
+
+Maintain compatibility with existing NSIS installations.
+
+### Development
+
+Use:
+
+`%APPDATA%\gamedev-ai-workspace-dev`
+
+Do not reuse:
+
+- Browser Preview `.data`.
+- Production NSIS AppData.
+- Portable data.
+
+Development and Browser Preview must remain separate environments.
+
+## 4.3 Filesystem Validation and Failure Handling
+
+Before starting database initialization:
+
+- Validate the selected data root.
+- Verify that the application can create, write, flush, close, and delete a unique probe file.
+- Verify that the target is a directory.
+- Detect insufficient permissions and read-only filesystems.
+- Detect unsupported UNC Portable paths.
+- Avoid exposing sensitive environment values in logs.
+
+On failure:
+
+- Show a native Electron error dialog.
+- Explain the problem in actionable language.
+- Exit safely.
+- Never silently fall back to another data root.
+
+If a Portable installation is on a removable drive, the application must not claim persistence is safe when the drive is unavailable or inaccessible.
+
+Do not invent a fallback storage location.
+
+## 4.4 Single-Instance Isolation
+
+Use Electron's single-instance mechanism after configuring the data paths.
+
+Required behavior:
+
+- Two instances of the same Portable directory must not open the same database simultaneously.
+- Two Portable installations in different directories must be able to run independently.
+- Portable and NSIS must be able to run simultaneously.
+- Development must remain isolated.
+- Multiple Portable copies must have independent locks and independent SQLite databases.
+
+The lock must be associated with the selected storage root or otherwise provide equivalent verified isolation.
+
+Do not create a single global lock that prevents two different Portable installations from operating independently.
+
+Test lock identity and behavior using isolated fixtures.
+
+## 4.5 Shutdown and SQLite
+
+Inspect the existing shutdown lifecycle carefully.
+
+Implement a safe shutdown sequence that:
+
+1. Prevents new application operations from starting.
+2. Handles active agent/execution tasks according to existing recovery rules.
+3. Closes active database consumers safely.
+4. Performs an appropriate WAL checkpoint.
+5. Closes the SQLite connection.
+6. Allows Electron to exit only after shutdown work is complete.
+
+Preserve:
+
+- `synchronous=FULL`
+- WAL mode.
+- `foreign_keys=ON`
+- `busy_timeout=5000`
+- Existing transaction semantics.
+
+Do not switch to `synchronous=NORMAL`.
+
+Do not introduce a forced TRUNCATE checkpoint while active readers or writers remain.
+
+Use the existing `checkpointWal()` and `close()` semantics appropriately.
+
+If a checkpoint fails unexpectedly, report it and preserve the existing recovery behavior.
+
+Test:
+- Normal shutdown.
+- Shutdown with an active read.
+- Shutdown with an active write.
+- Interrupted task recovery.
+- Reopening the same database.
+- Portable drive removal or simulated filesystem failure.
+- Repeated startup/shutdown cycles.
+
+Do not claim to support safe surprise-removal of USB drives while writes are active.
+
+## 4.6 W-04B Deliverables
+
+Implement the minimum necessary integration.
+
+Likely files include:
+
+- `electron/main/index.ts`
+- `backend/utils/appDataPaths.ts`
+- Relevant tests.
+- Shared types only if required.
+
+Do not modify database schema unless a demonstrated technical necessity is discovered. If a schema change becomes necessary, stop and ask first.
+
+Do not implement legacy migration in W-04B.
+
+---
+
+# 5. W-04C — LEGACY DATA MIGRATION
+
+## Objective
+
+Provide a safe, explicit migration path for users who previously used Portable and NSIS installations that shared the same AppData location.
+
+This is a separate phase from W-04B.
+
+The existing shared AppData database may contain data used by either installation. Its ownership cannot be reliably inferred.
+
+Never assume the entire legacy database belongs to Portable.
+
+Never automatically move the database.
+
+Never automatically delete the original.
+
+## 5.1 First Portable Launch
+
+When a new Portable installation has no existing `data` directory or database:
+
+1. Check for the known legacy AppData database.
+2. Determine whether a migration decision is required.
+3. If legacy data exists, present a native user choice.
+
+The initial migration choices must include:
+
+**Option A — Start a Fresh Portable Workspace**
+
+- Create a new Portable database.
+- Leave legacy AppData untouched.
+- Do not delete, rename, modify, or merge legacy files.
+
+**Option B — Copy Existing Data into Portable**
+
+- Create a non-destructive copy of the selected legacy data.
+- Preserve the original source.
+- Validate the copied database.
+- Preserve associated artifacts and backups.
+- Keep the original AppData installation usable.
+
+Do not present a third option that automatically merges two databases unless a separately verified merge architecture is designed and explicitly approved.
+
+If no legacy database exists, create a fresh Portable workspace without showing an unnecessary migration dialog.
+
+## 5.2 Migration Inventory
+
+Before copying, identify all relevant data:
+
+- SQLite database.
+- WAL and SHM files.
+- Animation Studio artifacts.
+- Unity import rollback backups.
+- Virtual Unity projects.
+- Other application-owned data discovered during W-04B.
+
+Do not copy Chromium caches, temporary files, or regenerable data unless required by the verified architecture.
+
+Do not copy external user project directories.
+
+Do not copy Gemini CLI authentication credentials.
+
+Do not copy operating-system secrets or unrelated AppData files.
+
+## 5.3 SQLite Consistency
+
+Do not blindly copy a live SQLite database while writes are occurring.
+
+Use a safe SQLite backup procedure.
+
+Preserve consistency between the database and associated files.
+
+Use SQLite's supported backup mechanisms where available.
+
+If the database uses WAL mode, account for uncheckpointed transactions.
+
+Never delete the source WAL or SHM files.
+
+Verify the copied database with:
+
+- `PRAGMA integrity_check`
+- Migration version validation.
+- Expected table inventory.
+- Important row counts.
+- Foreign-key checks.
+- Application-level repository checks.
+
+Do not assume successful file copying means successful migration.
+
+## 5.4 Migration Transaction and Recovery
+
+Use a staging directory inside the Portable data root.
+
+Suggested structure:
+
+`data/migration-staging/<migration-id>/`
+
+Required procedure:
+
+1. Create a migration manifest.
+2. Record source paths and file sizes.
+3. Generate SHA-256 hashes.
+4. Back up or safely snapshot the source.
+5. Copy data to staging.
+6. Verify hashes for copied non-database files.
+7. Validate the SQLite backup.
+8. Verify required artifacts.
+9. Atomically promote staging data into its final location where supported.
+10. Write a migration receipt.
+11. Mark migration complete.
+
+If any step fails:
+
+- Preserve the original AppData source.
+- Do not promote incomplete staging data.
+- Keep enough information for safe retry or recovery.
+- Never start the Portable app against a partially migrated database.
+
+Handle interrupted migration at every major stage.
+
+A subsequent launch must detect incomplete staging state and provide a safe recovery or retry path.
+
+Do not automatically discard incomplete migration data.
+
+## 5.5 Existing Portable Data
+
+If the Portable `data` directory already contains a database:
+
+- Do not show the legacy migration dialog.
+- Do not overwrite it.
+- Validate it and continue using it if valid.
+- If invalid, show a clear recovery decision.
+- Never silently replace it with legacy AppData.
+
+## 5.6 Migration UI
+
+Use native Electron dialogs where appropriate.
+
+Messages must clearly explain:
+
+- What data will be copied.
+- What will remain unchanged.
+- That the original AppData data is retained.
+- That the Portable workspace will become independent.
+- Whether external project paths may require relinking.
+
+Do not claim that external absolute paths will automatically become valid on another computer or drive.
+
+Do not expose database contents, authentication credentials, or sensitive paths in user-facing messages.
+
+## 5.7 Migration Testing
+
+Test:
+
+- No legacy data.
+- Legacy database only.
+- Legacy database plus artifacts.
+- Legacy database with active WAL.
+- Corrupt source database.
+- Insufficient disk space.
+- Read-only source.
+- Write failure in staging.
+- Hash mismatch.
+- Interrupted copy.
+- Interrupted promotion.
+- Repeated migration attempt.
+- Existing Portable database.
+- Migration retry.
+- Original NSIS data remains usable after Portable migration.
+- Portable and NSIS data diverge independently after migration.
+
+Do not use production user data for tests.
+
+Use isolated temporary directories and generated fixtures.
+
+---
+
+# 6. W-04D — NATIVE WINDOWS VERIFICATION
+
+## Objective
+
+Verify actual Windows 11 x64 behavior.
+
+Linux `path.win32` simulations are useful but do not constitute native Windows verification.
+
+First determine whether a native Windows environment is available.
+
+If available, execute the complete test matrix.
+
+If unavailable, ask the user for the minimum required assistance, such as:
+
+- Access to their Windows 11 machine.
+- A supported Windows build runner.
+- A controlled Windows test environment.
+- Execution of a prepared test package and return of the resulting reports.
+
+Do not claim Windows verification from Linux.
+
+## 6.1 Actual Builds
+
+Build both:
+
+- Portable `.exe`
+- NSIS installer
+
+Use the project's existing Electron Builder configuration.
+
+Inspect actual package contents.
+
+Verify:
+
+- Main and preload files.
+- All renderer chunks.
+- Lazy workspace chunks.
+- BrowserPreviewAdapter.
+- Monaco editor worker.
+- Codicon assets.
+- SQLite migrations 001–012.
+- Required runtime assets.
+- No excluded source maps.
+- No accidental test fixtures or user data.
+
+Verify the actual Portable extraction behavior.
+
+## 6.2 Native Portable Runtime
+
+Test:
+
+1. Portable executable in a normal local directory.
+2. Portable executable in a directory containing spaces.
+3. Portable executable in a Unicode directory.
+4. Portable executable on a removable drive, with controlled shutdown.
+5. Two Portable installations in separate directories.
+6. Two launch attempts from the same Portable directory.
+7. Portable and NSIS running simultaneously.
+8. Portable data persistence across restarts.
+9. Drive-letter changes where feasible.
+10. Missing or inaccessible data directory.
+11. NTFS permission denial.
+12. UNC path rejection.
+13. Mapped network drive behavior.
+
+Verify that the Portable application writes to:
+
+`<actual portable executable directory>\data`
+
+Not:
+
+- `%APPDATA%\GameDev AI Workspace`
+- The Electron temporary extraction directory.
+- The current working directory.
+
+## 6.3 Native NSIS Runtime
+
+Test:
+
+- Clean NSIS installation.
+- Upgrade from an existing installation.
+- Existing AppData database preservation.
+- Normal launch and shutdown.
+- Uninstall behavior.
+- Reinstall behavior.
+- Portable and NSIS side-by-side operation.
+
+Uninstalling NSIS must not delete user data unless the user explicitly chooses an existing supported data-removal option.
+
+Do not add destructive uninstall behavior.
+
+## 6.4 Windows Filesystem and SQLite
+
+Verify:
+
+- NTFS ACL handling.
+- Case-insensitive path comparison.
+- Junction and symbolic-link behavior.
+- Unicode and spaces.
+- File locking.
+- SQLite WAL behavior.
+- Checkpoint and shutdown.
+- Recovery after process interruption.
+- No cross-installation database sharing.
+
+## 6.5 Windows Command and Agent Regression
+
+The existing W-01 and W-07 Windows command execution improvements must remain intact.
+
+Verify:
+
+- Gemini CLI discovery.
+- `.exe` execution.
+- `.cmd` and `.bat` wrappers.
+- `ELECTRON_RUN_AS_NODE=1` scoping.
+- Process cancellation.
+- Environment propagation.
+- Orca CLI discovery and execution if available.
+
+If Gemini or Orca is unavailable in the test environment, classify the corresponding result as unverified, not passed.
+
+Do not use permission-bypass flags.
+
+Do not weaken approval requirements.
+
+---
+
+# 7. FINAL STORAGE ISOLATION AUDIT
+
+After W-04B and W-04C, audit every persistent storage access in the entire application.
+
+Search the complete source tree for:
+
+- `app.getPath('userData')`
+- `app.getPath('sessionData')`
+- Direct AppData references.
+- `process.env.APPDATA`
+- `process.cwd()`
+- `process.execPath`
+- SQLite database paths.
+- `animation-artifacts`
+- `virtual-unity-projects`
+- Backup and snapshot locations.
+- Chromium profile paths.
+- File-system paths created outside the resolved data root.
+
+Classify each storage location as:
+
+A. Application-owned persistent data.
+
+B. External user-owned project data.
+
+C. Temporary or regenerable cache.
+
+D. Development or Browser Preview data.
+
+E. Credentials managed by external applications.
+
+Every A-category path must resolve under the correct distribution-specific data root.
+
+B-category external project paths must remain external and must not be silently relocated.
+
+C-category data may be regenerated but must not be confused with persistent user data.
+
+D-category data must remain isolated from packaged installations.
+
+E-category credentials must not be copied during legacy migration.
+
+If an application-owned persistent path bypasses the selected data root, correct it within the authorized W-04 scope or stop and ask if the correction requires a broader architectural change.
+
+---
+
+# 8. SECURITY AND DETERMINISTIC EXECUTION REGRESSION
+
+The storage-isolation work must not weaken existing protections.
+
+Preserve:
+
+- READ / PROPOSE / EXECUTE gates.
+- Explicit user approval.
+- Approval bound to the exact plan and project state.
+- Plan hashing.
+- State fingerprints.
+- Verification requirements.
+- Rollback.
+- Replay behavior.
+- Checkpoint integrity.
+- Filesystem path-boundary validation.
+- Protected `.git` and `Library` behavior.
+- Gemini command argument restrictions.
+- Electron preload allowlist.
+- IPC validation.
+- Secret isolation.
+- Existing audit logs.
+
+Do not modify F-02 or F-03 as part of W-04 unless a demonstrated dependency makes it unavoidable. If such a dependency exists, stop and ask the user.
+
+---
+
+# 9. REGRESSION AND QUALITY GATES
+
+At every phase run the full relevant checks.
+
+At minimum:
+
+- Full automated test suite.
+- Focused W-04 tests.
+- TypeScript checks.
+- Electron TypeScript checks.
+- Lint.
+- Vite production build.
+- Electron production build.
+- Actual Windows build when a Windows environment is available.
+- ASAR inspection.
+- SQLite integrity tests.
+- Data isolation tests.
+- Migration recovery tests.
+- Startup/shutdown tests.
+
+The reported W-04A baseline is:
+
+`206/206 tests passing`
+
+Use the actual current test count discovered in the repository as the baseline.
+
+Never remove, skip, weaken, or rewrite existing tests merely to obtain a passing result.
+
+Every new test must validate real behavior, not just the presence of a function or string.
+
+Do not introduce unnecessary dependencies.
+
+If a dependency becomes essential, stop and explain why before installing it.
+
+---
+
+# 10. PERFORMANCE AND RELIABILITY
+
+Do not sacrifice performance or existing application quality for storage isolation.
+
+Measure where practical:
+
+- Cold startup.
+- Database initialization.
+- Data-root validation.
+- Migration duration.
+- SQLite backup duration.
+- Shutdown duration.
+- Portable and NSIS memory use.
+- Repeated launch/shutdown stability.
+
+Avoid blocking operations in hot UI paths.
+
+Native startup validation may use synchronous operations only when required to guarantee that storage paths are established before Electron initializes user data.
+
+Keep migration work out of ordinary startup after migration has completed.
+
+Do not run full migration inventories on every launch.
+
+Use a reliable migration receipt and validation strategy.
+
+---
+
+# 11. FINAL USER DATA SAFETY RULES
+
+These rules override convenience.
+
+1. Never overwrite an existing database without a verified backup.
+2. Never delete legacy AppData data automatically.
+3. Never merge Portable and NSIS databases automatically.
+4. Never silently change the selected data root.
+5. Never start the application against an incomplete migration.
+6. Never silently downgrade a failed Portable installation to NSIS storage.
+7. Never copy Gemini credentials.
+8. Never move external user projects automatically.
+9. Never delete recovery checkpoints.
+10. Never claim data safety based solely on a successful build.
+
+If any operation could cause loss of user data, stop and ask.
+
+---
+
+# 12. FINAL RELEASE DELIVERABLES
+
+The final deliverable must include:
+
+1. Complete updated source code.
+2. Updated tests.
+3. Updated technical documentation.
+4. Portable Windows executable.
+5. NSIS installer.
+6. SHA-256 hashes of release artifacts.
+7. ASAR/package inspection report.
+8. Storage isolation report.
+9. Migration and recovery report.
+10. Windows native test report.
+11. Complete backup/checkpoint manifest.
+12. Final regression test report.
+13. Known limitations.
+14. Upgrade and migration instructions for existing users.
+
+Do not publish to GitHub or any external distribution service.
+
+Do not push commits.
+
+Do not create a release or publish an installer externally without separate explicit authorization.
+
+Prepare the local release artifacts and provide their exact verified paths.
+
+Do not invent download links or artifact paths.
+
+---
+
+# 13. FINAL INTEGRATION ACCEPTANCE CRITERIA
+
+W-04 may be classified as COMPLETE only when all of the following are true:
+
+### Storage isolation
+
+- Development uses its independent AppData directory.
+- NSIS uses the established AppData directory.
+- Portable uses its own `data` directory.
+- Two different Portable installations have independent databases.
+- Portable and NSIS can operate simultaneously.
+- No application-owned persistent storage bypasses the selected root.
+
+### Data safety
+
+- Legacy migration is explicit and non-destructive.
+- Original legacy data remains intact.
+- Migration interruption is recoverable.
+- Existing Portable data is never overwritten.
+- SQLite integrity is verified after migration.
+
+### Runtime
+
+- Paths are established before Electron initialization.
+- Single-instance behavior is correct.
+- Shutdown is safe.
+- SQLite recovery works.
+- No hidden AppData fallback exists.
+
+### Security
+
+- Existing approvals and deterministic execution remain intact.
+- Filesystem protections remain intact.
+- No credentials are copied.
+- IPC and preload security remain intact.
+
+### Verification
+
+- Full regression suite passes.
+- Production builds pass.
+- Windows Portable and NSIS native tests pass.
+- Required release artifacts are inspected.
+- All checkpoints are intact and restore-verified.
+
+If any criterion remains unverified, the overall result must be marked:
+
+`PARTIALLY VERIFIED — NOT READY FOR FULL WINDOWS RELEASE SIGN-OFF`
+
+Do not hide outstanding issues behind an overall success label.
+
+---
+
+# 14. FINAL REPORT
+
+Produce a comprehensive final report with:
+
+1. Executive summary.
+2. W-04B implementation report.
+3. W-04C migration implementation report.
+4. W-04D Windows verification report.
+5. Complete storage-location inventory.
+6. Distribution detection and path-resolution behavior.
+7. Portable/NSIS isolation test results.
+8. Legacy migration behavior and recovery evidence.
+9. SQLite durability and shutdown evidence.
+10. Single-instance test results.
+11. Security and deterministic-execution regression results.
+12. Full test counts.
+13. TypeScript, lint, and build results.
+14. Windows native verification evidence.
+15. Portable and NSIS artifact names, sizes, and SHA-256 hashes.
+16. Complete changed-file list.
+17. Dependency changes.
+18. All pre/post checkpoint identifiers and hashes.
+19. Restore-verification results.
+20. Known limitations.
+21. Final release-readiness classification.
+
+Use one of these final classifications:
+
+- COMPLETE — WINDOWS VERIFIED
+- COMPLETE — PARTIALLY VERIFIED
+- NOT COMPLETE
+
+The classification must reflect actual evidence, not intended behavior.
+
+---
+
+# 15. FINAL EXECUTION DIRECTIVE
+
+Begin with a read-only audit of the current W-04A implementation and the existing storage architecture.
+
+Then proceed sequentially through W-04B, W-04C, and W-04D.
+
+Preserve all existing functionality and user data.
+
+Create and verify backups before every implementation phase.
+
+Ask the user whenever a meaningful data-safety or architectural decision cannot be established reliably.
+
+Do not repeatedly ask for permission for work already explicitly authorized by this directive.
+
+Do not silently guess.
+
+Do not stop after merely producing implementation plans or recommendations.
+
+Actually implement, test, verify, and package the authorized work.
+
+If native Windows verification cannot be completed in the current environment, prepare the required Windows test package and precise execution instructions, ask the user for the minimum required assistance, and clearly preserve the incomplete verification status.
+
+**The objective is a finished, safe, independently operating Portable and NSIS architecture—not merely a collection of completed code changes.**

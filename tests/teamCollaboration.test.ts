@@ -19,52 +19,59 @@ test('Migration 002 upgrades an existing v1.0.0 SQLite DB without losing any exi
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdai-upgrade-'));
   const dbPath = path.join(tmpDir, 'workspace.sqlite');
   const v1MigrationsDir = path.join(tmpDir, 'v1-migrations');
-  fs.mkdirSync(v1MigrationsDir, { recursive: true });
-  fs.copyFileSync(
-    path.join(MIGRATIONS_DIR, '001_initial_schema.sql'),
-    path.join(v1MigrationsDir, '001_initial_schema.sql'),
-  );
+  let v1Db: WorkspaceDatabase | null = null;
+  let v11Db: WorkspaceDatabase | null = null;
+  let testError: unknown = null;
 
-  // Step 1: Simulate a v1.0.0 installation with real user project, conversation, message, and settings
-  const v1Db = new WorkspaceDatabase(dbPath, v1MigrationsDir);
-  const now = new Date().toISOString();
-  const project: Project = {
-    id: 'proj_v1_user',
-    name: 'ChronoStride Legacy',
-    rootPath: 'C:\\Dev\\ChronoStride',
-    engineType: 'unity',
-    engineVersion: '6000.0.28f1',
-    gitInitialized: true,
-    gitBranch: 'main',
-    lastAccessedAt: now,
-    createdAt: now,
-  };
-  v1Db.upsertProject(project);
-  v1Db.createConversation({
-    id: 'conv_v1',
-    projectId: project.id,
-    title: 'Original v1 Session',
-    cliSessionId: 'cli-sess-1',
-    model: 'gemini-2.5-pro',
-    createdAt: now,
-    updatedAt: now,
-  });
-  v1Db.insertMessage({
-    id: 'msg_v1',
-    conversationId: 'conv_v1',
-    role: 'user',
-    category: 'discussion',
-    content: 'Analyze CharacterMotor.cs',
-    referencedFiles: ['Assets/Scripts/CharacterMotor.cs'],
-    toolEvents: [],
-    createdAt: now,
-  });
-  v1Db.setSetting('active_gemini_model', 'gemini-2.5-pro');
-  v1Db.close();
-
-  // Step 2: Re-open the same DB file with v1.1.0 migrations (001 + 002)
-  const v11Db = new WorkspaceDatabase(dbPath, MIGRATIONS_DIR);
   try {
+    fs.mkdirSync(v1MigrationsDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(MIGRATIONS_DIR, '001_initial_schema.sql'),
+      path.join(v1MigrationsDir, '001_initial_schema.sql'),
+    );
+
+    // Step 1: Simulate a v1.0.0 installation with real user project, conversation, message, and settings
+    v1Db = new WorkspaceDatabase(dbPath, v1MigrationsDir);
+    const now = new Date().toISOString();
+    const project: Project = {
+      id: 'proj_v1_user',
+      name: 'ChronoStride Legacy',
+      rootPath: 'C:\\Dev\\ChronoStride',
+      engineType: 'unity',
+      engineVersion: '6000.0.28f1',
+      gitInitialized: true,
+      gitBranch: 'main',
+      lastAccessedAt: now,
+      createdAt: now,
+    };
+    v1Db.upsertProject(project);
+    v1Db.createConversation({
+      id: 'conv_v1',
+      projectId: project.id,
+      title: 'Original v1 Session',
+      cliSessionId: 'cli-sess-1',
+      model: 'gemini-2.5-pro',
+      createdAt: now,
+      updatedAt: now,
+    });
+    v1Db.insertMessage({
+      id: 'msg_v1',
+      conversationId: 'conv_v1',
+      role: 'user',
+      category: 'discussion',
+      content: 'Analyze CharacterMotor.cs',
+      referencedFiles: ['Assets/Scripts/CharacterMotor.cs'],
+      toolEvents: [],
+      createdAt: now,
+    });
+    v1Db.setSetting('active_gemini_model', 'gemini-2.5-pro');
+    const v1Handle = v1Db;
+    v1Db = null;
+    v1Handle.close();
+
+    // Step 2: Re-open the same DB file with v1.1.0 migrations (001 + 002)
+    v11Db = new WorkspaceDatabase(dbPath, MIGRATIONS_DIR);
+
     // Verify 100% of v1.0.0 data survived intact
     assert.equal(v11Db.listProjects().length, 1);
     assert.equal(v11Db.getProject('proj_v1_user')?.name, 'ChronoStride Legacy');
@@ -78,9 +85,47 @@ test('Migration 002 upgrades an existing v1.0.0 SQLite DB without losing any exi
     assert.equal(snap.team.projectId, 'proj_v1_user');
     assert.ok(snap.members.length >= 3);
     assert.ok(snap.knowledge.length >= 1);
+  } catch (err) {
+    testError = err;
+    throw err;
   } finally {
-    v11Db.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    const cleanupErrors: unknown[] = [];
+    for (const closeFn of [
+      () => {
+        if (v11Db) {
+          const handle = v11Db;
+          v11Db = null;
+          handle.close();
+        }
+      },
+      () => {
+        if (v1Db) {
+          const handle = v1Db;
+          v1Db = null;
+          handle.close();
+        }
+      },
+    ]) {
+      try {
+        closeFn();
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+    }
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+    if (cleanupErrors.length > 0) {
+      if (testError) {
+        throw new AggregateError(
+          [testError, ...cleanupErrors],
+          `Test failed and cleanup failed: ${testError instanceof Error ? testError.message : String(testError)} | ${cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}`,
+        );
+      }
+      throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Cleanup failed');
+    }
   }
 });
 
@@ -218,8 +263,10 @@ test('selectSharedKnowledgeForPrompt and buildProjectContextPreamble stay backwa
 });
 
 test('TeamCollaborationService enforces RBAC roles, claims, knowledge pinning, hosting updates, and sync conflict recording', async () => {
-  const db = new WorkspaceDatabase(':memory:', MIGRATIONS_DIR);
+  let db: WorkspaceDatabase | null = null;
+  let testError: unknown = null;
   try {
+    db = new WorkspaceDatabase(':memory:', MIGRATIONS_DIR);
     const svc = new TeamCollaborationService(db);
     const initial = svc.getOrInitWorkspace('proj_test_team');
     const owner = initial.members.find((m) => m.role === 'owner')!;
@@ -328,7 +375,24 @@ test('TeamCollaborationService enforces RBAC roles, claims, knowledge pinning, h
     assert.throws(() => svc.removeMember(initial.team.id, owner.id, owner.id), /Cannot remove the workspace Owner/);
     const afterRemove = svc.removeMember(initial.team.id, jordan.id, owner.id);
     assert.equal(afterRemove.members.some((m) => m.id === jordan.id), false);
+  } catch (err) {
+    testError = err;
+    throw err;
   } finally {
-    db.close();
+    if (db) {
+      const handle = db;
+      db = null;
+      try {
+        handle.close();
+      } catch (closeErr) {
+        if (testError) {
+          throw new AggregateError(
+            [testError, closeErr],
+            `Test failed and cleanup failed: ${testError instanceof Error ? testError.message : String(testError)} | ${closeErr instanceof Error ? closeErr.message : String(closeErr)}`,
+          );
+        }
+        throw closeErr;
+      }
+    }
   }
 });

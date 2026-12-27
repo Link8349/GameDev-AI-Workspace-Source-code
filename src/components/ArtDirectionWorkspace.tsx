@@ -43,6 +43,7 @@ import type {
   UpsertCharacterProfileInput,
 } from '../../shared/types';
 import { ContextualHelp } from './ContextualHelp';
+import type { DeferredCacheStatus } from '../hooks/useDeferredWorkspaceCache';
 
 export type ArtDirectionSubTab =
   | 'bible'
@@ -224,6 +225,9 @@ interface ArtDirectionWorkspaceProps {
   onCompileAssetContract: (input: CompileAssetContractInput) => Promise<AssetProductionContractRecord | void>;
   onApproveAssetContract: (input: ApproveAssetContractInput) => Promise<AssetProductionContractRecord | void>;
   onOpenHelpTopic: (topicId: string) => void;
+  loadingState?: DeferredCacheStatus;
+  loadError?: string | null;
+  onRetryLoad?: () => Promise<void> | void;
 }
 
 export function ArtDirectionWorkspace({
@@ -242,6 +246,9 @@ export function ArtDirectionWorkspace({
   onCompileAssetContract,
   onApproveAssetContract,
   onOpenHelpTopic,
+  loadingState,
+  loadError,
+  onRetryLoad,
 }: ArtDirectionWorkspaceProps) {
   const [subTab, setSubTab] = useState<ArtDirectionSubTab>('bible');
   const [busy, setBusy] = useState(false);
@@ -391,6 +398,63 @@ export function ArtDirectionWorkspace({
     return (
       <div className="flex-1 flex items-center justify-center bg-[#0e1116] text-slate-400 text-xs">
         Select or register a game project to open the Project Art Direction System.
+      </div>
+    );
+  }
+
+  if (!workspace) {
+    const triggerRetry = () => {
+      void (onRetryLoad ? onRetryLoad() : onRefresh());
+    };
+    if (loadingState === 'error') {
+      return (
+        <div
+          role="alert"
+          className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#0e1116] text-slate-300 text-sm p-8"
+        >
+          <AlertTriangle className="w-6 h-6 text-amber-400" aria-hidden="true" />
+          <div className="text-center max-w-md space-y-1">
+            <p className="font-medium text-slate-100">Unable to load Project Art Direction workspace</p>
+            <p className="text-xs text-slate-400">
+              {loadError || 'An unexpected error occurred while retrieving Art Direction data.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={triggerRetry}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1f293d] text-slate-100 border border-[#2f3b52] rounded hover:bg-[#27344d]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Retry Load
+          </button>
+        </div>
+      );
+    }
+
+    const isLoading = loadingState === 'loading' || loadingState === 'stale';
+    return (
+      <div
+        role="status"
+        aria-busy={isLoading}
+        className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#0e1116] text-slate-400 text-sm p-8"
+      >
+        <Palette className={`w-6 h-6 text-blue-400 ${isLoading ? 'animate-pulse' : ''}`} aria-hidden="true" />
+        <p className="text-slate-200 font-medium">
+          {isLoading ? 'Loading Project Art Direction workspace...' : 'Preparing Project Art Direction workspace...'}
+        </p>
+        <p className="text-xs text-slate-500">
+          Fetching Art Bible versions, visual references, recipes, and production contracts for {project.name}.
+        </p>
+        {!isLoading && (
+          <button
+            type="button"
+            onClick={triggerRetry}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1f293d] text-slate-100 border border-[#2f3b52] rounded hover:bg-[#27344d]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Load Workspace
+          </button>
+        )}
       </div>
     );
   }

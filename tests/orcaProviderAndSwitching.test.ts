@@ -53,21 +53,40 @@ function createPhase2Fixture(): Phase2Fixture {
 
   const dbPath = path.join(dir, 'workspace.sqlite');
   const migrationsDir = path.resolve(process.cwd(), 'backend', 'database', 'migrations');
-  const db = new WorkspaceDatabase(dbPath, migrationsDir);
+  let db: WorkspaceDatabase | null = new WorkspaceDatabase(dbPath, migrationsDir);
   const projectId = 'proj_phase2_001';
-  const now = new Date().toISOString();
-  db.upsertProject({
-    id: projectId,
-    name: 'Phase 2 Unity Test',
-    rootPath: repoDir,
-    engineType: 'unity',
-    engineVersion: '2022.3.42f1',
-    gitInitialized: true,
-    gitBranch: 'main',
-    lastAccessedAt: now,
-    createdAt: now,
-  });
+  try {
+    const now = new Date().toISOString();
+    db.upsertProject({
+      id: projectId,
+      name: 'Phase 2 Unity Test',
+      rootPath: repoDir,
+      engineType: 'unity',
+      engineVersion: '2022.3.42f1',
+      gitInitialized: true,
+      gitBranch: 'main',
+      lastAccessedAt: now,
+      createdAt: now,
+    });
+  } catch (setupErr) {
+    if (db) {
+      const handle = db;
+      db = null;
+      try {
+        handle.close();
+      } catch {
+        // preserve setupErr
+      }
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // preserve setupErr
+    }
+    throw setupErr;
+  }
 
+  const activeDb = db;
   const gitService = new GitService();
 
   const createController = (orcaProvider: OrcaGeminiExecutionProvider) => {
@@ -75,7 +94,7 @@ function createPhase2Fixture(): Phase2Fixture {
     registry.register(new NativeGeminiExecutionProvider());
     registry.register(orcaProvider);
     return new DeterministicExecutionController({
-      db,
+      db: activeDb,
       gitService,
       providerRegistry: registry,
       resolver: {
@@ -131,13 +150,29 @@ function createPhase2Fixture(): Phase2Fixture {
     dir,
     repoDir,
     dbPath,
-    db,
+    db: activeDb,
     gitService,
     projectId,
     createController,
     cleanup: () => {
-      db.close();
-      fs.rmSync(dir, { recursive: true, force: true });
+      const cleanupErrors: unknown[] = [];
+      if (db) {
+        const handle = db;
+        db = null;
+        try {
+          handle.close();
+        } catch (err) {
+          cleanupErrors.push(err);
+        }
+      }
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+      if (cleanupErrors.length > 0) {
+        throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Harness cleanup failed');
+      }
     },
   };
 }
@@ -251,6 +286,7 @@ test('Section 14 #2: Orca installation detection works across missing binary, Wi
   assert.equal(missingDiag.executionTrustLevel, 'UNVERIFIED');
 
   // 2. Windows `where orca` resolution
+  const expectedOrcaPath = 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Orca\\orca.exe';
   const winRunner = makeFakeOrcaRunner({
     whereResult: { exitCode: 0, stdout: 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Orca\\orca.exe\r\n', stderr: '' },
     statusJson: { version: '0.7.1', connected: true, running: true, permissionMode: 'manual' },
@@ -259,6 +295,7 @@ test('Section 14 #2: Orca installation detection works across missing binary, Wi
     commandRunner: winRunner.runner,
     platform: 'win32',
     env: {},
+    existsSync: (candidate) => candidate.toLowerCase() === expectedOrcaPath.toLowerCase(),
   });
   const winDiag = await winProvider.getDiagnostics();
   assert.equal(winDiag.installed, true);
@@ -861,6 +898,10 @@ test('Section 14 #6, #7, #12: One Task One Active Owner, Safe Reconciled Provide
 
 test('Section 14 #26: Migration 006 upgrades a pre-existing v1.3.0 (001-005) SQLite database without losing existing data', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-mig006-'));
+  let preDb: WorkspaceDatabase | null = null;
+  let upgraded: WorkspaceDatabase | null = null;
+  let rawCheck: DatabaseSync | null = null;
+  let testError: unknown = null;
   try {
     const dbPath = path.join(dir, 'pre_phase2.sqlite');
     const realMigDir = path.resolve(process.cwd(), 'backend', 'database', 'migrations');
@@ -876,7 +917,7 @@ test('Section 14 #26: Migration 006 upgrades a pre-existing v1.3.0 (001-005) SQL
       fs.copyFileSync(path.join(realMigDir, file), path.join(mig001To005Dir, file));
     }
 
-    const preDb = new WorkspaceDatabase(dbPath, mig001To005Dir);
+    preDb = new WorkspaceDatabase(dbPath, mig001To005Dir);
     const seedNow = '2026-04-01T00:00:00.000Z';
     preDb.upsertProject({
       id: 'proj_phase1',
@@ -906,75 +947,115 @@ test('Section 14 #26: Migration 006 upgrades a pre-existing v1.3.0 (001-005) SQL
       createdAt: seedNow,
       updatedAt: seedNow,
     });
-    preDb.close();
+    const preHandle = preDb;
+    preDb = null;
+    preHandle.close();
 
     // Upgrade via WorkspaceDatabase (applies 006_orca_provider_sessions_and_switching.sql)
-    const upgraded = new WorkspaceDatabase(dbPath, realMigDir);
-    try {
-      const proj = upgraded.getProject('proj_phase1');
-      assert.ok(proj, 'Existing project preserved');
-      assert.equal(proj.name, 'Phase 1 Project');
+    upgraded = new WorkspaceDatabase(dbPath, realMigDir);
+    const proj = upgraded.getProject('proj_phase1');
+    assert.ok(proj, 'Existing project preserved');
+    assert.equal(proj.name, 'Phase 1 Project');
 
-      const wts = upgraded.listManagedWorktrees('proj_phase1');
-      assert.equal(wts.length, 1);
-      assert.equal(wts[0].id, 'wt_existing_01');
+    const wts = upgraded.listManagedWorktrees('proj_phase1');
+    assert.equal(wts.length, 1);
+    assert.equal(wts[0].id, 'wt_existing_01');
 
-      // New Phase 2 tables work cleanly
-      const now = new Date().toISOString();
-      upgraded.upsertProviderSession({
-        id: 'psess_test_01',
-        launchOperationId: 'op_test_01',
-        providerSessionId: 'orca_s_01',
-        taskId: 'task_x',
-        projectId: 'proj_phase1',
-        teamId: null,
-        userId: 'lead',
-        agentId: 'gemini-main',
-        executionProvider: 'orca_gemini',
-        worktreeId: 'wt_existing_01',
-        status: 'waiting',
-        confirmed: true,
-        attemptNumber: 1,
-        lastMessage: 'Ready',
-        rawState: { ok: true },
-        launchedAt: now,
-        updatedAt: now,
-        endedAt: null,
-      });
-      assert.equal(upgraded.listProviderSessionsForTask('task_x').length, 1);
-      assert.equal(upgraded.getProviderSessionByLaunchOpId('op_test_01')?.providerSessionId, 'orca_s_01');
+    // New Phase 2 tables work cleanly
+    const now = new Date().toISOString();
+    upgraded.upsertProviderSession({
+      id: 'psess_test_01',
+      launchOperationId: 'op_test_01',
+      providerSessionId: 'orca_s_01',
+      taskId: 'task_x',
+      projectId: 'proj_phase1',
+      teamId: null,
+      userId: 'lead',
+      agentId: 'gemini-main',
+      executionProvider: 'orca_gemini',
+      worktreeId: 'wt_existing_01',
+      status: 'waiting',
+      confirmed: true,
+      attemptNumber: 1,
+      lastMessage: 'Ready',
+      rawState: { ok: true },
+      launchedAt: now,
+      updatedAt: now,
+      endedAt: null,
+    });
+    assert.equal(upgraded.listProviderSessionsForTask('task_x').length, 1);
+    assert.equal(upgraded.getProviderSessionByLaunchOpId('op_test_01')?.providerSessionId, 'orca_s_01');
 
-      upgraded.insertProviderSwitchAudit({
-        id: 'pswitch_test_01',
-        taskId: 'task_x',
-        projectId: 'proj_phase1',
-        actorMemberId: 'lead',
-        fromProvider: 'orca_gemini',
-        toProvider: 'native_gemini',
-        previousSessionId: 'orca_s_01',
-        previousAttemptNumber: 1,
-        newAttemptNumber: 2,
-        reconciledFingerprintHash: 'hash123',
-        externalChangesDetected: [],
-        reason: 'Upgrade test',
-        createdAt: now,
-      });
-      assert.equal(upgraded.listProviderSwitchAudits('task_x').length, 1);
+    upgraded.insertProviderSwitchAudit({
+      id: 'pswitch_test_01',
+      taskId: 'task_x',
+      projectId: 'proj_phase1',
+      actorMemberId: 'lead',
+      fromProvider: 'orca_gemini',
+      toProvider: 'native_gemini',
+      previousSessionId: 'orca_s_01',
+      previousAttemptNumber: 1,
+      newAttemptNumber: 2,
+      reconciledFingerprintHash: 'hash123',
+      externalChangesDetected: [],
+      reason: 'Upgrade test',
+      createdAt: now,
+    });
+    assert.equal(upgraded.listProviderSwitchAudits('task_x').length, 1);
 
-      // Verify schema_migrations recorded 006_orca_provider_sessions_and_switching.sql
-      const rawCheck = new DatabaseSync(dbPath);
-      try {
-        const row = rawCheck
-          .prepare("SELECT version FROM schema_migrations WHERE version = '006_orca_provider_sessions_and_switching.sql'")
-          .get() as { version: string } | undefined;
-        assert.equal(row?.version, '006_orca_provider_sessions_and_switching.sql');
-      } finally {
-        rawCheck.close();
-      }
-    } finally {
-      upgraded.close();
-    }
+    // Verify schema_migrations recorded 006_orca_provider_sessions_and_switching.sql
+    rawCheck = new DatabaseSync(dbPath);
+    const row = rawCheck
+      .prepare("SELECT version FROM schema_migrations WHERE version = '006_orca_provider_sessions_and_switching.sql'")
+      .get() as { version: string } | undefined;
+    assert.equal(row?.version, '006_orca_provider_sessions_and_switching.sql');
+  } catch (err) {
+    testError = err;
+    throw err;
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    const cleanupErrors: unknown[] = [];
+    for (const closeFn of [
+      () => {
+        if (rawCheck) {
+          const handle = rawCheck;
+          rawCheck = null;
+          handle.close();
+        }
+      },
+      () => {
+        if (upgraded) {
+          const handle = upgraded;
+          upgraded = null;
+          handle.close();
+        }
+      },
+      () => {
+        if (preDb) {
+          const handle = preDb;
+          preDb = null;
+          handle.close();
+        }
+      },
+    ]) {
+      try {
+        closeFn();
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+    if (cleanupErrors.length > 0) {
+      if (testError) {
+        throw new AggregateError(
+          [testError, ...cleanupErrors],
+          `Test failed and cleanup failed: ${testError instanceof Error ? testError.message : String(testError)} | ${cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}`,
+        );
+      }
+      throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Cleanup failed');
+    }
   }
 });

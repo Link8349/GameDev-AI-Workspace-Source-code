@@ -46,52 +46,94 @@ function createSecurityFixture() {
 
   const dbPath = path.join(dir, 'workspace.sqlite');
   const migrationsDir = path.resolve(process.cwd(), 'backend', 'database', 'migrations');
-  const db = new WorkspaceDatabase(dbPath, migrationsDir);
-  const recoveryService = new RecoveryService(db);
-  const teamService = new TeamCollaborationService(db);
-  const permissionManager = new PermissionManager(db);
-
+  let db: WorkspaceDatabase | null = new WorkspaceDatabase(dbPath, migrationsDir);
   const projectId = 'proj_sec_accept';
-  db.upsertProject({
-    id: projectId,
-    name: 'SecAcceptGame',
-    rootPath: projectRoot,
-    engineType: 'unity',
-    engineVersion: '6000.0.28f1',
-    gitInitialized: false,
-    gitBranch: 'main',
-    lastAccessedAt: new Date().toISOString(),
-    createdAt: new Date().toISOString(),
-  });
+  let recoveryService: RecoveryService;
+  let teamService: TeamCollaborationService;
+  let permissionManager: PermissionManager;
+  let teamSnap: ReturnType<TeamCollaborationService['getOrInitWorkspace']>;
+  let owner: ReturnType<TeamCollaborationService['getOrInitWorkspace']>['members'][number];
+  let controller: DeterministicExecutionController;
 
-  const teamSnap = teamService.getOrInitWorkspace(projectId);
-  const owner = teamSnap.members[0];
+  try {
+    recoveryService = new RecoveryService(db);
+    teamService = new TeamCollaborationService(db);
+    permissionManager = new PermissionManager(db);
 
-  const controller = new DeterministicExecutionController({
-    db,
-    teamService,
-    recoveryService,
-    resolver: {
-      resolveAccessor: () => new DiskExecutionFileAccessor(projectRoot),
-      resolveProjectMeta: () => ({
-        engineType: 'unity',
-        engineVersion: '6000.0.28f1',
-        rootPath: projectRoot,
-        gitBranch: 'main',
-      }),
-    },
-  });
+    db.upsertProject({
+      id: projectId,
+      name: 'SecAcceptGame',
+      rootPath: projectRoot,
+      engineType: 'unity',
+      engineVersion: '6000.0.28f1',
+      gitInitialized: false,
+      gitBranch: 'main',
+      lastAccessedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    });
 
+    teamSnap = teamService.getOrInitWorkspace(projectId);
+    owner = teamSnap.members[0];
+
+    controller = new DeterministicExecutionController({
+      db,
+      teamService,
+      recoveryService,
+      resolver: {
+        resolveAccessor: () => new DiskExecutionFileAccessor(projectRoot),
+        resolveProjectMeta: () => ({
+          engineType: 'unity',
+          engineVersion: '6000.0.28f1',
+          rootPath: projectRoot,
+          gitBranch: 'main',
+        }),
+      },
+    });
+  } catch (setupErr) {
+    if (db) {
+      const handle = db;
+      db = null;
+      try {
+        handle.close();
+      } catch {
+        // preserve setupErr
+      }
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // preserve setupErr
+    }
+    throw setupErr;
+  }
+
+  const activeDb = db;
   const cleanup = () => {
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    const cleanupErrors: unknown[] = [];
+    if (db) {
+      const handle = db;
+      db = null;
+      try {
+        handle.close();
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+    if (cleanupErrors.length > 0) {
+      throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Test env cleanup failed');
+    }
   };
 
   return {
     dir,
     projectRoot,
     projectId,
-    db,
+    db: activeDb,
     recoveryService,
     teamService,
     permissionManager,
@@ -910,6 +952,9 @@ test('Security Test 10: Rollback restores only approved target changes while pre
 
 test('Migration 004 upgrades v1.0.0 + v1.1.0 + v1.2.0 SQLite database cleanly without losing existing data', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-mig004-'));
+  let dbPre: WorkspaceDatabase | null = null;
+  let dbPost: WorkspaceDatabase | null = null;
+  let testError: unknown = null;
   try {
     const migs123Dir = path.join(dir, 'migs_123');
     fs.mkdirSync(migs123Dir, { recursive: true });
@@ -919,7 +964,7 @@ test('Migration 004 upgrades v1.0.0 + v1.1.0 + v1.2.0 SQLite database cleanly wi
     }
 
     const dbPath = path.join(dir, 'upgrade004.sqlite');
-    const dbPre = new WorkspaceDatabase(dbPath, migs123Dir);
+    dbPre = new WorkspaceDatabase(dbPath, migs123Dir);
     dbPre.upsertProject({
       id: 'proj_mig004',
       name: 'ExistingStudioGame',
@@ -932,15 +977,55 @@ test('Migration 004 upgrades v1.0.0 + v1.1.0 + v1.2.0 SQLite database cleanly wi
       createdAt: new Date().toISOString(),
     });
     const team = new TeamCollaborationService(dbPre).getOrInitWorkspace('proj_mig004');
-    dbPre.close();
+    const preHandle = dbPre;
+    dbPre = null;
+    preHandle.close();
 
     // Reopen with full migrations directory (applies 004_execution_hardening.sql)
-    const dbPost = new WorkspaceDatabase(dbPath, realMigDir);
+    dbPost = new WorkspaceDatabase(dbPath, realMigDir);
     assert.equal(dbPost.getProject('proj_mig004')?.name, 'ExistingStudioGame');
     assert.equal(dbPost.listTeamMembers(team.team.id).length, team.members.length);
     assert.deepEqual(dbPost.listExecutionTasks('proj_mig004'), []);
-    dbPost.close();
+  } catch (err) {
+    testError = err;
+    throw err;
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    const cleanupErrors: unknown[] = [];
+    for (const closeFn of [
+      () => {
+        if (dbPost) {
+          const handle = dbPost;
+          dbPost = null;
+          handle.close();
+        }
+      },
+      () => {
+        if (dbPre) {
+          const handle = dbPre;
+          dbPre = null;
+          handle.close();
+        }
+      },
+    ]) {
+      try {
+        closeFn();
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+    if (cleanupErrors.length > 0) {
+      if (testError) {
+        throw new AggregateError(
+          [testError, ...cleanupErrors],
+          `Test failed and cleanup failed: ${testError instanceof Error ? testError.message : String(testError)} | ${cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}`,
+        );
+      }
+      throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Cleanup failed');
+    }
   }
 });

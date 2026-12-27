@@ -28,6 +28,7 @@ import type {
   UpdateTokenBudgetPolicyInput,
 } from '../../shared/tokenTypes';
 import type { Project } from '../../shared/types';
+import type { DeferredCacheStatus } from '../hooks/useDeferredWorkspaceCache';
 
 interface TokenBenchmarkWorkspaceProps {
   project: Project | null;
@@ -38,6 +39,9 @@ interface TokenBenchmarkWorkspaceProps {
   onPreviewContext: (input: PreviewContextEngineeringInput) => Promise<PreviewContextEngineeringResult>;
   onUpdateBudgetPolicy: (input: UpdateTokenBudgetPolicyInput) => Promise<void>;
   onExportReport: (format: 'json' | 'markdown') => Promise<{ filename: string; mimeType: string; content: string }>;
+  loadingState?: DeferredCacheStatus;
+  loadError?: string | null;
+  onRetryLoad?: () => Promise<void> | void;
 }
 
 type InnerTab = 'benchmark' | 'context_lab' | 'governance';
@@ -85,6 +89,9 @@ export function TokenBenchmarkWorkspace({
   onPreviewContext,
   onUpdateBudgetPolicy,
   onExportReport,
+  loadingState,
+  loadError,
+  onRetryLoad,
 }: TokenBenchmarkWorkspaceProps) {
   const [tab, setTab] = useState<InnerTab>('benchmark');
   const [selectedSuite, setSelectedSuite] = useState<BenchmarkSuiteId>('all');
@@ -129,16 +136,49 @@ export function TokenBenchmarkWorkspace({
   }
 
   if (!workspace) {
+    const triggerRetry = () => {
+      void (onRetryLoad ? onRetryLoad() : onRefresh());
+    };
+    if (loadingState === 'error') {
+      return (
+        <div
+          role="alert"
+          className="h-full flex flex-col items-center justify-center gap-3 bg-[#0e1116] text-slate-300 text-sm p-8"
+        >
+          <AlertTriangle className="w-6 h-6 text-amber-400" aria-hidden="true" />
+          <div className="text-center max-w-md space-y-1">
+            <p className="font-medium text-slate-100">Unable to load Token Efficiency &amp; Benchmark workspace</p>
+            <p className="text-xs text-slate-400">
+              {loadError || 'An unexpected error occurred while retrieving Token Benchmark data.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={triggerRetry}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1f293d] text-slate-100 border border-[#2f3b52] rounded hover:bg-[#27344d]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Retry Load
+          </button>
+        </div>
+      );
+    }
+
+    const isLoading = loadingState === 'loading' || loadingState === 'stale';
     return (
-      <div className="h-full flex flex-col items-center justify-center gap-3 bg-[#0e1116] text-slate-400 text-sm p-8">
-        <Gauge className="w-6 h-6 text-slate-500" />
-        <p>Loading Token Efficiency &amp; Benchmark workspace...</p>
+      <div
+        role="status"
+        aria-busy={isLoading}
+        className="h-full flex flex-col items-center justify-center gap-3 bg-[#0e1116] text-slate-400 text-sm p-8"
+      >
+        <Gauge className={`w-6 h-6 text-slate-500 ${isLoading ? 'animate-pulse' : ''}`} aria-hidden="true" />
+        <p>{isLoading ? 'Loading Token Efficiency & Benchmark workspace...' : 'Preparing Token Efficiency & Benchmark workspace...'}</p>
         <button
           type="button"
-          onClick={() => void onRefresh()}
+          onClick={triggerRetry}
           className="px-3 py-1.5 text-xs font-medium bg-[#1f293d] text-slate-100 border border-[#2f3b52] rounded hover:bg-[#27344d]"
         >
-          Retry Load
+          {isLoading ? 'Retry Load' : 'Load Workspace'}
         </button>
       </div>
     );

@@ -9,14 +9,18 @@ import { RecoveryService } from '../backend/history/recoveryService';
 test('SQLite rejects storing credentials and RecoveryService restores files, rolls back tasks, and handles crash recovery', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdw-rec-'));
   const migrationsDir = path.resolve(process.cwd(), 'backend/database/migrations');
-  const db = new WorkspaceDatabase(':memory:', migrationsDir);
-  const recovery = new RecoveryService(db);
+  let db: WorkspaceDatabase | null = null;
+  let testError: unknown = null;
 
   try {
+    const activeDb = new WorkspaceDatabase(':memory:', migrationsDir);
+    db = activeDb;
+    const recovery = new RecoveryService(activeDb);
+
     // Database must refuse to persist secrets/API keys
-    assert.throws(() => db.setSetting('gemini_api_key', 'AIzaFake'), /credentials/i);
-    db.setSetting('active_gemini_model', 'gemini-2.5-pro');
-    assert.equal(db.getSetting('active_gemini_model'), 'gemini-2.5-pro');
+    assert.throws(() => activeDb.setSetting('gemini_api_key', 'AIzaFake'), /credentials/i);
+    activeDb.setSetting('active_gemini_model', 'gemini-2.5-pro');
+    assert.equal(activeDb.getSetting('active_gemini_model'), 'gemini-2.5-pro');
 
     const now = new Date().toISOString();
     db.upsertProject({
@@ -67,8 +71,33 @@ test('SQLite rejects storing credentials and RecoveryService restores files, rol
     const logs = db.listActivityLogs('proj_rec');
     assert.ok(logs.some((l) => l.eventType === 'restore_executed'));
     assert.ok(snapExisting.id && snapNew.id);
+  } catch (err) {
+    testError = err;
+    throw err;
   } finally {
-    db.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    const cleanupErrors: unknown[] = [];
+    if (db) {
+      const handle = db;
+      db = null;
+      try {
+        handle.close();
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+    }
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+    if (cleanupErrors.length > 0) {
+      if (testError) {
+        throw new AggregateError(
+          [testError, ...cleanupErrors],
+          `Test failed and cleanup failed: ${testError instanceof Error ? testError.message : String(testError)} | ${cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}`,
+        );
+      }
+      throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Cleanup failed');
+    }
   }
 });

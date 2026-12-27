@@ -19,9 +19,19 @@ import { AnimationStudioService } from '../../backend/animation/animationStudioS
 import { TeamCollaborationService } from '../../backend/team/teamService';
 import { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
 import { registerWorkspaceIpcHandlers } from './ipcHandlers';
+import {
+  bootstrapElectronStorageAndLock,
+  createSafeShutdownController,
+} from './storageBootstrap';
+import { runPortableLegacyMigrationGate } from './legacyMigrationPrompt';
 
 let mainWindow: BrowserWindow | null = null;
 let database: WorkspaceDatabase | null = null;
+let geminiAdapter: LocalGeminiCliAdapter | null = null;
+
+// W-04B Early Initialization: resolve distribution, validate data root, set userData & sessionData,
+// and acquire data-root-scoped single-instance lock BEFORE app.whenReady().
+const storageBootstrap = bootstrapElectronStorageAndLock({ app, dialog });
 
 function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -54,99 +64,142 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
-app.whenReady().then(() => {
-  const userDataDir = app.getPath('userData');
-  const dbPath = path.join(userDataDir, 'gamedev-ai-workspace.sqlite');
-  const migrationsDir = path.resolve(__dirname, '../migrations');
-
-  database = new WorkspaceDatabase(dbPath, migrationsDir);
-  const gitService = new GitService();
-  const projectService = new ProjectService(database, gitService);
-  const fileService = new ProjectFileService();
-  const permissionManager = new PermissionManager(database);
-  const recoveryService = new RecoveryService(database);
-  const geminiAdapter = new LocalGeminiCliAdapter();
-  const teamService = new TeamCollaborationService(database, gitService);
-  const providerRegistry = new ExecutionProviderRegistry();
-  providerRegistry.register(new NativeGeminiExecutionProvider(geminiAdapter));
-  providerRegistry.register(new OrcaGeminiExecutionProvider({ db: database }));
-  const executionController = new DeterministicExecutionController({
-    db: database,
-    teamService,
-    gitService,
-    recoveryService,
-    providerRegistry,
-    resolver: {
-      resolveAccessor: (projectId: string) => {
-        const project = projectService.getProject(projectId);
-        return new DiskExecutionFileAccessor(project.rootPath);
-      },
-      resolveProjectMeta: (projectId: string) => {
-        const project = projectService.getProject(projectId);
-        return {
-          engineType: project.engineType,
-          engineVersion: project.engineVersion,
-          rootPath: project.rootPath,
-          gitBranch: project.gitBranch,
-        };
-      },
-    },
+if (storageBootstrap.ok) {
+  const resolvedPaths = storageBootstrap.paths;
+  const shutdownController = createSafeShutdownController({
+    getDatabase: () => database,
+    getGeminiAdapter: () => geminiAdapter,
   });
 
-  const artDirectionService = new ArtDirectionService({
-    db: database,
-    teamService,
-  });
-
-  const animationStudioService = new AnimationStudioService({
-    db: database,
-    storageBaseDir: path.join(userDataDir, 'animation-artifacts'),
-    virtualUnityBaseDir: path.join(userDataDir, 'virtual-unity-projects'),
-    gitService,
-    recoveryService,
-  });
-
-  const tokenEfficiencyService = new TokenEfficiencyService({
-    db: database,
-    appVersion: app.getVersion(),
-    workspaceRootDir: path.resolve(__dirname, '../..'),
-  });
-
-  // Crash recovery on startup: detect any interrupted in-progress tasks (legacy + deterministic)
-  recoveryService.recoverInterruptedTasks();
-  executionController.recoverInterruptedExecutionTasks();
-
-  registerWorkspaceIpcHandlers(ipcMain, {
-    db: database,
-    projectService,
-    fileService,
-    gitService,
-    permissionManager,
-    recoveryService,
-    geminiAdapter,
-    teamService,
-    executionController,
-    artDirectionService,
-    animationStudioService,
-    tokenEfficiencyService,
-    appVersion: app.getVersion(),
-    getWindow: () => mainWindow,
-    dialog,
-    shell,
-  });
-
-  mainWindow = createMainWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createMainWindow();
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.focus();
     }
   });
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    database?.close();
-    app.quit();
-  }
-});
+  app.on('before-quit', (event) => {
+    if (shutdownController.isCompleted()) {
+      return;
+    }
+    event.preventDefault();
+    void shutdownController.shutdown('before-quit').finally(() => {
+      app.quit();
+    });
+  });
+
+  app.whenReady().then(() => {
+    if (shutdownController.isShuttingDown() || shutdownController.isCompleted()) {
+      return;
+    }
+
+    // W-04C: Explicit, non-destructive legacy AppData migration / incomplete-staging recovery
+    // for Portable mode ONLY, strictly before opening SQLite.
+    if (resolvedPaths.mode === 'portable') {
+      const migrationGate = runPortableLegacyMigrationGate({
+        targetDataRoot: resolvedPaths.dataRoot,
+        appDataDir: app.getPath('appData'),
+        platform: process.platform,
+        dialog,
+      });
+      if (!migrationGate.proceed) {
+        app.exit(migrationGate.outcome === 'user_cancelled' ? 0 : 1);
+        return;
+      }
+    }
+
+    const migrationsDir = path.resolve(__dirname, '../migrations');
+
+    database = new WorkspaceDatabase(resolvedPaths.databasePath, migrationsDir);
+    const gitService = new GitService();
+    const projectService = new ProjectService(database, gitService);
+    const fileService = new ProjectFileService();
+    const permissionManager = new PermissionManager(database);
+    const recoveryService = new RecoveryService(database);
+    geminiAdapter = new LocalGeminiCliAdapter();
+    const teamService = new TeamCollaborationService(database, gitService);
+    const providerRegistry = new ExecutionProviderRegistry();
+    providerRegistry.register(new NativeGeminiExecutionProvider(geminiAdapter));
+    providerRegistry.register(new OrcaGeminiExecutionProvider({ db: database }));
+    const executionController = new DeterministicExecutionController({
+      db: database,
+      teamService,
+      gitService,
+      recoveryService,
+      providerRegistry,
+      resolver: {
+        resolveAccessor: (projectId: string) => {
+          const project = projectService.getProject(projectId);
+          return new DiskExecutionFileAccessor(project.rootPath);
+        },
+        resolveProjectMeta: (projectId: string) => {
+          const project = projectService.getProject(projectId);
+          return {
+            engineType: project.engineType,
+            engineVersion: project.engineVersion,
+            rootPath: project.rootPath,
+            gitBranch: project.gitBranch,
+          };
+        },
+      },
+    });
+
+    const artDirectionService = new ArtDirectionService({
+      db: database,
+      teamService,
+    });
+
+    const animationStudioService = new AnimationStudioService({
+      db: database,
+      storageBaseDir: resolvedPaths.animationArtifactsDir,
+      virtualUnityBaseDir: resolvedPaths.virtualUnityProjectsDir,
+      gitService,
+      recoveryService,
+    });
+
+    const tokenEfficiencyService = new TokenEfficiencyService({
+      db: database,
+      appVersion: app.getVersion(),
+      workspaceRootDir: path.resolve(__dirname, '../..'),
+    });
+
+    // Crash recovery on startup: detect any interrupted in-progress tasks (legacy + deterministic)
+    recoveryService.recoverInterruptedTasks();
+    executionController.recoverInterruptedExecutionTasks();
+
+    registerWorkspaceIpcHandlers(ipcMain, {
+      db: database,
+      projectService,
+      fileService,
+      gitService,
+      permissionManager,
+      recoveryService,
+      geminiAdapter,
+      teamService,
+      executionController,
+      artDirectionService,
+      animationStudioService,
+      tokenEfficiencyService,
+      appVersion: app.getVersion(),
+      getWindow: () => mainWindow,
+      dialog,
+      shell,
+    });
+
+    mainWindow = createMainWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        mainWindow = createMainWindow();
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+}

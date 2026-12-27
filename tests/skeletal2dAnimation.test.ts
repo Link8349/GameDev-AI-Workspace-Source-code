@@ -47,167 +47,202 @@ function createPhase5Harness(options?: { withGit?: boolean }) {
 
   const now = new Date().toISOString();
   const dbPath = path.join(tempDir, 'workspace.sqlite');
-  const db = new WorkspaceDatabase(dbPath, MIGRATIONS_DIR);
-  const project: Project = {
-    id: 'proj_skel_p5',
-    name: 'Chronicle 2D Skeletal Unity',
-    rootPath: projectDir,
-    engineType: 'unity',
-    engineVersion: '6000.0.24f1',
-    gitInitialized: Boolean(options?.withGit),
-    gitBranch: options?.withGit ? 'master' : null,
-    lastAccessedAt: now,
-    createdAt: now,
-  };
-  db.upsertProject(project);
+  let db: WorkspaceDatabase | null = new WorkspaceDatabase(dbPath, MIGRATIONS_DIR);
+  try {
+    const project: Project = {
+      id: 'proj_skel_p5',
+      name: 'Chronicle 2D Skeletal Unity',
+      rootPath: projectDir,
+      engineType: 'unity',
+      engineVersion: '6000.0.24f1',
+      gitInitialized: Boolean(options?.withGit),
+      gitBranch: options?.withGit ? 'master' : null,
+      lastAccessedAt: now,
+      createdAt: now,
+    };
+    db.upsertProject(project);
 
-  const teamService = new TeamCollaborationService(db);
-  const teamSnap = teamService.getOrInitWorkspace(project.id);
-  const owner = teamSnap.members[0];
+    const teamService = new TeamCollaborationService(db);
+    const teamSnap = teamService.getOrInitWorkspace(project.id);
+    const owner = teamSnap.members[0];
 
-  const devSnap = teamService.addMember({
-    teamId: teamSnap.team.id,
-    actorMemberId: owner.id,
-    displayName: 'Elena Rigger',
-    email: 'elena@studio.local',
-    role: 'developer',
-    specialty: '2D Rigging & Skeletal Animation',
-    agentName: 'Elena Gemini',
-    agentModel: 'gemini-2.5-pro',
-  });
-  const developer = devSnap.members.find((m) => m.email === 'elena@studio.local')!;
+    const devSnap = teamService.addMember({
+      teamId: teamSnap.team.id,
+      actorMemberId: owner.id,
+      displayName: 'Elena Rigger',
+      email: 'elena@studio.local',
+      role: 'developer',
+      specialty: '2D Rigging & Skeletal Animation',
+      agentName: 'Elena Gemini',
+      agentModel: 'gemini-2.5-pro',
+    });
+    const developer = devSnap.members.find((m) => m.email === 'elena@studio.local')!;
 
-  const revSnap = teamService.addMember({
-    teamId: teamSnap.team.id,
-    actorMemberId: owner.id,
-    displayName: 'Sam Reviewer',
-    email: 'sam@studio.local',
-    role: 'reviewer',
-    specialty: 'QA Review',
-    agentName: 'Sam Gemini',
-    agentModel: 'gemini-2.5-flash',
-  });
-  const reviewer = revSnap.members.find((m) => m.email === 'sam@studio.local')!;
+    const revSnap = teamService.addMember({
+      teamId: teamSnap.team.id,
+      actorMemberId: owner.id,
+      displayName: 'Sam Reviewer',
+      email: 'sam@studio.local',
+      role: 'reviewer',
+      specialty: 'QA Review',
+      agentName: 'Sam Gemini',
+      agentModel: 'gemini-2.5-flash',
+    });
+    const reviewer = revSnap.members.find((m) => m.email === 'sam@studio.local')!;
 
-  const artService = new ArtDirectionService({ db, teamService });
-  const gitService = new GitService();
-  const recoveryService = new RecoveryService(db);
-  const animService = new AnimationStudioService({
-    db,
-    storageBaseDir: storageDir,
-    gitService,
-    recoveryService,
-  });
+    const artService = new ArtDirectionService({ db, teamService });
+    const gitService = new GitService();
+    const recoveryService = new RecoveryService(db);
+    const animService = new AnimationStudioService({
+      db,
+      storageBaseDir: storageDir,
+      gitService,
+      recoveryService,
+    });
 
-  // 1. Approved Art Bible v1
-  const sections = structuredClone(DEFAULT_ART_BIBLE_SECTIONS);
-  sections.colorAndLighting.primaryPalette = ['#1E3A5F', '#E6B85C'];
-  sections.colorAndLighting.secondaryPalette = ['#334155', '#CBD5E1'];
-  sections.colorAndLighting.accentColors = ['#4DE1C1'];
-  sections.technicalStandards.pixelsPerUnit = 32;
+    // 1. Approved Art Bible v1
+    const sections = structuredClone(DEFAULT_ART_BIBLE_SECTIONS);
+    sections.colorAndLighting.primaryPalette = ['#1E3A5F', '#E6B85C'];
+    sections.colorAndLighting.secondaryPalette = ['#334155', '#CBD5E1'];
+    sections.colorAndLighting.accentColors = ['#4DE1C1'];
+    sections.technicalStandards.pixelsPerUnit = 32;
 
-  artService.saveArtBibleDraft({
-    projectId: project.id,
-    actorMemberId: owner.id,
-    summary: 'Approved 2D Skeletal Art Bible v1',
-    sections,
-    rules: DEFAULT_ART_BIBLE_RULES,
-  });
-  artService.approveArtBibleVersion({
-    projectId: project.id,
-    versionNumber: 1,
-    actorMemberId: owner.id,
-    actorType: 'human',
-    approvalNote: 'Locked Art Bible v1 for 2D skeletal production',
-  });
+    artService.saveArtBibleDraft({
+      projectId: project.id,
+      actorMemberId: owner.id,
+      summary: 'Approved 2D Skeletal Art Bible v1',
+      sections,
+      rules: DEFAULT_ART_BIBLE_RULES,
+    });
+    artService.approveArtBibleVersion({
+      projectId: project.id,
+      versionNumber: 1,
+      actorMemberId: owner.id,
+      actorType: 'human',
+      approvalNote: 'Locked Art Bible v1 for 2D skeletal production',
+    });
 
-  // 2. Approved Reference PNG
-  const refPngBuffer = renderReferenceSpritePng(64, 64, ['#1E3A5F', '#E6B85C', '#4DE1C1']);
-  const refRelPath = 'Assets/Art/References/WardenKael_SkeletalRef.png';
-  const refAbsPath = path.join(projectDir, refRelPath);
-  fs.mkdirSync(path.dirname(refAbsPath), { recursive: true });
-  fs.writeFileSync(refAbsPath, refPngBuffer);
+    // 2. Approved Reference PNG
+    const refPngBuffer = renderReferenceSpritePng(64, 64, ['#1E3A5F', '#E6B85C', '#4DE1C1']);
+    const refRelPath = 'Assets/Art/References/WardenKael_SkeletalRef.png';
+    const refAbsPath = path.join(projectDir, refRelPath);
+    fs.mkdirSync(path.dirname(refAbsPath), { recursive: true });
+    fs.writeFileSync(refAbsPath, refPngBuffer);
 
-  const refWs = artService.createReferenceAsset({
-    projectId: project.id,
-    actorMemberId: owner.id,
-    name: 'Warden Kael Skeletal Reference',
-    assetKind: 'character_sheet',
-    role: 'character_identity',
-    relativePath: refRelPath,
-    sourceOrigin: 'project_file',
-    mimeType: 'image/png',
-    contentBase64OrText: refPngBuffer.toString('base64'),
-  });
-  const reference = refWs.references[0];
-  artService.approveReferenceAsset({
-    projectId: project.id,
-    referenceId: reference.id,
-    actorMemberId: owner.id,
-    actorType: 'human',
-    decision: 'approved',
-  });
+    const refWs = artService.createReferenceAsset({
+      projectId: project.id,
+      actorMemberId: owner.id,
+      name: 'Warden Kael Skeletal Reference',
+      assetKind: 'character_sheet',
+      role: 'character_identity',
+      relativePath: refRelPath,
+      sourceOrigin: 'project_file',
+      mimeType: 'image/png',
+      contentBase64OrText: refPngBuffer.toString('base64'),
+    });
+    const reference = refWs.references[0];
+    artService.approveReferenceAsset({
+      projectId: project.id,
+      referenceId: reference.id,
+      actorMemberId: owner.id,
+      actorType: 'human',
+      decision: 'approved',
+    });
 
-  // 3. 2D Skeletal Production Profile + Approved Asset Production Contract
-  const artSnap = artService.upsertArtDirectionProfile({
-    projectId: project.id,
-    actorMemberId: owner.id,
-    category: '2d_skeletal',
-    name: '2D Skeletal Humanoid Rig',
-    referenceIds: [reference.id],
-  });
-  const profile = artSnap.profiles.find((p) => p.category === '2d_skeletal')!;
-  assert.ok(profile, 'Expected created 2D Skeletal production profile');
+    // 3. 2D Skeletal Production Profile + Approved Asset Production Contract
+    const artSnap = artService.upsertArtDirectionProfile({
+      projectId: project.id,
+      actorMemberId: owner.id,
+      category: '2d_skeletal',
+      name: '2D Skeletal Humanoid Rig',
+      referenceIds: [reference.id],
+    });
+    const profile = artSnap.profiles.find((p) => p.category === '2d_skeletal')!;
+    assert.ok(profile, 'Expected created 2D Skeletal production profile');
 
-  const compiled = artService.compileAssetContract({
-    projectId: project.id,
-    userId: owner.id,
-    assetId: 'WardenKael_Walk_Skeletal',
-    assetCategory: '2d_skeletal',
-    assetType: '2d_skeletal',
-    profileId: profile.id,
-    referenceIds: [reference.id],
-    targetProviderId: 'cloud_2d_image_standard',
-    prompt: 'Layered 2D skeletal walk rig for Warden Kael with discrete limbs and armor plates (private secret: sk-secret-1234)',
-    targetDirectories: ['Assets/Art/Animations/WardenKaelSkeletal'],
-  });
-  const approvedContract = artService.approveAssetContract({
-    projectId: project.id,
-    contractId: compiled.contract.id,
-    actorMemberId: owner.id,
-    actorType: 'human',
-    authorizeUnsupportedAlternative: true,
-    alternativeNote: 'Approved for Phase 5 2D Skeletal module',
-  }).contract;
+    const compiled = artService.compileAssetContract({
+      projectId: project.id,
+      userId: owner.id,
+      assetId: 'WardenKael_Walk_Skeletal',
+      assetCategory: '2d_skeletal',
+      assetType: '2d_skeletal',
+      profileId: profile.id,
+      referenceIds: [reference.id],
+      targetProviderId: 'cloud_2d_image_standard',
+      prompt: 'Layered 2D skeletal walk rig for Warden Kael with discrete limbs and armor plates (private secret: sk-secret-1234)',
+      targetDirectories: ['Assets/Art/Animations/WardenKaelSkeletal'],
+    });
+    const approvedContract = artService.approveAssetContract({
+      projectId: project.id,
+      contractId: compiled.contract.id,
+      actorMemberId: owner.id,
+      actorType: 'human',
+      authorizeUnsupportedAlternative: true,
+      alternativeNote: 'Approved for Phase 5 2D Skeletal module',
+    }).contract;
 
-  const animProj = animService.createAnimationProject({
-    projectId: project.id,
-    actorMemberId: owner.id,
-    name: 'Hero 2D Skeletal Rigs',
-    description: 'Layered 2D humanoid skeletal characters',
-    unityTargetDir: 'Assets/Art/Animations/WardenKaelSkeletal',
-    defaultProfileId: profile.id,
-  });
+    const animProj = animService.createAnimationProject({
+      projectId: project.id,
+      actorMemberId: owner.id,
+      name: 'Hero 2D Skeletal Rigs',
+      description: 'Layered 2D humanoid skeletal characters',
+      unityTargetDir: 'Assets/Art/Animations/WardenKaelSkeletal',
+      defaultProfileId: profile.id,
+    });
 
-  return {
-    tempDir,
-    projectDir,
-    storageDir,
-    db,
-    project,
-    owner,
-    developer,
-    reviewer,
-    artService,
-    animService,
-    profile,
-    approvedContract,
-    animProj,
-    cleanup: () => {
-      db.close();
+    const activeDb = db;
+    return {
+      tempDir,
+      projectDir,
+      storageDir,
+      db: activeDb,
+      project,
+      owner,
+      developer,
+      reviewer,
+      artService,
+      animService,
+      profile,
+      approvedContract,
+      animProj,
+      cleanup: () => {
+        const cleanupErrors: unknown[] = [];
+        if (db) {
+          const handle = db;
+          db = null;
+          try {
+            handle.close();
+          } catch (err) {
+            cleanupErrors.push(err);
+          }
+        }
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch (err) {
+          cleanupErrors.push(err);
+        }
+        if (cleanupErrors.length > 0) {
+          throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Harness cleanup failed');
+        }
+      },
+    };
+  } catch (setupErr) {
+    if (db) {
+      const handle = db;
+      db = null;
+      try {
+        handle.close();
+      } catch {
+        // preserve setupErr
+      }
+    }
+    try {
       fs.rmSync(tempDir, { recursive: true, force: true });
-    },
-  };
+    } catch {
+      // preserve setupErr
+    }
+    throw setupErr;
+  }
 }
 
 test('Phase 5 E2E: 2D Skeletal authoring -> validation -> immutable keyframe revision -> human approval -> Unity com.unity.2d.animation import -> selective rollback -> lineage', async () => {
@@ -558,9 +593,12 @@ test('Phase 5 Skeletal Validator: bone_cycle_defect, orphan_bone_defect, and cor
 
 test('Phase 5 Migration 009: upgrades a Phase 4 (001–008) SQLite DB without data loss and activates skeletal tables', () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-mig009-'));
+  let rawDb: DatabaseSync | null = null;
+  let upgraded: WorkspaceDatabase | null = null;
+  let testError: unknown = null;
   try {
     const dbPath = path.join(tempDir, 'legacy-phase4.sqlite');
-    const rawDb = new DatabaseSync(dbPath);
+    rawDb = new DatabaseSync(dbPath);
     rawDb.exec('PRAGMA foreign_keys = ON;');
     rawDb.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -605,23 +643,60 @@ test('Phase 5 Migration 009: upgrades a Phase 4 (001–008) SQLite DB without da
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run('proj_legacy_p4', 2.0, 25.0, null, 80, 1.25, 1.25, 'owner', '2026-01-01T00:00:00.000Z');
-    rawDb.close();
+    const rawHandle = rawDb;
+    rawDb = null;
+    rawHandle.close();
 
     // Re-open via WorkspaceDatabase -> applies 009_skeletal_2d_animation.sql
-    const upgraded = new WorkspaceDatabase(dbPath, MIGRATIONS_DIR);
-    try {
-      const proj = upgraded.getProject('proj_legacy_p4');
-      assert.ok(proj);
-      assert.equal(proj!.name, 'Legacy Phase 4 Project');
-      const budget = upgraded.getOrCreateAnimationCostBudget('proj_legacy_p4');
-      assert.equal(budget.totalActualUsd, 1.25);
-      assert.deepEqual(upgraded.listSkeletal2DRigs('proj_legacy_p4'), []);
-      assert.deepEqual(upgraded.listSkeletal2DClips('proj_legacy_p4'), []);
-    } finally {
-      upgraded.close();
-    }
+    upgraded = new WorkspaceDatabase(dbPath, MIGRATIONS_DIR);
+    const proj = upgraded.getProject('proj_legacy_p4');
+    assert.ok(proj);
+    assert.equal(proj!.name, 'Legacy Phase 4 Project');
+    const budget = upgraded.getOrCreateAnimationCostBudget('proj_legacy_p4');
+    assert.equal(budget.totalActualUsd, 1.25);
+    assert.deepEqual(upgraded.listSkeletal2DRigs('proj_legacy_p4'), []);
+    assert.deepEqual(upgraded.listSkeletal2DClips('proj_legacy_p4'), []);
+  } catch (err) {
+    testError = err;
+    throw err;
   } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    const cleanupErrors: unknown[] = [];
+    for (const closeFn of [
+      () => {
+        if (upgraded) {
+          const handle = upgraded;
+          upgraded = null;
+          handle.close();
+        }
+      },
+      () => {
+        if (rawDb) {
+          const handle = rawDb;
+          rawDb = null;
+          handle.close();
+        }
+      },
+    ]) {
+      try {
+        closeFn();
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+    }
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+    if (cleanupErrors.length > 0) {
+      if (testError) {
+        throw new AggregateError(
+          [testError, ...cleanupErrors],
+          `Test failed and cleanup failed: ${testError instanceof Error ? testError.message : String(testError)} | ${cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}`,
+        );
+      }
+      throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Cleanup failed');
+    }
   }
 });
 

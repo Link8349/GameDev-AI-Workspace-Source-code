@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import Editor, { DiffEditor } from '@monaco-editor/react';
+import { useEffect, useRef } from 'react';
+import Editor from '@monaco-editor/react';
 import {
   AlertTriangle,
   Box,
@@ -11,7 +11,113 @@ import {
   X,
 } from 'lucide-react';
 import type { ApprovalBatch, ApprovalOperation, FileDocument } from '../../shared/types';
-import { ensureMonacoConfigured } from './monacoSetup';
+import { ensureMonacoConfigured, monaco } from './monacoSetup';
+import { buildDiffModelPaths } from './monacoModelLifecycle';
+
+// Configure Monaco synchronously at module evaluation so child <Editor>
+// mount effects can never invoke loader.init() before loader.config({ monaco }).
+ensureMonacoConfigured();
+
+interface ManagedDiffEditorProps {
+  operationId: string;
+  original: string;
+  modified: string;
+  language: string;
+}
+
+/**
+ * Lifecycle-safe Monaco DiffEditor wrapper.
+ * Avoids @monaco-editor/react's DiffEditor unmount bug where models are disposed
+ * before DiffEditorWidget detaches them, which throws in Monaco 0.58.
+ */
+function ManagedDiffEditor({ operationId, original, modified, language }: ManagedDiffEditorProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    ensureMonacoConfigured();
+
+    const { originalModelPath, modifiedModelPath } = buildDiffModelPaths(operationId);
+    const origUri = monaco.Uri.parse(originalModelPath);
+    const modUri = monaco.Uri.parse(modifiedModelPath);
+
+    monaco.editor.getModel(origUri)?.dispose();
+    monaco.editor.getModel(modUri)?.dispose();
+
+    const origModel = monaco.editor.createModel(original, language, origUri);
+    const modModel = monaco.editor.createModel(modified, language, modUri);
+
+    const diffEditor = monaco.editor.createDiffEditor(host, {
+      theme: 'gamedev-dark',
+      readOnly: true,
+      renderSideBySide: true,
+      minimap: { enabled: false },
+      fontSize: 13,
+      fontFamily: "'JetBrains Mono', monospace",
+      scrollBeyondLastLine: false,
+      automaticLayout: true,
+    });
+    diffEditor.setModel({ original: origModel, modified: modModel });
+
+    return () => {
+      // Strict disposal order: detach models -> dispose widget -> dispose models.
+      diffEditor.setModel(null);
+      diffEditor.dispose();
+      if (!origModel.isDisposed()) origModel.dispose();
+      if (!modModel.isDisposed()) modModel.dispose();
+    };
+  }, [operationId, original, modified, language]);
+
+  return <div ref={hostRef} className="w-full h-full" />;
+}
+
+function inferDiffLanguage(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.cs')) return 'csharp';
+  if (
+    lower.endsWith('.cpp') ||
+    lower.endsWith('.cc') ||
+    lower.endsWith('.cxx') ||
+    lower.endsWith('.h') ||
+    lower.endsWith('.hpp') ||
+    lower.endsWith('.shader') ||
+    lower.endsWith('.hlsl') ||
+    lower.endsWith('.cginc') ||
+    lower.endsWith('.compute')
+  ) {
+    return 'cpp';
+  }
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
+  if (lower.endsWith('.js') || lower.endsWith('.jsx')) return 'javascript';
+  if (
+    lower.endsWith('.json') ||
+    lower.endsWith('.asmdef') ||
+    lower.endsWith('.asmref') ||
+    lower.endsWith('.uproject')
+  ) {
+    return 'json';
+  }
+  if (
+    lower.endsWith('.yaml') ||
+    lower.endsWith('.yml') ||
+    lower.endsWith('.unity') ||
+    lower.endsWith('.prefab') ||
+    lower.endsWith('.mat') ||
+    lower.endsWith('.asset') ||
+    lower.endsWith('.meta')
+  ) {
+    return 'yaml';
+  }
+  if (lower.endsWith('.xml') || lower.endsWith('.csproj') || lower.endsWith('.uxml')) return 'xml';
+  if (lower.endsWith('.css') || lower.endsWith('.uss')) return 'css';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
+  if (lower.endsWith('.md')) return 'markdown';
+  if (lower.endsWith('.py')) return 'python';
+  if (lower.endsWith('.sh') || lower.endsWith('.bash')) return 'shell';
+  if (lower.endsWith('.ini') || lower.endsWith('.cfg')) return 'ini';
+  return 'plaintext';
+}
 
 export interface OpenEditorTab {
   doc: FileDocument;
@@ -51,9 +157,8 @@ export function CodeEditorPane({
   onDecideOperation,
   onDecideBatch,
 }: CodeEditorPaneProps) {
-  useEffect(() => {
-    ensureMonacoConfigured();
-  }, []);
+  // Idempotent guard in case CodeEditorPane is rendered in a fresh test environment
+  ensureMonacoConfigured();
 
   if (mode === 'approvals') {
     const allOps: Array<{ batch: ApprovalBatch; op: ApprovalOperation }> = [];
@@ -181,22 +286,12 @@ export function CodeEditorPane({
 
         {/* Side-by-Side Monaco DiffEditor */}
         <div className="flex-1 min-h-0" data-testid="monaco-diff-container">
-          <DiffEditor
+          <ManagedDiffEditor
+            key={op.id}
+            operationId={op.id}
             original={op.beforeContent ?? ''}
             modified={op.afterContent ?? ''}
-            language={op.targetPath.endsWith('.cs') ? 'csharp' : op.targetPath.endsWith('.json') ? 'json' : 'plaintext'}
-            theme="gamedev-dark"
-            keepCurrentOriginalModel
-            keepCurrentModifiedModel
-            options={{
-              readOnly: true,
-              renderSideBySide: true,
-              minimap: { enabled: false },
-              fontSize: 13,
-              fontFamily: "'JetBrains Mono', monospace",
-              scrollBeyondLastLine: false,
-              automaticLayout: true,
-            }}
+            language={inferDiffLanguage(op.targetPath)}
           />
         </div>
       </div>
@@ -314,6 +409,7 @@ export function CodeEditorPane({
               value={activeTab.draftContent}
               language={activeTab.doc.language}
               theme="gamedev-dark"
+              keepCurrentModel
               onChange={(val) => onChangeDraft(activeTab.doc.relativePath, val ?? '')}
               options={{
                 minimap: { enabled: true },

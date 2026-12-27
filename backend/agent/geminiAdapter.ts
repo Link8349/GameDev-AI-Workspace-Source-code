@@ -5,6 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import type { GeminiCliStatus } from '../../shared/types';
 import type { ProviderUsageMetadata } from '../../shared/tokenTypes';
+import {
+  buildWindowsSpawnSpec,
+  resolveWindowsCmdEntrypoint,
+  selectPreferredWindowsExecutable,
+} from '../utils/windowsCommandShim';
 
 export interface AgentStreamEvent {
   type: 'status' | 'delta' | 'tool_event' | 'proposal' | 'session' | 'usage' | 'done' | 'error';
@@ -56,6 +61,46 @@ export interface GeminiAgentAdapter {
 }
 
 const DEFAULT_MODELS = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3-pro-preview'];
+
+export const FORBIDDEN_GEMINI_BYPASS_FLAGS = [
+  '--yolo',
+  '-y',
+  '--auto-approve',
+  '--dangerously-skip-permissions',
+  '--skip-permissions',
+  '--bypass-permissions',
+] as const;
+
+/**
+ * Security gate: rejects any permission-bypass flag before launching Gemini CLI.
+ */
+export function assertSafeGeminiArgs(args: readonly string[]): void {
+  for (const arg of args) {
+    const lower = arg.trim().toLowerCase();
+    for (const forbidden of FORBIDDEN_GEMINI_BYPASS_FLAGS) {
+      if (lower === forbidden || lower.startsWith(`${forbidden}=`)) {
+        throw new Error(
+          `Security violation blocked: forbidden permission-bypass flag "${arg}" is prohibited for Gemini CLI.`,
+        );
+      }
+    }
+    if (lower.includes('yolo') && (lower.startsWith('--') || lower.startsWith('-'))) {
+      throw new Error(
+        `Security violation blocked: permission-bypass flag "${arg}" is prohibited for Gemini CLI.`,
+      );
+    }
+  }
+}
+
+export interface LocalGeminiCliAdapterOptions {
+  explicitExecutablePath?: string | null;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  execPath?: string;
+  spawnFn?: typeof spawn;
+  existsSync?: (filePath: string) => boolean;
+  readFileSync?: (filePath: string, encoding: BufferEncoding) => string;
+}
 
 export interface ParsedGeminiStreamLine {
   sessionId?: string;
@@ -132,6 +177,26 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
   private activeModel = 'gemini-2.5-pro';
   private cachedExecutable: string | null = null;
   private activeProcesses = new Map<string, ChildProcess>();
+  private readonly explicitExecutablePath?: string | null;
+  private readonly platform: NodeJS.Platform;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly execPath: string;
+  private readonly spawnFn: typeof spawn;
+  private readonly existsSyncFn: (filePath: string) => boolean;
+  private readonly readFileSyncFn: (filePath: string, encoding: BufferEncoding) => string;
+  private readonly hasCustomFs: boolean;
+
+  constructor(options: LocalGeminiCliAdapterOptions = {}) {
+    super();
+    this.explicitExecutablePath = options.explicitExecutablePath;
+    this.platform = options.platform ?? process.platform;
+    this.env = options.env ?? process.env;
+    this.execPath = options.execPath ?? process.execPath;
+    this.spawnFn = options.spawnFn ?? spawn;
+    this.existsSyncFn = options.existsSync ?? fs.existsSync;
+    this.readFileSyncFn = options.readFileSync ?? ((p, enc) => fs.readFileSync(p, enc));
+    this.hasCustomFs = Boolean(options.existsSync);
+  }
 
   public setActiveModel(model: string): void {
     this.activeModel = model;
@@ -211,27 +276,26 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
       args.push('--resume', options.resumeSessionId);
     }
     args.push('-p', composedPrompt);
+    assertSafeGeminiArgs(args);
 
-    // Resolve Windows .cmd/.bat npm shims to their underlying JS entrypoint when possible
-    // so Node 22+ spawn(..., { shell: false }) never throws EINVAL on .cmd binaries.
-    let spawnCommand = executable;
-    let spawnArgs = args;
-    if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable)) {
-      const resolvedScript = this.resolveWindowsCmdScript(executable);
-      if (resolvedScript) {
-        spawnCommand = process.execPath;
-        spawnArgs = [resolvedScript, ...args];
-      } else {
-        spawnCommand = process.env.ComSpec || 'cmd.exe';
-        spawnArgs = ['/d', '/s', '/c', executable, ...args];
-      }
-    }
+    const spawnSpec = buildWindowsSpawnSpec(executable, args, {
+      platform: this.platform,
+      execPath: this.execPath,
+      env: this.env,
+      resolveScript: (cmdPath) =>
+        resolveWindowsCmdEntrypoint(cmdPath, {
+          readFileSync: this.readFileSyncFn,
+          existsSync: this.existsSyncFn,
+        }),
+    });
 
     return new Promise((resolve, reject) => {
-      const child = spawn(spawnCommand, spawnArgs, {
+      const child = this.spawnFn(spawnSpec.command, spawnSpec.args, {
         cwd: options.projectRoot,
         shell: false,
         windowsHide: true,
+        env: spawnSpec.env,
+        ...(spawnSpec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
 
       this.activeProcesses.set(options.projectId, child);
@@ -356,20 +420,6 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
     });
   }
 
-  private resolveWindowsCmdScript(cmdPath: string): string | null {
-    try {
-      const content = fs.readFileSync(cmdPath, 'utf8');
-      const match = content.match(/"%dp0%\\([^"]+\.(?:m?js|cjs))"/i);
-      if (match?.[1]) {
-        const candidate = path.resolve(path.dirname(cmdPath), match[1]);
-        if (fs.existsSync(candidate)) return candidate;
-      }
-    } catch {
-      // Ignore unreadable shim
-    }
-    return null;
-  }
-
   public cancel(projectId: string): boolean {
     const proc = this.activeProcesses.get(projectId);
     if (!proc) return false;
@@ -378,21 +428,71 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
     return true;
   }
 
+  public cancelAll(): number {
+    let cancelled = 0;
+    for (const [projectId, proc] of this.activeProcesses.entries()) {
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Process may already have exited
+      }
+      this.activeProcesses.delete(projectId);
+      cancelled++;
+    }
+    return cancelled;
+  }
+
   private async locateGeminiBinary(): Promise<string | null> {
-    const isWindows = process.platform === 'win32';
+    const configured = this.explicitExecutablePath?.trim() || this.env.GAMEDEV_GEMINI_BIN?.trim();
+    if (configured) {
+      if (!this.hasCustomFs && this.platform !== process.platform) {
+        return configured;
+      }
+      if (this.existsSyncFn(configured)) {
+        return configured;
+      }
+      return null;
+    }
+
+    const isWindows = this.platform === 'win32';
     const lookupCmd = isWindows ? 'where' : 'which';
     const res = await this.runSimple(lookupCmd, ['gemini'], 4000);
-    if (res.exitCode === 0) {
-      const firstLine = res.stdout.split(/\r?\n/).find((l) => l.trim().length > 0);
-      if (firstLine) return firstLine.trim();
+    if (res.exitCode === 0 && res.stdout.trim()) {
+      const lines = res.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const requireExists = this.hasCustomFs || this.platform === process.platform;
+      const selected = selectPreferredWindowsExecutable(lines, {
+        platform: this.platform,
+        existsSync: this.existsSyncFn,
+        requireExists,
+        rejectExtensionlessOnWindows: true,
+      });
+      if (selected) return selected;
     }
 
     if (isWindows) {
-      const appData = process.env.APPDATA;
-      if (appData) {
-        const candidate = path.join(appData, 'npm', 'gemini.cmd');
-        if (fs.existsSync(candidate)) return candidate;
+      const pathApi = path.win32;
+      const fallbackCandidates: string[] = [];
+      if (this.env.APPDATA) {
+        fallbackCandidates.push(pathApi.join(this.env.APPDATA, 'npm', 'gemini.exe'));
+        fallbackCandidates.push(pathApi.join(this.env.APPDATA, 'npm', 'gemini.cmd'));
       }
+      if (this.env.LOCALAPPDATA) {
+        fallbackCandidates.push(pathApi.join(this.env.LOCALAPPDATA, 'npm', 'gemini.exe'));
+        fallbackCandidates.push(pathApi.join(this.env.LOCALAPPDATA, 'npm', 'gemini.cmd'));
+      }
+      if (this.env.USERPROFILE) {
+        fallbackCandidates.push(pathApi.join(this.env.USERPROFILE, '.local', 'bin', 'gemini.exe'));
+      }
+      const selectedFallback = selectPreferredWindowsExecutable(fallbackCandidates, {
+        platform: 'win32',
+        existsSync: this.existsSyncFn,
+        requireExists: true,
+        rejectExtensionlessOnWindows: true,
+      });
+      if (selectedFallback) return selectedFallback;
     }
     return null;
   }
@@ -408,7 +508,7 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
         message: 'Authenticated via existing local Gemini CLI OAuth session (~/.gemini).',
       };
     }
-    if (process.env.GEMINI_API_KEY || process.env.GOOGLE_CLOUD_PROJECT) {
+    if (this.env.GEMINI_API_KEY || this.env.GOOGLE_CLOUD_PROJECT) {
       return {
         authenticated: true,
         message: 'Authenticated via local environment configuration.',
@@ -428,7 +528,33 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
 
   private runSimple(command: string, args: string[], timeoutMs: number): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
-      const child = spawn(command, args, { shell: false, windowsHide: true });
+      let spawnSpec;
+      try {
+        spawnSpec = buildWindowsSpawnSpec(command, args, {
+          platform: this.platform,
+          execPath: this.execPath,
+          env: this.env,
+          resolveScript: (cmdPath) =>
+            resolveWindowsCmdEntrypoint(cmdPath, {
+              readFileSync: this.readFileSyncFn,
+              existsSync: this.existsSyncFn,
+            }),
+        });
+      } catch (err) {
+        resolve({
+          exitCode: -1,
+          stdout: '',
+          stderr: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+
+      const child = this.spawnFn(spawnSpec.command, spawnSpec.args, {
+        shell: false,
+        windowsHide: true,
+        env: spawnSpec.env,
+        ...(spawnSpec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      });
       let stdout = '';
       let stderr = '';
       const timer = setTimeout(() => {
@@ -436,10 +562,10 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
         resolve({ exitCode: -1, stdout, stderr: 'Timed out' });
       }, timeoutMs);
 
-      child.stdout.on('data', (chunk) => {
+      child.stdout?.on('data', (chunk) => {
         stdout += String(chunk);
       });
-      child.stderr.on('data', (chunk) => {
+      child.stderr?.on('data', (chunk) => {
         stderr += String(chunk);
       });
       child.on('error', (err) => {

@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseGeminiStreamLine } from '../backend/agent/geminiAdapter';
-import { WorkspaceDatabase } from '../backend/database/sqliteDatabase';
+import {
+  CANONICAL_MIGRATION_FILENAME_REGEX,
+  WorkspaceDatabase,
+} from '../backend/database/sqliteDatabase';
 import {
   buildEngineeredContext,
   compressSourcePreservingSemantics,
@@ -24,12 +27,62 @@ import { TokenEfficiencyService } from '../backend/tokens/tokenEfficiencyService
 import { TokenRepository } from '../backend/tokens/tokenRepository';
 import type { ChatMessage, Project, SharedKnowledgeEntry } from '../shared/types';
 
-function createTempDb(): { tmpDir: string; db: WorkspaceDatabase } {
+function cleanupTempResources(
+  testError: unknown,
+  closers: Array<() => void>,
+  tmpDir: string,
+): void {
+  const cleanupErrors: unknown[] = [];
+  for (const closeFn of closers) {
+    try {
+      closeFn();
+    } catch (err) {
+      cleanupErrors.push(err);
+    }
+  }
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch (err) {
+    cleanupErrors.push(err);
+  }
+  if (cleanupErrors.length > 0) {
+    if (testError) {
+      throw new AggregateError(
+        [testError, ...cleanupErrors],
+        `Test failed and cleanup failed: ${testError instanceof Error ? testError.message : String(testError)} | ${cleanupErrors.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}`,
+      );
+    }
+    throw cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, 'Cleanup failed');
+  }
+}
+
+function withTempDb(run: (ctx: { tmpDir: string; db: WorkspaceDatabase }) => void): void {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-token-bench-'));
   const dbPath = path.join(tmpDir, 'workspace.sqlite');
   const migrationsDir = path.resolve(process.cwd(), 'backend/database/migrations');
-  const db = new WorkspaceDatabase(dbPath, migrationsDir);
-  return { tmpDir, db };
+  let db: WorkspaceDatabase | null = null;
+  let testError: unknown = null;
+  try {
+    db = new WorkspaceDatabase(dbPath, migrationsDir);
+    run({ tmpDir, db });
+  } catch (err) {
+    testError = err;
+    throw err;
+  } finally {
+    cleanupTempResources(
+      testError,
+      [
+        () => {
+          if (db) {
+            const handle = db;
+            db = null;
+            handle.close();
+          }
+        },
+      ],
+      tmpDir,
+    );
+  }
 }
 
 test('Phase 1: parseGeminiStreamLine extracts provider usageMetadata and resolveUsageWithProvenance never confuses measured vs estimated', () => {
@@ -70,8 +123,7 @@ test('Phase 1: parseGeminiStreamLine extracts provider usageMetadata and resolve
 });
 
 test('Phase 2: 5-Layer Context Engineering compresses verbose comments while preserving identifiers/constraints and delta-resumed sessions save repeated tokens', () => {
-  const { tmpDir, db } = createTempDb();
-  try {
+  withTempDb(({ tmpDir, db }) => {
     const project: Project = {
       id: 'proj_ctx_1',
       name: 'Chronostride Unity',
@@ -160,15 +212,11 @@ test('Phase 2: 5-Layer Context Engineering compresses verbose comments while pre
     assert.equal(sum1.coveredMessageCount, 2);
     assert.equal(sum1.originalMessageIds.length, 2);
     assert.ok(sum1.summary.importantConstraints.length >= 1);
-    db.close();
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('Phase 3: Scoped Memory Optimization excludes deprecated entries, ranks verified higher, and flags conflicting duplicates without silent deletion', () => {
-  const { tmpDir, db } = createTempDb();
-  try {
+  withTempDb(({ db }) => {
     const repo = new TokenRepository(db);
     const mem = new MemoryOptimizationService(repo);
     const now = new Date().toISOString();
@@ -242,15 +290,11 @@ test('Phase 3: Scoped Memory Optimization excludes deprecated entries, ranks ver
 
     const dupes = mem.detectDuplicatesAndConflicts(entries, 0.3);
     assert.ok(dupes.some((d) => d.entryIdA === 'kn_1' && d.entryIdB === 'kn_2' && d.hasConflict));
-    db.close();
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('Phase 4-6: Model Gate bypasses deterministic ops, Router blocks high-impact downgrade, Safe Batch rejects writes, and Cache invalidates on state drift', () => {
-  const { tmpDir, db } = createTempDb();
-  try {
+  withTempDb(({ db }) => {
     const gateBypass = evaluateModelGateAndRoute({
       prompt: 'Validate Unity .meta import settings for HeroDash.png.meta',
       taskCategory: 'unity_integration',
@@ -348,16 +392,11 @@ test('Phase 4-6: Model Gate bypasses deterministic ops, Router blocks high-impac
     });
     assert.equal(drifted.cacheHit, false);
     assert.equal(drifted.value.v, 2);
-
-    db.close();
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('Phase 8-9: Permanent Token Benchmark preserves immutable baseline, defers Blender truthfully, meets all Part XIII targets, and exports reports', () => {
-  const { tmpDir, db } = createTempDb();
-  try {
+  withTempDb(({ db }) => {
     const service = new TokenEfficiencyService({
       db,
       appVersion: '1.2.0',
@@ -409,27 +448,47 @@ test('Phase 8-9: Permanent Token Benchmark preserves immutable baseline, defers 
     const json = service.exportReport('proj_unity_bench_test', 'json');
     const parsed = JSON.parse(json.content) as { comparison: { qualityGatesPassed: boolean } };
     assert.equal(parsed.comparison.qualityGatesPassed, true);
-
-    db.close();
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 });
 
 test('Phase 9 Migration Compatibility: Migration 011 upgrades an existing 001–010 SQLite database cleanly without losing existing data', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-mig-011-'));
+  let dbOld: WorkspaceDatabase | null = null;
+  let dbNew: WorkspaceDatabase | null = null;
+  let testError: unknown = null;
   try {
     const partialMigrations = path.join(tmpDir, 'migs');
     fs.mkdirSync(partialMigrations, { recursive: true });
     const fullMigrations = path.resolve(process.cwd(), 'backend/database/migrations');
 
-    // Copy 001..010 only first
-    for (const file of fs.readdirSync(fullMigrations).filter((f) => !f.startsWith('011_'))) {
+    // Copy strictly canonical migrations 001..010 only (must exclude 011 and 012)
+    const partialFiles = fs
+      .readdirSync(fullMigrations)
+      .filter((f) => {
+        const match = CANONICAL_MIGRATION_FILENAME_REGEX.exec(f);
+        if (!match) return false;
+        const num = Number.parseInt(match[1], 10);
+        return num >= 1 && num <= 10;
+      })
+      .sort();
+    assert.equal(partialFiles.length, 10, `Expected exactly 10 partial migrations (001-010), got ${partialFiles.length}`);
+    assert.equal(partialFiles.some((f) => f.startsWith('011_') || f.startsWith('012_')), false);
+    for (const file of partialFiles) {
       fs.copyFileSync(path.join(fullMigrations, file), path.join(partialMigrations, file));
     }
 
     const dbPath = path.join(tmpDir, 'upgrade.sqlite');
-    const dbOld = new WorkspaceDatabase(dbPath, partialMigrations);
+    dbOld = new WorkspaceDatabase(dbPath, partialMigrations);
+    const appliedBefore = dbOld
+      .getConnection()
+      .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
+      .all() as Array<{ version: string }>;
+    assert.deepEqual(
+      appliedBefore.map((r) => r.version),
+      partialFiles,
+      'Pre-upgrade database must contain strictly migrations 001-010',
+    );
+
     const now = new Date().toISOString();
     dbOld.upsertProject({
       id: 'proj_pre_011',
@@ -442,10 +501,17 @@ test('Phase 9 Migration Compatibility: Migration 011 upgrades an existing 001–
       lastAccessedAt: now,
       createdAt: now,
     });
-    dbOld.close();
+    const oldHandle = dbOld;
+    dbOld = null;
+    oldHandle.close();
 
-    // Now apply full migrations including 011
-    const dbNew = new WorkspaceDatabase(dbPath, fullMigrations);
+    // Now apply full migrations including 011 (and 012)
+    dbNew = new WorkspaceDatabase(dbPath, fullMigrations);
+    const appliedAfter = dbNew
+      .getConnection()
+      .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
+      .all() as Array<{ version: string }>;
+    assert.ok(appliedAfter.some((r) => r.version === '011_token_efficiency_benchmark.sql'));
     const existing = dbNew.getProject('proj_pre_011');
     assert.equal(existing?.name, 'Pre-011 Unity Project');
 
@@ -453,8 +519,29 @@ test('Phase 9 Migration Compatibility: Migration 011 upgrades an existing 001–
     const snap = service.getWorkspaceSnapshot('proj_pre_011');
     assert.ok(snap.baselineRun);
     assert.equal(snap.comparison?.qualityGatesPassed, true);
-    dbNew.close();
+  } catch (err) {
+    testError = err;
+    throw err;
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    cleanupTempResources(
+      testError,
+      [
+        () => {
+          if (dbNew) {
+            const handle = dbNew;
+            dbNew = null;
+            handle.close();
+          }
+        },
+        () => {
+          if (dbOld) {
+            const handle = dbOld;
+            dbOld = null;
+            handle.close();
+          }
+        },
+      ],
+      tmpDir,
+    );
   }
 });

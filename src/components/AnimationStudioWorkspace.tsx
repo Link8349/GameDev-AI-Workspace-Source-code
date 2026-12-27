@@ -66,6 +66,7 @@ import type {
 import { ContextualHelp } from './ContextualHelp';
 import { Skeletal2DPreviewCanvas } from './Skeletal2DPreviewCanvas';
 import { Character3DPreviewCanvas } from './Character3DPreviewCanvas';
+import type { DeferredCacheStatus } from '../hooks/useDeferredWorkspaceCache';
 
 export type AnimationStudioSubTab =
   | 'dashboard'
@@ -104,6 +105,9 @@ interface AnimationStudioWorkspaceProps {
   onUpdateBudget: (input: UpdateAnimationBudgetInput) => Promise<void>;
   onOpenHelpTopic: (topicId: string) => void;
   onSwitchToArtDirection: () => void;
+  loadingState?: DeferredCacheStatus;
+  loadError?: string | null;
+  onRetryLoad?: () => Promise<void> | void;
 }
 
 const PRESETS: AnimationPresetName[] = [
@@ -226,6 +230,9 @@ export function AnimationStudioWorkspace({
   onUpdateBudget,
   onOpenHelpTopic,
   onSwitchToArtDirection,
+  loadingState,
+  loadError,
+  onRetryLoad,
 }: AnimationStudioWorkspaceProps) {
   const [subTab, setSubTab] = useState<AnimationStudioSubTab>('dashboard');
   const [busy, setBusy] = useState(false);
@@ -611,6 +618,65 @@ export function AnimationStudioWorkspace({
     return (
       <div className="flex-1 flex items-center justify-center bg-[#0e1116] text-slate-400 text-sm p-6">
         Select or register a project to open the Animation Art Studio.
+      </div>
+    );
+  }
+
+  if (!workspace || !artDirectionWorkspace) {
+    const triggerRetry = () => {
+      void (onRetryLoad ? onRetryLoad() : onRefresh());
+    };
+    if (loadingState === 'error') {
+      return (
+        <div
+          role="alert"
+          className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#0e1116] text-slate-300 text-sm p-8"
+        >
+          <AlertTriangle className="w-6 h-6 text-amber-400" aria-hidden="true" />
+          <div className="text-center max-w-md space-y-1">
+            <p className="font-medium text-slate-100">Unable to load Animation Art Studio</p>
+            <p className="text-xs text-slate-400">
+              {loadError || 'An unexpected error occurred while retrieving Animation Studio and Art Direction contracts.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={triggerRetry}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1f293d] text-slate-100 border border-[#2f3b52] rounded hover:bg-[#27344d]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Retry Load
+          </button>
+        </div>
+      );
+    }
+
+    const isLoading = loadingState === 'loading' || loadingState === 'stale';
+    return (
+      <div
+        role="status"
+        aria-busy={isLoading}
+        className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#0e1116] text-slate-400 text-sm p-8"
+      >
+        <Film className={`w-6 h-6 text-blue-400 ${isLoading ? 'animate-pulse' : ''}`} aria-hidden="true" />
+        <p className="text-slate-200 font-medium">
+          {isLoading
+            ? 'Loading Animation Art Studio & approved Art Direction contracts...'
+            : 'Preparing Animation Art Studio...'}
+        </p>
+        <p className="text-xs text-slate-500">
+          Synchronizing animation pipelines, visual validation rules, and approved contracts for {project.name}.
+        </p>
+        {!isLoading && (
+          <button
+            type="button"
+            onClick={triggerRetry}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1f293d] text-slate-100 border border-[#2f3b52] rounded hover:bg-[#27344d]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Load Workspace
+          </button>
+        )}
       </div>
     );
   }

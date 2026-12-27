@@ -88,23 +88,285 @@ export interface StoredApprovalRow extends ApprovalOperation {
   payloadHash: string;
 }
 
-export class WorkspaceDatabase {
-  private readonly db: DatabaseSync;
+export interface WalCheckpointResult {
+  mode: 'PASSIVE' | 'TRUNCATE';
+  busy: number;
+  log: number;
+  checkpointed: number;
+  /** True only when busy === 0 and all logged frames were checkpointed. */
+  completed: boolean;
+  /** True only for TRUNCATE mode when busy === 0 and WAL frames reached 0. */
+  truncated: boolean;
+  /** True when checkpointing was intentionally skipped (e.g., :memory:, closed, busy, readonly). */
+  skipped: boolean;
+  reason?: 'memory_db' | 'closed' | 'busy' | 'readonly' | 'partial';
+  message: string;
+}
 
-  constructor(dbPath: string, migrationsDir?: string) {
-    if (dbPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+export interface WorkspaceDatabaseOptions {
+  /** Busy timeout in milliseconds for file-backed DB connections. Defaults to 5000. */
+  busyTimeoutMs?: number;
+  /** Open connection read-only (skips migrations and write pragmas). Defaults to false. */
+  readOnly?: boolean;
+  /** Optional diagnostic logger for truthful checkpoint diagnostics. */
+  logger?: (message: string) => void;
+}
+
+export const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5000;
+
+function isExpectedSqliteBusyError(err: unknown): boolean {
+  const e = err as { errcode?: number; code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.errcode === 5 || e.errcode === 6) return true; // SQLITE_BUSY / SQLITE_LOCKED
+  const msg = String(e.message ?? '').toLowerCase();
+  return msg.includes('database is locked') || msg.includes('sqlite_busy') || msg.includes('database table is locked');
+}
+
+function isExpectedSqliteReadOnlyError(err: unknown): boolean {
+  const e = err as { errcode?: number; code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.errcode === 8) return true; // SQLITE_READONLY
+  const msg = String(e.message ?? '').toLowerCase();
+  return msg.includes('readonly database') || msg.includes('read-only') || msg.includes('sqlite_readonly');
+}
+
+export const CANONICAL_MIGRATION_FILENAME_REGEX = /^(\d{3,})_([a-z0-9][a-z0-9_]*)\.sql$/;
+
+/**
+ * Validates that every `.sql` migration filename follows the canonical
+ * `NNN_lowercase_snake_case.sql` format and that no two migrations share the
+ * same numeric prefix (e.g. `004_a.sql` and `004_b.sql` or `0004_b.sql`).
+ * Fails fast before any migration executes so ambiguous schemas are never applied.
+ */
+export function validateAndSortMigrationFiles(migrationsDir: string, sqlFilenames: string[]): string[] {
+  const sortedRaw = [...sqlFilenames].sort();
+  const invalidFiles: string[] = [];
+  const parsed: Array<{ file: string; prefixStr: string; prefixNum: number }> = [];
+
+  for (const file of sortedRaw) {
+    const match = CANONICAL_MIGRATION_FILENAME_REGEX.exec(file);
+    if (!match) {
+      invalidFiles.push(file);
+      continue;
     }
-    this.db = new DatabaseSync(dbPath);
-    this.db.exec('PRAGMA foreign_keys = ON;');
-    if (dbPath !== ':memory:') {
-      this.db.exec('PRAGMA journal_mode = WAL;');
-    }
-    this.runMigrations(migrationsDir ?? path.resolve(__dirname, 'migrations'));
+    parsed.push({
+      file,
+      prefixStr: match[1],
+      prefixNum: Number.parseInt(match[1], 10),
+    });
   }
 
-  public close(): void {
-    this.db.close();
+  if (invalidFiles.length > 0) {
+    throw new Error(
+      `Invalid SQLite migration filename(s) in "${migrationsDir}": [${invalidFiles.join(', ')}]. ` +
+        `Expected canonical format NNN_lowercase_snake_case.sql (e.g. 001_initial_schema.sql).`,
+    );
+  }
+
+  const byPrefix = new Map<number, string[]>();
+  for (const entry of parsed) {
+    const list = byPrefix.get(entry.prefixNum) ?? [];
+    list.push(entry.file);
+    byPrefix.set(entry.prefixNum, list);
+  }
+
+  const duplicates: string[] = [];
+  for (const [prefixNum, group] of [...byPrefix.entries()].sort((a, b) => a[0] - b[0])) {
+    if (group.length > 1) {
+      const padded = String(prefixNum).padStart(3, '0');
+      duplicates.push(`prefix ${padded} -> [${group.sort().join(', ')}]`);
+    }
+  }
+
+  if (duplicates.length > 0) {
+    throw new Error(
+      `Duplicate SQLite migration numeric prefix detected in "${migrationsDir}": ${duplicates.join('; ')}. ` +
+        `Refusing to execute ambiguous migrations.`,
+    );
+  }
+
+  parsed.sort((a, b) => a.prefixNum - b.prefixNum || a.file.localeCompare(b.file));
+  return parsed.map((entry) => entry.file);
+}
+
+export class WorkspaceDatabase {
+  private readonly db: DatabaseSync;
+  private readonly isFileBacked: boolean;
+  private readonly isReadOnly: boolean;
+  private readonly logger: (message: string) => void;
+  private closed = false;
+
+  constructor(dbPath: string, migrationsDir?: string, options?: WorkspaceDatabaseOptions) {
+    this.isFileBacked = dbPath !== ':memory:';
+    this.isReadOnly = Boolean(options?.readOnly);
+    this.logger = options?.logger ?? ((msg: string) => console.warn(`[WorkspaceDatabase] ${msg}`));
+
+    if (this.isFileBacked && !this.isReadOnly) {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
+    this.db = this.isReadOnly ? new DatabaseSync(dbPath, { readOnly: true }) : new DatabaseSync(dbPath);
+    try {
+      this.db.exec('PRAGMA foreign_keys = ON;');
+      if (this.isFileBacked) {
+        const busyTimeoutMs =
+          typeof options?.busyTimeoutMs === 'number' && Number.isFinite(options.busyTimeoutMs) && options.busyTimeoutMs >= 0
+            ? Math.floor(options.busyTimeoutMs)
+            : DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
+        this.db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
+        if (!this.isReadOnly) {
+          this.db.exec('PRAGMA journal_mode = WAL;');
+          // Explicitly preserve durability default (FULL = 2) and default cache_size (-2000).
+          this.db.exec('PRAGMA synchronous = FULL;');
+        }
+      }
+      if (!this.isReadOnly) {
+        this.runMigrations(migrationsDir ?? path.resolve(__dirname, 'migrations'));
+      }
+    } catch (initErr) {
+      this.closed = true;
+      try {
+        this.db.close();
+      } catch {
+        // Never replace or conceal the original initialization error if cleanup fails.
+      }
+      throw initErr;
+    }
+  }
+
+  /**
+   * Executes a WAL checkpoint and returns the exact SQLite status tuple plus truthful completion flags.
+   * - Never assumes TRUNCATE succeeded merely because the SQL executed.
+   * - Handles expected busy/locked and read-only conditions safely with diagnostic logging.
+   * - Re-throws unexpected database errors instead of silently swallowing them.
+   */
+  public checkpointWal(mode: 'PASSIVE' | 'TRUNCATE' = 'PASSIVE'): WalCheckpointResult {
+    if (this.closed) {
+      return {
+        mode,
+        busy: 0,
+        log: 0,
+        checkpointed: 0,
+        completed: false,
+        truncated: false,
+        skipped: true,
+        reason: 'closed',
+        message: `Skipped ${mode} WAL checkpoint because database connection is already closed.`,
+      };
+    }
+    if (!this.isFileBacked) {
+      return {
+        mode,
+        busy: 0,
+        log: 0,
+        checkpointed: 0,
+        completed: false,
+        truncated: false,
+        skipped: true,
+        reason: 'memory_db',
+        message: `Skipped ${mode} WAL checkpoint for in-memory database.`,
+      };
+    }
+    if (this.isReadOnly) {
+      const msg = `Skipped ${mode} WAL checkpoint on read-only database connection.`;
+      this.logger(msg);
+      return {
+        mode,
+        busy: 0,
+        log: 0,
+        checkpointed: 0,
+        completed: false,
+        truncated: false,
+        skipped: true,
+        reason: 'readonly',
+        message: msg,
+      };
+    }
+
+    let previousBusyTimeout: number | null = null;
+    try {
+      if (mode === 'TRUNCATE') {
+        // Avoid stalling the caller or shutdown sequence for the full busy_timeout (e.g., 5000ms)
+        // when another reader holds an open WAL snapshot. Restore immediately after probing.
+        const btRow = this.db.prepare('PRAGMA busy_timeout').get() as { timeout?: number } | undefined;
+        previousBusyTimeout = Number(btRow?.timeout ?? DEFAULT_SQLITE_BUSY_TIMEOUT_MS);
+        this.db.exec('PRAGMA busy_timeout = 0;');
+      }
+      const rows = this.db.prepare(`PRAGMA wal_checkpoint(${mode})`).all() as Array<{
+        busy?: number;
+        log?: number;
+        checkpointed?: number;
+      }>;
+      const row = rows[0] ?? {};
+      const busy = Number(row.busy ?? 0);
+      const log = Number(row.log ?? 0);
+      const checkpointed = Number(row.checkpointed ?? 0);
+      const completed = busy === 0 && checkpointed >= log;
+      const truncated = mode === 'TRUNCATE' && busy === 0 && log === 0 && checkpointed === 0;
+
+      if (busy !== 0) {
+        const msg = `WAL checkpoint (${mode}) blocked by active reader/connection (busy=${busy}, log=${log}, checkpointed=${checkpointed}).`;
+        this.logger(msg);
+        return { mode, busy, log, checkpointed, completed: false, truncated: false, skipped: false, reason: 'busy', message: msg };
+      }
+      if (!completed) {
+        const msg = `WAL checkpoint (${mode}) partially completed (log=${log}, checkpointed=${checkpointed}).`;
+        this.logger(msg);
+        return { mode, busy, log, checkpointed, completed: false, truncated: false, skipped: false, reason: 'partial', message: msg };
+      }
+      return {
+        mode,
+        busy,
+        log,
+        checkpointed,
+        completed: true,
+        truncated,
+        skipped: false,
+        message: truncated
+          ? `WAL checkpoint (TRUNCATE) completed and truncated WAL.`
+          : `WAL checkpoint (${mode}) completed (log=${log}, checkpointed=${checkpointed}).`,
+      };
+    } catch (err) {
+      if (isExpectedSqliteReadOnlyError(err)) {
+        const msg = `WAL checkpoint (${mode}) skipped: database is read-only.`;
+        this.logger(msg);
+        return { mode, busy: 0, log: 0, checkpointed: 0, completed: false, truncated: false, skipped: true, reason: 'readonly', message: msg };
+      }
+      if (isExpectedSqliteBusyError(err)) {
+        const msg = `WAL checkpoint (${mode}) deferred: database is busy/locked.`;
+        this.logger(msg);
+        return { mode, busy: 1, log: 0, checkpointed: 0, completed: false, truncated: false, skipped: true, reason: 'busy', message: msg };
+      }
+      // Preserve unexpected database errors — never silently swallow them.
+      throw err;
+    } finally {
+      if (previousBusyTimeout !== null && !this.closed) {
+        this.db.exec(`PRAGMA busy_timeout = ${previousBusyTimeout};`);
+      }
+    }
+  }
+
+  public close(options?: { checkpointMode?: 'PASSIVE' | 'TRUNCATE' | 'NONE' }): WalCheckpointResult | null {
+    if (this.closed) {
+      return null;
+    }
+    const mode = options?.checkpointMode ?? 'PASSIVE';
+    let checkpointResult: WalCheckpointResult | null = null;
+    let unexpectedError: unknown = null;
+    try {
+      if (mode !== 'NONE' && this.isFileBacked && !this.isReadOnly) {
+        checkpointResult = this.checkpointWal(mode);
+      }
+    } catch (err) {
+      unexpectedError = err;
+      this.logger(`Unexpected error during ${mode} WAL checkpoint on close: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.closed = true;
+      this.db.close();
+    }
+    if (unexpectedError !== null) {
+      throw unexpectedError;
+    }
+    return checkpointResult;
   }
 
   public getConnection(): DatabaseSync {
@@ -112,37 +374,66 @@ export class WorkspaceDatabase {
   }
 
   private runMigrations(migrationsDir: string): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version TEXT PRIMARY KEY,
-        applied_at TEXT NOT NULL
-      );
-    `);
+    const hasMigrationsDir = fs.existsSync(migrationsDir);
+    const files = hasMigrationsDir
+      ? validateAndSortMigrationFiles(
+          migrationsDir,
+          fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')),
+        )
+      : [];
 
-    if (!fs.existsSync(migrationsDir)) {
-      return;
+    this.db.exec('BEGIN IMMEDIATE;');
+    let schemaTableCommitted = false;
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          version TEXT PRIMARY KEY,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      this.db.exec('COMMIT;');
+      schemaTableCommitted = true;
+    } catch (err) {
+      if (!schemaTableCommitted) {
+        try {
+          this.db.exec('ROLLBACK;');
+        } catch {
+          // Preserve original error if rollback also fails
+        }
+      }
+      throw err;
     }
 
-    const files = fs
-      .readdirSync(migrationsDir)
-      .filter((f) => f.endsWith('.sql'))
-      .sort();
+    if (files.length === 0) {
+      return;
+    }
 
     const checkStmt = this.db.prepare('SELECT version FROM schema_migrations WHERE version = ?');
     const insertStmt = this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)');
 
     for (const file of files) {
-      const existing = checkStmt.get(file);
-      if (existing) continue;
-
       const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-      this.db.exec('BEGIN TRANSACTION;');
+      this.db.exec('BEGIN IMMEDIATE;');
+      let committed = false;
       try {
+        const existing = checkStmt.get(file);
+        if (existing) {
+          this.db.exec('COMMIT;');
+          committed = true;
+          continue;
+        }
         this.db.exec(sql);
         insertStmt.run(file, new Date().toISOString());
         this.db.exec('COMMIT;');
+        committed = true;
       } catch (err) {
-        this.db.exec('ROLLBACK;');
+        if (!committed) {
+          try {
+            this.db.exec('ROLLBACK;');
+          } catch {
+            // Preserve original migration error even if rollback fails
+          }
+        }
         throw err;
       }
     }

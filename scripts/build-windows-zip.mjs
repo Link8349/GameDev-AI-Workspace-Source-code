@@ -11,6 +11,7 @@ const ALLOWED_ROOT_FILES = [
   'CONTRIBUTING.md',
   'LICENSE',
   'package.json',
+  'package-lock.json',
   'index.html',
   'metadata.json',
   'tsconfig.json',

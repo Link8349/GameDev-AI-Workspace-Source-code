@@ -66,15 +66,88 @@ export const IGNORED_SCAN_DIRS = new Set([
 
 export const PROTECTED_WRITE_PREFIXES = ['.git/', '.git\\', 'Library/', 'Library\\'];
 
+const PROTECTED_ROOT_SEGMENTS = ['.git', 'Library'] as const;
+
+/**
+ * Normalizes a resolved path for security containment comparisons ONLY.
+ * Never pass the returned comparison key to filesystem mutation APIs.
+ */
+function toComparisonPath(resolvedPath: string, platform: NodeJS.Platform): string {
+  return platform === 'win32' ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
+/**
+ * Segment-aware containment check verifying that `targetPath` is equal to or strictly
+ * inside `rootPath`, using platform-appropriate path semantics and case folding on Windows.
+ */
+export function isPathWithinRoot(
+  rootPath: string,
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  const resolvedRoot = pathApi.resolve(rootPath);
+  const resolvedTarget = pathApi.resolve(targetPath);
+  const cmpRoot = toComparisonPath(resolvedRoot, platform);
+  const cmpTarget = toComparisonPath(resolvedTarget, platform);
+  const rel = pathApi.relative(cmpRoot, cmpTarget);
+
+  if (rel === '') return true;
+  if (rel === '..' || rel.startsWith(`..${pathApi.sep}`) || pathApi.isAbsolute(rel)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Segment-aware protected directory check.
+ * - Blocks `.git` and `Library` directory segments (exact segment match, so `.gitignore`
+ *   and `LibraryBackup/` are NOT falsely blocked).
+ * - Case-insensitive on Windows (`win32`) so `.GIT/config`, `.Git/config`, `LIBRARY/`,
+ *   and `library/` cannot bypass protection on NTFS.
+ * - Preserves case-sensitive matching on non-Windows platforms.
+ */
+export function isProtectedRelativePath(
+  normalizedRelative: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const trimmed = normalizedRelative.replace(/^\/+/, '');
+  if (!trimmed) return null;
+  const firstSegment = trimmed.split('/')[0];
+  if (!firstSegment) return null;
+
+  for (const protectedSeg of PROTECTED_ROOT_SEGMENTS) {
+    const matched =
+      platform === 'win32'
+        ? firstSegment.toLowerCase() === protectedSeg.toLowerCase()
+        : firstSegment === protectedSeg;
+    if (matched) {
+      return `${protectedSeg}/`;
+    }
+  }
+  return null;
+}
+
+export interface ResolveWithinProjectOptions {
+  allowWriteToProtected?: boolean;
+  checkSymlinks?: boolean;
+  platform?: NodeJS.Platform;
+  existsSync?: (filePath: string) => boolean;
+  realpathSync?: (filePath: string) => string;
+}
+
 /**
  * Resolves a project-relative path safely within the authorized project root.
- * Blocks null bytes, absolute path escapes, `..` traversal, symlink escapes,
- * and protected internal directories (.git internals, Unity Library cache).
+ * Blocks null bytes, absolute path escapes, UNC/drive-relative escapes, `..` traversal,
+ * symlink escapes, and protected internal directories (.git internals, Unity Library cache).
+ *
+ * Separates the original filesystem path returned to callers from the canonical
+ * platform-aware comparison key used for containment and protected-directory checks.
  */
 export function resolveWithinProject(
   projectRoot: string,
   relativePath: string,
-  options: { allowWriteToProtected?: boolean; checkSymlinks?: boolean } = {},
+  options: ResolveWithinProjectOptions = {},
 ): { absolutePath: string; normalizedRelative: string } {
   if (!projectRoot || typeof projectRoot !== 'string') {
     throw new PathBoundaryError('Project root is not configured.');
@@ -85,49 +158,65 @@ export function resolveWithinProject(
   if (relativePath.includes('\0') || projectRoot.includes('\0')) {
     throw new PathBoundaryError('Null byte detected in path.');
   }
-  if (path.isAbsolute(relativePath) || /^[a-zA-Z]:/.test(relativePath) || relativePath.startsWith('\\\\')) {
+
+  const platform = options.platform ?? process.platform;
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+
+  if (
+    path.posix.isAbsolute(relativePath) ||
+    path.win32.isAbsolute(relativePath) ||
+    /^[a-zA-Z]:/.test(relativePath) ||
+    relativePath.startsWith('\\\\') ||
+    relativePath.startsWith('//')
+  ) {
     throw new PathBoundaryError(`Absolute paths are forbidden; use paths relative to project root: "${relativePath}"`);
   }
 
-  const resolvedRoot = path.resolve(projectRoot);
-  const resolvedTarget = path.resolve(resolvedRoot, relativePath);
-  const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+  const resolvedRoot = pathApi.resolve(projectRoot);
+  const resolvedTarget = pathApi.resolve(resolvedRoot, relativePath);
 
-  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(rootPrefix)) {
+  if (!isPathWithinRoot(resolvedRoot, resolvedTarget, platform)) {
     throw new PathBoundaryError(`Path traversal blocked: "${relativePath}" escapes project root.`);
   }
 
-  const normalizedRelative = path.relative(resolvedRoot, resolvedTarget).split(path.sep).join('/');
+  const normalizedRelative = pathApi.relative(resolvedRoot, resolvedTarget).split(pathApi.sep).join('/');
 
   if (!options.allowWriteToProtected) {
-    for (const prefix of PROTECTED_WRITE_PREFIXES) {
-      const cleanPrefix = prefix.replace(/\\/g, '/');
-      if (normalizedRelative === cleanPrefix.slice(0, -1) || normalizedRelative.startsWith(cleanPrefix)) {
-        throw new PathBoundaryError(`Access to protected directory "${cleanPrefix}" is blocked.`);
-      }
+    const protectedHit = isProtectedRelativePath(normalizedRelative, platform);
+    if (protectedHit) {
+      throw new PathBoundaryError(`Access to protected directory "${protectedHit}" is blocked.`);
     }
   }
 
-  // Symlink escape verification when target or nearest existing parent exists on disk
-  if (options.checkSymlinks !== false && fs.existsSync(resolvedRoot)) {
-    const realRoot = fs.realpathSync(resolvedRoot);
-    const realRootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+  const exists = options.existsSync ?? fs.existsSync;
+  const realpath = options.realpathSync ?? fs.realpathSync;
+  const shouldCheckRealpaths =
+    options.checkSymlinks !== false &&
+    (platform === process.platform || Boolean(options.existsSync && options.realpathSync));
+
+  // Symlink / realpath escape verification when target or nearest existing parent exists on disk
+  if (shouldCheckRealpaths && exists(resolvedRoot)) {
+    const realRoot = realpath(resolvedRoot);
 
     let probe = resolvedTarget;
-    while (!fs.existsSync(probe) && probe !== resolvedRoot) {
-      const parent = path.dirname(probe);
+    while (!exists(probe) && !isSameResolvedPath(probe, resolvedRoot, platform)) {
+      const parent = pathApi.dirname(probe);
       if (parent === probe) break;
       probe = parent;
     }
-    if (fs.existsSync(probe)) {
-      const realProbe = fs.realpathSync(probe);
-      if (realProbe !== realRoot && !realProbe.startsWith(realRootPrefix)) {
+    if (exists(probe)) {
+      const realProbe = realpath(probe);
+      if (!isPathWithinRoot(realRoot, realProbe, platform)) {
         throw new PathBoundaryError(`Symlink escape blocked: "${relativePath}" resolves outside project root.`);
       }
     }
   }
 
   return { absolutePath: resolvedTarget, normalizedRelative };
+}
+
+function isSameResolvedPath(a: string, b: string, platform: NodeJS.Platform): boolean {
+  return toComparisonPath(a, platform) === toComparisonPath(b, platform);
 }
 
 export function isBinaryFilePath(filePath: string): boolean {

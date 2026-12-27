@@ -32,6 +32,7 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+        '@monaco-esm': path.resolve(__dirname, 'node_modules/monaco-editor/esm/vs'),
       },
     },
     server: {
