@@ -367,7 +367,19 @@ describe('W-04C — Legacy Data Migration & Recovery', () => {
       assert.equal(validation.integrityOk, true);
       assert.equal(validation.foreignKeyViolations, 0);
     } finally {
-      fs.chmodSync(dbPath, 0o644);
+      try {
+        fs.chmodSync(dbPath, 0o644);
+      } catch {
+        // ignore
+      }
+      const promotedDbPath = path.join(portableData, SQLITE_DB_FILENAME);
+      if (fs.existsSync(promotedDbPath)) {
+        try {
+          fs.chmodSync(promotedDbPath, 0o644);
+        } catch {
+          // ignore
+        }
+      }
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
@@ -1115,9 +1127,19 @@ describe('W-04C — Legacy Data Migration & Recovery', () => {
       assert.equal(badStagingDir.ok, false);
       if (!badStagingDir.ok) assert.equal(badStagingDir.code, 'ARCHIVE_SECURITY_VIOLATION');
 
-      // 19d. Symlink placed inside staging directory pointing outside
-      const symlinkPath = path.join(inspect.incompleteStaging.stagingDir, 'sneaky-link.txt');
-      fs.symlinkSync(outsideSecret, symlinkPath);
+      // 19d. Symlink / junction placed inside staging directory pointing outside
+      const symlinkPath = path.join(
+        inspect.incompleteStaging.stagingDir,
+        process.platform === 'win32' ? 'sneaky-junction' : 'sneaky-link.txt',
+      );
+      if (process.platform === 'win32') {
+        const outsideDir = path.join(tmp, 'outside-secret-dir');
+        fs.mkdirSync(outsideDir, { recursive: true });
+        fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'secret', 'utf8');
+        fs.symlinkSync(outsideDir, symlinkPath, 'junction');
+      } else {
+        fs.symlinkSync(outsideSecret, symlinkPath);
+      }
       const resSymlink = archiveAndClearIncompleteStaging({
         targetDataRoot: portableData,
         incompleteStaging: inspect.incompleteStaging,
@@ -1128,7 +1150,7 @@ describe('W-04C — Legacy Data Migration & Recovery', () => {
         assert.equal(resSymlink.stagingPreserved, true);
       }
       assert.equal(fs.existsSync(inspect.incompleteStaging.stagingDir), true);
-      fs.unlinkSync(symlinkPath);
+      fs.rmSync(symlinkPath, { recursive: true, force: true });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

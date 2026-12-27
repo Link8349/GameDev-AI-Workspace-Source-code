@@ -58,10 +58,11 @@ test('BUG-2 Regression: parseGeminiStreamLine parses JSON session_id, assistant 
 
 test('BUG-5 Regression: RecoveryService captures and restores binary PNG assets bit-for-bit losslessly', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-binary-snap-'));
+  let db: WorkspaceDatabase | null = null;
   try {
     const dbPath = path.join(tmpDir, 'test.sqlite');
     const migrationsDir = path.resolve(process.cwd(), 'backend/database/migrations');
-    const db = new WorkspaceDatabase(dbPath, migrationsDir);
+    db = new WorkspaceDatabase(dbPath, migrationsDir);
     const projectRoot = path.join(tmpDir, 'unity-proj');
     fs.mkdirSync(path.join(projectRoot, 'Assets/Art'), { recursive: true });
 
@@ -103,9 +104,11 @@ test('BUG-5 Regression: RecoveryService captures and restores binary PNG assets 
     recovery.restoreFileSnapshot(projectRoot, snap.id);
     const restoredBytes = fs.readFileSync(binaryPath);
     assert.deepEqual(restoredBytes, originalBytes);
-
-    db.close();
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try {
+      db?.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
 });

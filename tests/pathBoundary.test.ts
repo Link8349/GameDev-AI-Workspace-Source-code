@@ -18,7 +18,12 @@ test('resolveWithinProject blocks traversal, absolute paths, null bytes, and pro
   try {
     const valid = resolveWithinProject(tmpDir, 'Assets/Scripts/Motor.cs');
     assert.equal(valid.normalizedRelative, 'Assets/Scripts/Motor.cs');
-    assert.ok(valid.absolutePath.startsWith(tmpDir));
+    const canonicalTmpDir = fs.realpathSync.native(tmpDir);
+    if (process.platform === 'win32') {
+      assert.ok(valid.absolutePath.toLowerCase().startsWith(canonicalTmpDir.toLowerCase()));
+    } else {
+      assert.ok(valid.absolutePath.startsWith(canonicalTmpDir));
+    }
 
     assert.throws(() => resolveWithinProject(tmpDir, '../escape.txt'), PathBoundaryError);
     assert.throws(() => resolveWithinProject(tmpDir, 'Assets/../../etc/passwd'), PathBoundaryError);
@@ -37,7 +42,11 @@ test('resolveWithinProject blocks symlink escape outside project root', () => {
   const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdw-sym-out-'));
   try {
     fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'secret');
-    fs.symlinkSync(outsideDir, path.join(tmpDir, 'AssetsLink'));
+    fs.symlinkSync(
+      outsideDir,
+      path.join(tmpDir, 'AssetsLink'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
     assert.throws(() => resolveWithinProject(tmpDir, 'AssetsLink/secret.txt'), PathBoundaryError);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

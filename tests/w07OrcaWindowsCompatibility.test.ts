@@ -242,7 +242,13 @@ process.exit(0);
     assert.equal(okRes.exitCode, 0);
     const parsed = JSON.parse(okRes.stdout) as { ok: boolean; cwd: string; args: string[]; runAsNode: string };
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.cwd, unicodeCwd);
+    const canonicalParsedCwd = fs.realpathSync.native(parsed.cwd);
+    const canonicalExpectedCwd = fs.realpathSync.native(unicodeCwd);
+    if (process.platform === 'win32') {
+      assert.equal(canonicalParsedCwd.toLowerCase(), canonicalExpectedCwd.toLowerCase());
+    } else {
+      assert.equal(canonicalParsedCwd, canonicalExpectedCwd);
+    }
     assert.deepEqual(parsed.args, ['status', '--json', 'msg "with" & %PATH%']);
     assert.equal(parsed.runAsNode, '1');
     assert.equal(process.env.ELECTRON_RUN_AS_NODE, undefined);

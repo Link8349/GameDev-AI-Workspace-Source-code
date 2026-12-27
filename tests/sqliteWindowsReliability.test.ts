@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import {
   DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
   WorkspaceDatabase,
@@ -220,8 +221,9 @@ test('Phase 2 Test B (variants): rejects zero-padded duplicate prefixes and non-
 
 function runConcurrentInitializerProcess(dbPath: string, migrationsDir: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    const dbModuleUrl = pathToFileURL(path.resolve(process.cwd(), 'backend', 'database', 'sqliteDatabase.ts')).href;
     const script = `
-      import { WorkspaceDatabase } from './backend/database/sqliteDatabase.ts';
+      import { WorkspaceDatabase } from ${JSON.stringify(dbModuleUrl)};
       const db = new WorkspaceDatabase(process.env.QPO_TEST_DB_PATH, process.env.QPO_TEST_MIG_DIR);
       try {
         const rows = db.getConnection().prepare('SELECT version FROM schema_migrations ORDER BY version ASC').all();
