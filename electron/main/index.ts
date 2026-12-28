@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { LocalGeminiCliAdapter } from '../../backend/agent/geminiAdapter';
+import { LocalGeminiCliAdapter, normalizeGeminiCliModel } from '../../backend/agent/geminiAdapter';
 import { WorkspaceDatabase } from '../../backend/database/sqliteDatabase';
 import { ProjectFileService } from '../../backend/filesystem/fileService';
 import { GitService } from '../../backend/git/gitService';
@@ -119,6 +119,12 @@ if (storageBootstrap.ok) {
     const permissionManager = new PermissionManager(database);
     const recoveryService = new RecoveryService(database);
     geminiAdapter = new LocalGeminiCliAdapter();
+    const savedModel = database.getSetting('active_gemini_model');
+    const normalizedModel = normalizeGeminiCliModel(savedModel);
+    geminiAdapter.setActiveModel(normalizedModel);
+    if (savedModel !== normalizedModel) {
+      database.setSetting('active_gemini_model', normalizedModel);
+    }
     const teamService = new TeamCollaborationService(database, gitService);
     const providerRegistry = new ExecutionProviderRegistry();
     providerRegistry.register(new NativeGeminiExecutionProvider(geminiAdapter));

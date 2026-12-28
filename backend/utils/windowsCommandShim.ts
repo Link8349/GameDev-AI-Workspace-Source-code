@@ -10,6 +10,11 @@ export type WindowsExecutableKind =
 
 export type WindowsSpawnMode = 'direct' | 'native-exe' | 'node-script' | 'cmd-shim';
 
+export type WindowsNodeRuntimeSource =
+  | 'standalone-node'
+  | 'electron-run-as-node-guarded'
+  | 'electron-run-as-node';
+
 export interface WindowsSpawnSpec {
   command: string;
   args: string[];
@@ -19,6 +24,7 @@ export interface WindowsSpawnSpec {
   windowsVerbatimArguments?: boolean;
   mode: WindowsSpawnMode;
   resolvedScript?: string;
+  nodeRuntimeSource?: WindowsNodeRuntimeSource;
 }
 
 export class WindowsCommandShimError extends Error {
@@ -228,12 +234,161 @@ export function quoteCmdArgForWindows(arg: string): string {
   return out;
 }
 
+/**
+ * Inline Node.js bootstrap used ONLY when no standalone `node.exe` is available on Windows
+ * and we must fall back to launching a JS CLI entrypoint via the packaged Electron binary
+ * (`ELECTRON_RUN_AS_NODE=1`).
+ *
+ * Why this is required:
+ * Under packaged Electron with `ELECTRON_RUN_AS_NODE=1`, `process.versions.electron` remains
+ * defined while `process.defaultApp` is `undefined`. `yargs/helpers`'s `hideBin(process.argv)`
+ * treats `!!process.versions.electron && !process.defaultApp` as a bundled Electron app and
+ * slices `process.argv.slice(1)` instead of `process.argv.slice(2)`, leaking the JS entrypoint
+ * path into `argv._[0]` as a positional prompt argument.
+ *
+ * Setting `process.defaultApp = true` before dynamically importing `process.argv[1]` (with `--`
+ * separating Node flags from `[resolvedScript, ...args]`) guarantees `hideBin(process.argv)`
+ * strips `[execPath, resolvedScript]` accurately and never leaks the script path into CLI args.
+ */
+export const ELECTRON_RUN_AS_NODE_YARGS_GUARD_BOOTSTRAP =
+  "const{pathToFileURL}=require('node:url');const s=process.argv[1];try{Object.defineProperty(process,'defaultApp',{value:true,configurable:true,writable:true});}catch{}import(pathToFileURL(s).href).catch((e)=>{console.error(e&&e.stack?e.stack:String(e));process.exit(1);});";
+
+/**
+ * Returns true if the given executable path refers to a standalone Node.js binary
+ * (`node.exe` on Windows or `node` on POSIX), and false for Electron binaries such as
+ * `electron.exe` or `GameDev AI Workspace.exe`.
+ */
+export function isStandaloneNodeExecutable(
+  executablePath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const trimmed = executablePath.trim();
+  if (!trimmed) return false;
+  if (platform === 'win32') {
+    return path.win32.basename(trimmed).toLowerCase() === 'node.exe';
+  }
+  const base = path.posix.basename(trimmed);
+  return base === 'node';
+}
+
+export interface ResolveWindowsNodeOptions {
+  explicitNodePath?: string | null;
+  shimPath?: string | null;
+  execPath?: string;
+  env?: NodeJS.ProcessEnv;
+  existsSync?: (filePath: string) => boolean;
+}
+
+/**
+ * Deterministically resolves a standalone Windows `node.exe` without spawning a shell.
+ *
+ * Lookup order mirrors npm's own `.cmd` shim semantics:
+ * 1. Explicit `explicitNodePath` (if provided and is a standalone `node.exe`).
+ * 2. Sibling `node.exe` beside the `.cmd`/`.js` shim (`%dp0%\node.exe`).
+ * 3. `node.exe` entries along `env.PATH` / `env.Path`.
+ * 4. Standard Windows Node.js installation locations (NVM, Program Files, LocalAppData, Volta).
+ * 5. `execPath` itself if it is already a standalone `node.exe`.
+ *
+ * Never returns an Electron binary (`electron.exe`, `GameDev AI Workspace.exe`, etc.).
+ */
+export function resolveWindowsNodeExecutable(
+  options: ResolveWindowsNodeOptions = {},
+): string | null {
+  const exists = options.existsSync ?? fs.existsSync;
+  const env = options.env ?? process.env;
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+
+  const addCandidate = (candidate: string | undefined | null) => {
+    const trimmed = candidate?.trim();
+    if (!trimmed) return;
+    if (!isStandaloneNodeExecutable(trimmed, 'win32')) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(trimmed);
+  };
+
+  // 1. Explicit override
+  addCandidate(options.explicitNodePath);
+
+  // 2. Sibling node.exe next to the .cmd shim or .js script
+  if (options.shimPath?.trim()) {
+    const shimDir = path.win32.dirname(options.shimPath.trim());
+    if (shimDir && shimDir !== '.') {
+      addCandidate(path.win32.join(shimDir, 'node.exe'));
+    }
+  }
+
+  // 3. PATH / Path directories
+  const rawPath = env.PATH ?? env.Path ?? '';
+  if (rawPath) {
+    for (const rawEntry of rawPath.split(';')) {
+      const cleaned = rawEntry.trim().replace(/^"+|"+$/g, '');
+      if (!cleaned) continue;
+      addCandidate(path.win32.join(cleaned, 'node.exe'));
+    }
+  }
+
+  // 4. Standard Windows Node.js locations
+  if (env.NVM_SYMLINK) {
+    addCandidate(path.win32.join(env.NVM_SYMLINK, 'node.exe'));
+  }
+  const programFiles = env.ProgramFiles || env.PROGRAMFILES;
+  if (programFiles) {
+    addCandidate(path.win32.join(programFiles, 'nodejs', 'node.exe'));
+  } else {
+    addCandidate('C:\\Program Files\\nodejs\\node.exe');
+  }
+  const programFilesX86 = env['ProgramFiles(x86)'];
+  if (programFilesX86) {
+    addCandidate(path.win32.join(programFilesX86, 'nodejs', 'node.exe'));
+  }
+  if (env.LOCALAPPDATA) {
+    addCandidate(path.win32.join(env.LOCALAPPDATA, 'Programs', 'nodejs', 'node.exe'));
+    addCandidate(path.win32.join(env.LOCALAPPDATA, 'Volta', 'bin', 'node.exe'));
+  }
+  if (env.USERPROFILE) {
+    addCandidate(path.win32.join(env.USERPROFILE, '.volta', 'bin', 'node.exe'));
+  }
+
+  // 5. execPath if it is itself a standalone node.exe
+  if (options.execPath) {
+    addCandidate(options.execPath);
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (exists(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Ignore inaccessible candidate and continue
+    }
+  }
+  return null;
+}
+
 export interface BuildWindowsSpawnSpecOptions {
   platform?: NodeJS.Platform;
   execPath?: string;
   env?: NodeJS.ProcessEnv;
   comspec?: string;
   resolveScript?: (cmdPath: string) => string | null;
+  existsSync?: (filePath: string) => boolean;
+  /** Optional explicit standalone `node.exe` path for Windows JS entrypoints. */
+  nodeExecutablePath?: string | null;
+  /**
+   * When true on Windows, prefer a resolved standalone `node.exe` for JS entrypoints
+   * instead of spawning the packaged Electron binary with `ELECTRON_RUN_AS_NODE=1`.
+   */
+  preferStandaloneNode?: boolean;
+  /**
+   * When true and falling back to a non-Node (Electron) `execPath` with `ELECTRON_RUN_AS_NODE=1`,
+   * wrap script execution in `ELECTRON_RUN_AS_NODE_YARGS_GUARD_BOOTSTRAP` so `yargs` `hideBin()`
+   * never mis-slices `process.argv` and leaks the JS entrypoint into positional CLI arguments.
+   */
+  guardElectronRunAsNodeArgv?: boolean;
 }
 
 /**
@@ -242,8 +397,11 @@ export interface BuildWindowsSpawnSpecOptions {
  * - Non-Windows: direct spawn (`shell: false`), existing env preserved, no ELECTRON_RUN_AS_NODE.
  * - Windows `.exe` / `.com`: direct spawn (`shell: false`), existing env preserved, no ELECTRON_RUN_AS_NODE.
  * - Windows `.js`/`.mjs`/`.cjs` OR `.cmd`/`.bat` with resolved JS entrypoint:
- *   executes via `execPath` with `ELECTRON_RUN_AS_NODE=1` scoped ONLY to this child's env
- *   (so packaged Electron runs as Node.js instead of launching a second Electron GUI window).
+ *   - When `preferStandaloneNode` is enabled and standalone `node.exe` is resolved:
+ *     executes via `node.exe` directly (`shell: false`, without `ELECTRON_RUN_AS_NODE`).
+ *   - Otherwise falls back to `execPath` with child-only `ELECTRON_RUN_AS_NODE=1`, using the
+ *     yargs `defaultApp` guard bootstrap when `guardElectronRunAsNodeArgv` is enabled on a
+ *     packaged Electron binary so the JS entrypoint never leaks into positional arguments.
  * - Windows `.cmd`/`.bat` without a resolvable JS entrypoint:
  *   invokes `cmd.exe /d /s /c "..."` with strict argument escaping and `windowsVerbatimArguments: true`
  *   (failing closed if any argument contains NUL/CR/LF).
@@ -267,6 +425,60 @@ export function buildWindowsSpawnSpec(
     };
   }
 
+  const buildNodeScriptSpec = (resolvedScript: string, shimPath?: string): WindowsSpawnSpec => {
+    if (options.preferStandaloneNode) {
+      const standaloneNode = resolveWindowsNodeExecutable({
+        explicitNodePath: options.nodeExecutablePath,
+        shimPath: shimPath ?? resolvedScript,
+        execPath: options.execPath,
+        env: baseEnv,
+        existsSync: options.existsSync,
+      });
+      if (standaloneNode) {
+        const cleanEnv: NodeJS.ProcessEnv = { ...baseEnv };
+        delete cleanEnv.ELECTRON_RUN_AS_NODE;
+        return {
+          command: standaloneNode,
+          args: [resolvedScript, ...args],
+          shell: false,
+          env: cleanEnv,
+          windowsHide: true,
+          mode: 'node-script',
+          resolvedScript,
+          nodeRuntimeSource: 'standalone-node',
+        };
+      }
+    }
+
+    const execPath = options.execPath ?? process.execPath;
+    const isPlainNode =
+      isStandaloneNodeExecutable(execPath, 'win32') || isStandaloneNodeExecutable(execPath, 'linux');
+
+    if (options.guardElectronRunAsNodeArgv && !isPlainNode) {
+      return {
+        command: execPath,
+        args: ['-e', ELECTRON_RUN_AS_NODE_YARGS_GUARD_BOOTSTRAP, '--', resolvedScript, ...args],
+        shell: false,
+        env: { ...baseEnv, ELECTRON_RUN_AS_NODE: '1' },
+        windowsHide: true,
+        mode: 'node-script',
+        resolvedScript,
+        nodeRuntimeSource: 'electron-run-as-node-guarded',
+      };
+    }
+
+    return {
+      command: execPath,
+      args: [resolvedScript, ...args],
+      shell: false,
+      env: { ...baseEnv, ELECTRON_RUN_AS_NODE: '1' },
+      windowsHide: true,
+      mode: 'node-script',
+      resolvedScript,
+      nodeRuntimeSource: 'electron-run-as-node',
+    };
+  };
+
   const kind = classifyWindowsExecutable(executable);
 
   if (kind === 'native-exe') {
@@ -281,16 +493,7 @@ export function buildWindowsSpawnSpec(
   }
 
   if (kind === 'js-script') {
-    const execPath = options.execPath ?? process.execPath;
-    return {
-      command: execPath,
-      args: [executable, ...args],
-      shell: false,
-      env: { ...baseEnv, ELECTRON_RUN_AS_NODE: '1' },
-      windowsHide: true,
-      mode: 'node-script',
-      resolvedScript: executable,
-    };
+    return buildNodeScriptSpec(executable);
   }
 
   if (kind === 'cmd-shim') {
@@ -299,16 +502,7 @@ export function buildWindowsSpawnSpec(
       : resolveWindowsCmdEntrypoint(executable);
 
     if (resolvedScript) {
-      const execPath = options.execPath ?? process.execPath;
-      return {
-        command: execPath,
-        args: [resolvedScript, ...args],
-        shell: false,
-        env: { ...baseEnv, ELECTRON_RUN_AS_NODE: '1' },
-        windowsHide: true,
-        mode: 'node-script',
-        resolvedScript,
-      };
+      return buildNodeScriptSpec(resolvedScript, executable);
     }
 
     const comspec = options.comspec ?? baseEnv.ComSpec ?? baseEnv.COMSPEC ?? 'cmd.exe';

@@ -1,0 +1,112 @@
+name: QA Windows 11 Test Build (Phase 1 Gemini CLI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_target:
+        description: 'Windows x64 package target (nsis or all)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - nsis
+          - portable
+
+permissions:
+  contents: read
+
+jobs:
+  qa-windows11-test-build:
+    runs-on: windows-latest
+    steps:
+      - name: Guard against running QA test build on main
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -eq "refs/heads/main") {
+            Write-Error "Refusing to run isolated QA Windows 11 test build on main branch."
+            exit 1
+          }
+          Write-Host "Running isolated QA Windows 11 test build on ref: ${{ github.ref }} (commit ${{ github.sha }})"
+
+      - name: Checkout QA branch
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run full Windows native test suite
+        run: npm test
+
+      - name: Run TypeScript type check
+        run: npm run lint
+
+      - name: Build renderer and Electron bundles
+        run: |
+          npm run build
+          npm run build:electron
+
+      - name: Package unsigned Windows 11 x64 QA test build
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          $target = "${{ inputs.package_target }}"
+          if ($target -eq "nsis") {
+            npx electron-builder --config electron/electron-builder.json --win nsis --x64 --publish never
+          } elseif ($target -eq "portable") {
+            npx electron-builder --config electron/electron-builder.json --win portable --x64 --publish never
+          } else {
+            npx electron-builder --config electron/electron-builder.json --win --x64 --publish never
+          }
+
+      - name: Generate SHA-256 checksums and QA build manifest
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $exes = Get-ChildItem -Path release -Filter *.exe | Sort-Object Name
+          if (-not $exes -or $exes.Count -eq 0) {
+            Write-Error "No Windows .exe artifacts were produced in release/."
+            exit 1
+          }
+
+          $hashLines = @()
+          foreach ($exe in $exes) {
+            $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hashLines += "$hash  $($exe.Name)"
+          }
+          $hashLines | Out-File -FilePath release/SHA256SUMS.txt -Encoding utf8
+
+          $manifest = @(
+            "GameDev AI Workspace - Isolated QA Windows 11 Test Build (Phase 1 Gemini CLI)"
+            "=========================================================================="
+            "App Version:      $($pkg.version)"
+            "Git Branch/Ref:   ${{ github.ref }}"
+            "Git Commit SHA:   ${{ github.sha }}"
+            "Workflow Run:     ${{ github.run_id }} (Attempt ${{ github.run_attempt }})"
+            "Built At (UTC):   $(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ')"
+            "Build Signing:    UNSIGNED QA TEST BUILD (Authenticode certificate not configured)"
+            "SmartScreen Note: Windows Defender SmartScreen will warn because this QA artifact is unsigned."
+            "Release Status:   ISOLATED TEST ARTIFACT ONLY - NOT A PRODUCTION RELEASE"
+            ""
+            "Artifacts & SHA-256 Checksums:"
+          ) + $hashLines
+          $manifest | Out-File -FilePath release/QA_BUILD_MANIFEST.txt -Encoding utf8
+
+          Get-Content release/QA_BUILD_MANIFEST.txt
+
+      - name: Upload Windows 11 QA test build artifact (no GitHub Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamedev-ai-workspace-win11-qa-phase1-${{ github.run_number }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/SHA256SUMS.txt
+            release/QA_BUILD_MANIFEST.txt

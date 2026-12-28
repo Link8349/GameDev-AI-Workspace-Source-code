@@ -73,6 +73,7 @@ import { buildEngineeredContext, updateConversationSummaryIncrementally } from '
 import { evaluateModelGateAndRoute } from '../../backend/tokens/orchestrationOptimizer';
 import type { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
 import type { GeminiAgentAdapter } from '../../backend/agent/geminiAdapter';
+import { normalizeGeminiCliModel } from '../../backend/agent/geminiAdapter';
 import type { AnimationStudioService } from '../../backend/animation/animationStudioService';
 import type { ArtDirectionService } from '../../backend/art/artDirectionService';
 import type { WorkspaceDatabase } from '../../backend/database/sqliteDatabase';
@@ -268,8 +269,9 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     if (typeof model !== 'string' || !model.trim()) {
       throw new Error('Invalid model identifier');
     }
-    geminiAdapter.setActiveModel(model.trim());
-    db.setSetting('active_gemini_model', model.trim());
+    const normalizedModel = normalizeGeminiCliModel(model);
+    geminiAdapter.setActiveModel(normalizedModel);
+    db.setSetting('active_gemini_model', normalizedModel);
     return geminiAdapter.detectInstallation();
   });
 
@@ -286,7 +288,7 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
       projectId,
       title: rawInput.title?.trim() || 'New Session',
       cliSessionId: null,
-      model: db.getSetting('active_gemini_model') || 'gemini-2.5-pro',
+      model: normalizeGeminiCliModel(db.getSetting('active_gemini_model')),
       createdAt: now,
       updatedAt: now,
     };
@@ -378,6 +380,8 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
       preferredModel: input.model,
     });
 
+    const resolvedModel = normalizeGeminiCliModel(input.model || routing.selectedModel);
+
     const result = await geminiAdapter.sendTurn({
       projectId: project.id,
       projectRoot: project.rootPath,
@@ -385,7 +389,7 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
       prompt: input.prompt,
       contextPreamble: engineered.preamble,
       deltaContextPreamble: engineered.breakdown.deltaModeUsed ? engineered.preamble : null,
-      model: input.model || routing.selectedModel,
+      model: resolvedModel,
       resumeSessionId: activeConv?.cliSessionId ?? null,
     });
 
@@ -400,7 +404,7 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
       agentRole: project.engineType === 'unity' ? 'unity' : 'coding',
       taskCategory: input.referencedFiles.length > 1 ? 'multi_file_change' : 'simple_code_edit',
       provider: 'gemini',
-      model: input.model || routing.selectedModel,
+      model: resolvedModel,
       promptText: `${engineered.preamble}\n\nUser request:\n${input.prompt}`,
       outputText: result.fullText,
       providerUsage: result.usageMetadata,

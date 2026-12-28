@@ -48,6 +48,7 @@ import type {
   TeamRole,
   WorktreeConflictWarning,
 } from '../../shared/types';
+import { normalizeGeminiCliModel } from '../agent/geminiAdapter';
 import type { WorkspaceDatabase } from '../database/sqliteDatabase';
 import { PathBoundaryError, resolveWithinProject } from '../filesystem/pathBoundary';
 import type { GitService } from '../git/gitService';
@@ -1197,7 +1198,7 @@ export class DeterministicExecutionController {
     // 2. Capture base Git commit + Project State Fingerprint + Environment Snapshot
     const fingerprint = await this.captureFingerprint(input.projectId, accessor, normalizedTargets, projectMeta);
     const environmentSnapshot = this.captureEnvironmentSnapshot({
-      model: input.model || this.db.getSetting('active_gemini_model') || 'gemini-2.5-pro',
+      model: input.model || normalizeGeminiCliModel(this.db.getSetting('active_gemini_model')),
       promptVersion: input.promptVersion || 'v1.2.0-det',
       executionMode,
       seed,

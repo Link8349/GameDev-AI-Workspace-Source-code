@@ -119,7 +119,7 @@ export function TeamWorkspace({
   const [memberRole, setMemberRole] = useState<TeamRole>('developer');
   const [memberSpecialty, setMemberSpecialty] = useState('Gameplay Systems');
   const [memberAgentName, setMemberAgentName] = useState('');
-  const [memberAgentModel, setMemberAgentModel] = useState('gemini-2.5-pro');
+  const [memberAgentModel, setMemberAgentModel] = useState('gemini-3.8-flash');
   const [memberError, setMemberError] = useState<string | null>(null);
   const [claimFileSelection, setClaimFileSelection] = useState<Record<string, string>>({});
 
@@ -944,9 +944,11 @@ export function TeamWorkspace({
                       onChange={(e) => setMemberAgentModel(e.target.value)}
                       className="w-full px-2 py-1.5 text-xs font-mono bg-[#0e1116] border border-[#252d3d] rounded text-slate-100"
                     >
-                      <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                      <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                      <option value="gemini-3-pro-preview">gemini-3-pro-preview</option>
+                      <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                      <option value="auto">auto (CLI default)</option>
+                      <option value="gemini-helium">gemini-helium</option>
+                      <option value="gemini-4-neon">gemini-4-neon</option>
+                      <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
                     </select>
                   </div>
                 </div>

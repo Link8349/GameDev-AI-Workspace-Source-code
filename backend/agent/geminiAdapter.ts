@@ -34,6 +34,8 @@ export interface AgentRunOptions {
   deltaContextPreamble?: string | null;
   model: string;
   resumeSessionId?: string | null;
+  /** Optional per-turn timeout in milliseconds. */
+  timeoutMs?: number;
 }
 
 export interface AgentTurnResult {
@@ -60,7 +62,61 @@ export interface GeminiAgentAdapter {
   off(event: 'stream', listener: (ev: AgentStreamEvent) => void): this;
 }
 
-const DEFAULT_MODELS = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3-pro-preview'];
+export const DEFAULT_GEMINI_CLI_MODEL = 'gemini-3.8-flash';
+
+export const DEFAULT_GEMINI_CLI_MODELS: readonly string[] = [
+  'gemini-3.8-flash',
+  'auto',
+  'gemini-helium',
+  'gemini-4-neon',
+  'gemini-3.5-flash-lite',
+];
+
+/**
+ * Retired or unavailable Gemini API models that trigger 404 ModelNotFoundError for new/current
+ * Gemini CLI users. Automatically mapped to DEFAULT_GEMINI_CLI_MODEL so saved SQLite settings
+ * or older conversation records never break live turns.
+ */
+export const RETIRED_GEMINI_CLI_MODEL_ALIASES: Readonly<Record<string, string>> = {
+  'gemini-2.5-pro': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-2.5-flash': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-2.5-flash-lite': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-3-pro-preview': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-2.0-flash': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-2.0-pro': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-2.0-flash-thinking': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-1.5-pro': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-1.5-flash': DEFAULT_GEMINI_CLI_MODEL,
+  'gemini-pro': DEFAULT_GEMINI_CLI_MODEL,
+};
+
+export function normalizeGeminiCliModel(model?: string | null): string {
+  const trimmed = (model ?? '').trim();
+  if (!trimmed) {
+    return DEFAULT_GEMINI_CLI_MODEL;
+  }
+  const stripped = trimmed.replace(/^models\//i, '');
+  const lower = stripped.toLowerCase();
+  if (lower === 'auto') {
+    return 'auto';
+  }
+  if (RETIRED_GEMINI_CLI_MODEL_ALIASES[lower]) {
+    return RETIRED_GEMINI_CLI_MODEL_ALIASES[lower];
+  }
+  if (/^gemini-(?:1\.5|2\.0|2\.5)-/.test(lower)) {
+    return DEFAULT_GEMINI_CLI_MODEL;
+  }
+  return stripped;
+}
+
+/**
+ * Conservative inline prompt threshold to stay well below Windows CreateProcessW's
+ * 32,767-character command-line ceiling (accounting for paths, flags, and quoting).
+ */
+export const WINDOWS_SAFE_INLINE_PROMPT_MAX_CHARS = 16_000;
+export const POSIX_SAFE_INLINE_PROMPT_MAX_CHARS = 32_000;
+export const GEMINI_STDIN_PROMPT_DIRECTIVE =
+  'Process the full context and user request provided on standard input.';
 
 export const FORBIDDEN_GEMINI_BYPASS_FLAGS = [
   '--yolo',
@@ -71,35 +127,199 @@ export const FORBIDDEN_GEMINI_BYPASS_FLAGS = [
   '--bypass-permissions',
 ] as const;
 
+const GEMINI_VALUE_FLAGS = new Set([
+  '--output-format',
+  '-o',
+  '--model',
+  '-m',
+  '--resume',
+  '-r',
+  '--prompt',
+  '-p',
+]);
+
 /**
- * Security gate: rejects any permission-bypass flag before launching Gemini CLI.
+ * Security & correctness gate:
+ * 1. Rejects any permission-bypass flag before launching Gemini CLI.
+ * 2. Prevents combining a positional prompt with `--prompt` / `-p` (which newer Gemini CLI
+ *    versions reject with "Cannot use both a positional prompt and the --prompt (-p) flag together").
  */
 export function assertSafeGeminiArgs(args: readonly string[]): void {
-  for (const arg of args) {
-    const lower = arg.trim().toLowerCase();
-    for (const forbidden of FORBIDDEN_GEMINI_BYPASS_FLAGS) {
-      if (lower === forbidden || lower.startsWith(`${forbidden}=`)) {
+  let hasPromptFlag = false;
+  let hasPositionalArg = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.includes('\0')) {
+      throw new Error('Security violation blocked: NUL byte is prohibited in Gemini CLI arguments.');
+    }
+
+    const trimmed = arg.trim();
+    const lower = trimmed.toLowerCase();
+
+    // Separate `--flag=value` into flag name vs value so normal prompt text inside `--prompt=<text>`
+    // is never confused with a CLI flag, while `--approval-mode=yolo` is still strictly rejected.
+    const eqIdx = lower.indexOf('=');
+    const flagName = eqIdx >= 0 ? lower.slice(0, eqIdx) : lower;
+    const isPromptFlagWithValue = flagName === '--prompt' || flagName === '-p';
+
+    if (!isPromptFlagWithValue) {
+      for (const forbidden of FORBIDDEN_GEMINI_BYPASS_FLAGS) {
+        if (lower === forbidden || lower.startsWith(`${forbidden}=`)) {
+          throw new Error(
+            `Security violation blocked: forbidden permission-bypass flag "${arg}" is prohibited for Gemini CLI.`,
+          );
+        }
+      }
+      if (lower.includes('yolo') && (lower.startsWith('--') || lower.startsWith('-'))) {
         throw new Error(
-          `Security violation blocked: forbidden permission-bypass flag "${arg}" is prohibited for Gemini CLI.`,
+          `Security violation blocked: permission-bypass flag "${arg}" is prohibited for Gemini CLI.`,
         );
       }
     }
-    if (lower.includes('yolo') && (lower.startsWith('--') || lower.startsWith('-'))) {
-      throw new Error(
-        `Security violation blocked: permission-bypass flag "${arg}" is prohibited for Gemini CLI.`,
-      );
+
+    if (flagName === '--prompt' || flagName === '-p') {
+      hasPromptFlag = true;
+      if (eqIdx < 0) {
+        // Consume next token as the prompt value
+        if (i + 1 < args.length) {
+          if (args[i + 1].includes('\0')) {
+            throw new Error('Security violation blocked: NUL byte is prohibited in Gemini CLI arguments.');
+          }
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    if (GEMINI_VALUE_FLAGS.has(flagName)) {
+      if (eqIdx < 0 && i + 1 < args.length) {
+        const val = args[i + 1];
+        if (val.includes('\0')) {
+          throw new Error('Security violation blocked: NUL byte is prohibited in Gemini CLI arguments.');
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    if (trimmed === '--') {
+      if (i + 1 < args.length) {
+        hasPositionalArg = true;
+      }
+      break;
+    }
+
+    if (!trimmed.startsWith('-')) {
+      hasPositionalArg = true;
     }
   }
+
+  if (hasPromptFlag && hasPositionalArg) {
+    throw new Error(
+      'Invalid Gemini CLI invocation blocked: cannot combine a positional prompt argument with --prompt (-p).',
+    );
+  }
+}
+
+export type GeminiPromptTransport = 'prompt-flag' | 'stdin-with-directive';
+
+export interface BuildGeminiTurnInvocationInput {
+  model: string;
+  resumeSessionId?: string | null;
+  composedPrompt: string;
+  platform?: NodeJS.Platform;
+  cliVersion?: string | null;
+  maxInlinePromptChars?: number;
+}
+
+export interface GeminiTurnInvocation {
+  args: string[];
+  stdinPayload: string | null;
+  promptTransport: GeminiPromptTransport;
+}
+
+/**
+ * Builds deterministic, single-mode headless invocation arguments for `@google/gemini-cli`.
+ *
+ * Design rationale (verified against `@google/gemini-cli` yargs parser and Issue #14180):
+ * - Always uses `--prompt=<value>` (`=` assignment form) rather than `['-p', value]` so prompts
+ *   beginning with `-` or `--` are never misparsed by yargs as separate flags.
+ * - Never emits a positional prompt alongside `--prompt`, preventing the mutual-exclusion error
+ *   "Cannot use both a positional prompt and the --prompt (-p) flag together".
+ * - Preserves `--resume <sessionId>` compatibility on both new and resumed turns (pure stdin or
+ *   positional prompts fail with `--resume` in affected Gemini CLI versions per Issue #14180).
+ * - Automatically switches long prompts exceeding the safe inline CLI threshold to `stdin`
+ *   piping paired with a short `--prompt=<directive>` so Windows CreateProcessW's 32,767-char
+ *   command-line limit is never exceeded.
+ */
+export function buildGeminiTurnInvocation(
+  input: BuildGeminiTurnInvocationInput,
+): GeminiTurnInvocation {
+  const rawModel = input.model.trim();
+  if (!rawModel) {
+    throw new Error('Gemini CLI model identifier must be a non-empty string.');
+  }
+  if (rawModel.includes('\0')) {
+    throw new Error('Security violation blocked: NUL byte is prohibited in Gemini model identifier.');
+  }
+  const model = normalizeGeminiCliModel(rawModel);
+
+  const resumeSessionId = input.resumeSessionId?.trim() || null;
+  if (resumeSessionId && resumeSessionId.includes('\0')) {
+    throw new Error('Security violation blocked: NUL byte is prohibited in Gemini session ID.');
+  }
+  if (input.composedPrompt.includes('\0')) {
+    throw new Error('Security violation blocked: NUL byte is prohibited in Gemini prompt.');
+  }
+
+  const platform = input.platform ?? process.platform;
+  const maxInlineChars =
+    input.maxInlinePromptChars ??
+    (platform === 'win32' ? WINDOWS_SAFE_INLINE_PROMPT_MAX_CHARS : POSIX_SAFE_INLINE_PROMPT_MAX_CHARS);
+
+  const args: string[] = ['--output-format', 'stream-json'];
+  if (model !== 'auto') {
+    args.push('--model', model);
+  }
+  if (resumeSessionId) {
+    args.push('--resume', resumeSessionId);
+  }
+
+  let stdinPayload: string | null = null;
+  let promptTransport: GeminiPromptTransport = 'prompt-flag';
+
+  if (input.composedPrompt.length > maxInlineChars) {
+    args.push(`--prompt=${GEMINI_STDIN_PROMPT_DIRECTIVE}`);
+    stdinPayload = input.composedPrompt;
+    promptTransport = 'stdin-with-directive';
+  } else {
+    args.push(`--prompt=${input.composedPrompt}`);
+  }
+
+  assertSafeGeminiArgs(args);
+
+  return {
+    args,
+    stdinPayload,
+    promptTransport,
+  };
 }
 
 export interface LocalGeminiCliAdapterOptions {
   explicitExecutablePath?: string | null;
+  /** Optional explicit standalone `node.exe` path for Windows JS entrypoints. */
+  nodeExecutablePath?: string | null;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   execPath?: string;
   spawnFn?: typeof spawn;
   existsSync?: (filePath: string) => boolean;
   readFileSync?: (filePath: string, encoding: BufferEncoding) => string;
+  /** Optional override for inline prompt length threshold before switching to stdin transport. */
+  maxInlinePromptChars?: number;
+  /** Optional default per-turn timeout in milliseconds. */
+  defaultTimeoutMs?: number;
 }
 
 export interface ParsedGeminiStreamLine {
@@ -174,10 +394,12 @@ export function parseGeminiStreamLine(line: string): ParsedGeminiStreamLine | nu
 }
 
 export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAdapter {
-  private activeModel = 'gemini-2.5-pro';
+  private activeModel: string = DEFAULT_GEMINI_CLI_MODEL;
   private cachedExecutable: string | null = null;
+  private cachedVersion: string | null = null;
   private activeProcesses = new Map<string, ChildProcess>();
   private readonly explicitExecutablePath?: string | null;
+  private readonly nodeExecutablePath?: string | null;
   private readonly platform: NodeJS.Platform;
   private readonly env: NodeJS.ProcessEnv;
   private readonly execPath: string;
@@ -185,10 +407,13 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
   private readonly existsSyncFn: (filePath: string) => boolean;
   private readonly readFileSyncFn: (filePath: string, encoding: BufferEncoding) => string;
   private readonly hasCustomFs: boolean;
+  private readonly maxInlinePromptChars?: number;
+  private readonly defaultTimeoutMs?: number;
 
   constructor(options: LocalGeminiCliAdapterOptions = {}) {
     super();
     this.explicitExecutablePath = options.explicitExecutablePath;
+    this.nodeExecutablePath = options.nodeExecutablePath;
     this.platform = options.platform ?? process.platform;
     this.env = options.env ?? process.env;
     this.execPath = options.execPath ?? process.execPath;
@@ -196,15 +421,23 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
     this.existsSyncFn = options.existsSync ?? fs.existsSync;
     this.readFileSyncFn = options.readFileSync ?? ((p, enc) => fs.readFileSync(p, enc));
     this.hasCustomFs = Boolean(options.existsSync);
+    this.maxInlinePromptChars = options.maxInlinePromptChars;
+    this.defaultTimeoutMs = options.defaultTimeoutMs;
   }
 
   public setActiveModel(model: string): void {
-    this.activeModel = model;
+    this.activeModel = normalizeGeminiCliModel(model);
+  }
+
+  public getDetectedVersion(): string | null {
+    return this.cachedVersion;
   }
 
   public async detectInstallation(): Promise<GeminiCliStatus> {
     const executable = await this.locateGeminiBinary();
     if (!executable) {
+      this.cachedExecutable = null;
+      this.cachedVersion = null;
       return {
         runtime: 'electron-desktop',
         installed: false,
@@ -213,7 +446,7 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
         authenticated: false,
         authMessage: 'Gemini CLI executable was not found in PATH or standard npm global directories.',
         activeModel: this.activeModel,
-        availableModels: DEFAULT_MODELS,
+        availableModels: [...DEFAULT_GEMINI_CLI_MODELS],
         transportMode: 'unavailable',
         activeSessionId: null,
         isRunning: this.activeProcesses.size > 0,
@@ -223,6 +456,7 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
     this.cachedExecutable = executable;
     const versionRes = await this.runSimple(executable, ['--version'], 6000);
     const version = versionRes.exitCode === 0 ? versionRes.stdout.trim() : null;
+    this.cachedVersion = version;
 
     // Inspect local Gemini CLI auth state (~/.gemini/oauth_creds.json or GEMINI_API_KEY in user shell)
     // without reading or storing any credential contents in our app database.
@@ -236,7 +470,7 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
       authenticated: authCheck.authenticated,
       authMessage: authCheck.message,
       activeModel: this.activeModel,
-      availableModels: DEFAULT_MODELS,
+      availableModels: [...DEFAULT_GEMINI_CLI_MODELS],
       transportMode: 'stream-json',
       activeSessionId: null,
       isRunning: this.activeProcesses.size > 0,
@@ -262,32 +496,37 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
 
     const usedDeltaContext = Boolean(options.resumeSessionId && options.deltaContextPreamble);
     const activePreamble = usedDeltaContext ? String(options.deltaContextPreamble) : options.contextPreamble;
-    const composedPrompt = `${activePreamble}\n\nUser request:\n${options.prompt}`;
+    const composedPrompt = activePreamble
+      ? `${activePreamble}\n\nUser request:\n${options.prompt}`
+      : options.prompt;
     const startedAt = Date.now();
 
-    // Build safe CLI args (NEVER pass --yolo, --approval-mode=yolo, or shell expansion)
-    const args: string[] = [
-      '--output-format',
-      'stream-json',
-      '--model',
-      options.model || this.activeModel,
-    ];
-    if (options.resumeSessionId) {
-      args.push('--resume', options.resumeSessionId);
-    }
-    args.push('-p', composedPrompt);
-    assertSafeGeminiArgs(args);
+    // Build safe single-mode CLI args (NEVER pass --yolo, --approval-mode=yolo, or combine positional + -p)
+    const invocation = buildGeminiTurnInvocation({
+      model: normalizeGeminiCliModel(options.model || this.activeModel),
+      resumeSessionId: options.resumeSessionId,
+      composedPrompt,
+      platform: this.platform,
+      cliVersion: this.cachedVersion,
+      maxInlinePromptChars: this.maxInlinePromptChars,
+    });
 
-    const spawnSpec = buildWindowsSpawnSpec(executable, args, {
+    const spawnSpec = buildWindowsSpawnSpec(executable, invocation.args, {
       platform: this.platform,
       execPath: this.execPath,
       env: this.env,
+      existsSync: this.existsSyncFn,
+      nodeExecutablePath: this.nodeExecutablePath,
+      preferStandaloneNode: true,
+      guardElectronRunAsNodeArgv: true,
       resolveScript: (cmdPath) =>
         resolveWindowsCmdEntrypoint(cmdPath, {
           readFileSync: this.readFileSyncFn,
           existsSync: this.existsSyncFn,
         }),
     });
+
+    const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
 
     return new Promise((resolve, reject) => {
       const child = this.spawnFn(spawnSpec.command, spawnSpec.args, {
@@ -306,12 +545,53 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
         text: 'Running local Gemini CLI session...',
       } satisfies AgentStreamEvent);
 
+      // Deliver stdin payload for long prompts or close stdin immediately so non-TTY
+      // Gemini CLI never hangs waiting for stdin EOF.
+      if (child.stdin) {
+        child.stdin.on('error', () => {
+          // Child may exit before consuming stdin (EPIPE); handled by close/error handlers.
+        });
+        if (invocation.stdinPayload !== null) {
+          child.stdin.write(invocation.stdinPayload, 'utf8');
+        }
+        child.stdin.end();
+      }
+
       let buffer = '';
       let fullText = '';
-      let discoveredSessionId: string | null = options.resumeSessionId ?? null;
+      let discoveredSessionId: string | null = options.resumeSessionId?.trim() || null;
       let latestUsage: ProviderUsageMetadata | null = null;
       let toolCallsCount = 0;
       let stderrText = '';
+      let settled = false;
+      let timedOut = false;
+
+      const timer =
+        typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+          ? setTimeout(() => {
+              if (settled) return;
+              timedOut = true;
+              settled = true;
+              try {
+                child.kill('SIGTERM');
+              } catch {
+                // Process may already have exited
+              }
+              this.activeProcesses.delete(options.projectId);
+              const message = `Gemini CLI timed out after ${timeoutMs}ms`;
+              this.emit('stream', {
+                type: 'error',
+                projectId: options.projectId,
+                conversationId: options.conversationId,
+                error: message,
+              } satisfies AgentStreamEvent);
+              reject(new Error(message));
+            }, timeoutMs)
+          : null;
+
+      const clearTurnTimer = () => {
+        if (timer) clearTimeout(timer);
+      };
 
       const processLine = (line: string) => {
         const parsedLine = parseGeminiStreamLine(line);
@@ -371,7 +651,10 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
       });
 
       child.on('error', (err) => {
+        clearTurnTimer();
         this.activeProcesses.delete(options.projectId);
+        if (settled) return;
+        settled = true;
         this.emit('stream', {
           type: 'error',
           projectId: options.projectId,
@@ -382,12 +665,15 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
       });
 
       child.on('close', (code) => {
+        clearTurnTimer();
+        this.activeProcesses.delete(options.projectId);
+        if (settled || timedOut) return;
+        settled = true;
         // Flush any remaining partial line that did not end with a newline
         if (buffer.trim()) {
           processLine(buffer);
           buffer = '';
         }
-        this.activeProcesses.delete(options.projectId);
         const latencyMs = Math.max(1, Date.now() - startedAt);
         if (code === 0) {
           this.emit('stream', {
@@ -407,7 +693,11 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
             usedDeltaContext,
           });
         } else {
-          const message = stderrText.trim() || `Gemini CLI exited with code ${code}`;
+          const rawMessage = stderrText.trim() || `Gemini CLI exited with code ${code}`;
+          const message =
+            /ModelNotFoundError|is no longer available/i.test(rawMessage)
+              ? `${rawMessage}\n\nTip: Select "${DEFAULT_GEMINI_CLI_MODEL}" or "auto" in the Gemini Agent model dropdown.`
+              : rawMessage;
           this.emit('stream', {
             type: 'error',
             projectId: options.projectId,
@@ -534,6 +824,10 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
           platform: this.platform,
           execPath: this.execPath,
           env: this.env,
+          existsSync: this.existsSyncFn,
+          nodeExecutablePath: this.nodeExecutablePath,
+          preferStandaloneNode: true,
+          guardElectronRunAsNodeArgv: true,
           resolveScript: (cmdPath) =>
             resolveWindowsCmdEntrypoint(cmdPath, {
               readFileSync: this.readFileSyncFn,
@@ -555,6 +849,7 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
         env: spawnSpec.env,
         ...(spawnSpec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
+      child.stdin?.end();
       let stdout = '';
       let stderr = '';
       const timer = setTimeout(() => {

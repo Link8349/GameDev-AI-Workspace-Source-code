@@ -198,13 +198,21 @@ export function AgentWorkspace({
           </label>
           <select
             id="gemini-model-select"
-            value={geminiStatus?.activeModel ?? 'gemini-2.5-pro'}
+            value={geminiStatus?.activeModel ?? 'gemini-3.8-flash'}
             onChange={(e) => onChangeModel(e.target.value)}
             className="px-2.5 py-1 text-xs font-mono bg-[#0e1116] border border-[#252d3d] rounded text-slate-200 focus:border-blue-500 focus:outline-none"
           >
-            {(geminiStatus?.availableModels ?? ['gemini-2.5-pro', 'gemini-2.5-flash']).map((m) => (
+            {(
+              geminiStatus?.availableModels ?? [
+                'gemini-3.8-flash',
+                'auto',
+                'gemini-helium',
+                'gemini-4-neon',
+                'gemini-3.5-flash-lite',
+              ]
+            ).map((m) => (
               <option key={m} value={m}>
-                {m}
+                {m === 'auto' ? 'auto (CLI default)' : m}
               </option>
             ))}
           </select>

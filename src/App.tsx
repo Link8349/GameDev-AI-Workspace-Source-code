@@ -954,7 +954,7 @@ export default function App() {
         conversationId: convId,
         prompt,
         referencedFiles: attachedFiles,
-        model: geminiStatus?.activeModel ?? 'gemini-2.5-pro',
+        model: geminiStatus?.activeModel ?? 'gemini-3.8-flash',
       });
       await refreshProjectState(activeProjectId, { kind: 'chat_mutation' });
     } catch (err) {
@@ -1891,7 +1891,7 @@ export default function App() {
                     teamSnapshot={teamSnapshot}
                     activeMemberId={activeMemberId}
                     availableFilePaths={availableFilePaths}
-                    activeModel={geminiStatus?.activeModel ?? 'gemini-2.5-pro'}
+                    activeModel={geminiStatus?.activeModel ?? 'gemini-3.8-flash'}
                     onChangeMode={handleSetExecutionMode}
                     onRefreshProviders={handleRefreshExecutionProviders}
                     onSetDefaultProvider={handleSetDefaultExecutionProvider}

@@ -736,7 +736,7 @@ function createSeededStores(): Map<string, PreviewProjectStore> {
  */
 export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
   private stores = createSeededStores();
-  private activeModel = 'gemini-2.5-pro';
+  private activeModel = 'gemini-3.8-flash';
 
   private getStore(projectId: string): PreviewProjectStore {
     const s = this.stores.get(projectId);
@@ -1082,7 +1082,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       authMessage:
         'Browser preview sandbox cannot access your local Windows Gemini CLI binary. Launch the Electron desktop app locally to connect to your authenticated Gemini CLI.',
       activeModel: this.activeModel,
-      availableModels: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3-pro-preview'],
+      availableModels: ['gemini-3.8-flash', 'auto', 'gemini-helium', 'gemini-4-neon', 'gemini-3.5-flash-lite'],
       transportMode: 'unavailable',
       activeSessionId: null,
       isRunning: false,
