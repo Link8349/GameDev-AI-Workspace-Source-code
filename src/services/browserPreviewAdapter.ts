@@ -1,4 +1,10 @@
 import { createTwoFilesPatch } from 'diff';
+import {
+  computeApprovalBatchStatus,
+  deriveApprovalBatchesWithRecoveryState,
+  type RecoveryAuditEvent,
+} from '../../shared/approvalStateSync';
+import { computeBrowserSha256 } from '../utils/webCryptoSha256';
 import type {
   ActivityLogEntry,
   AddTeamMemberInput,
@@ -108,18 +114,19 @@ interface PreviewProjectStore {
   gitCheckpoints: GitCheckpointRecord[];
 }
 
-function simpleHash(text: string): string {
-  let h1 = 0xdeadbeef ^ text.length;
-  let h2 = 0x41c6ce57 ^ text.length;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
+function createVirtualCommitId(seed: string): string {
+  let h1 = 0xdeadbeef ^ seed.length;
+  let h2 = 0x41c6ce57 ^ seed.length;
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
     h1 = Math.imul(h1 ^ ch, 2654435761);
     h2 = Math.imul(h2 ^ ch, 1597334677);
   }
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const part = (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(16, '0');
-  return (part + part + part + part).slice(0, 64);
+  const partA = (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(16, '0');
+  const partB = (4294967296 * (2097151 & h1) + (h2 >>> 0)).toString(16).padStart(16, '0');
+  return `${partA}${partB}${partA.slice(0, 8)}`.slice(0, 40);
 }
 
 function inferLanguage(path: string): string {
@@ -920,11 +927,12 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     const store = this.getStore(projectId);
     const file = store.files.get(relativePath);
     if (!file) throw new Error(`File not found: ${relativePath}`);
+    const sha256 = await computeBrowserSha256(file.content);
     return {
       projectId,
       relativePath,
       content: file.content,
-      sha256: simpleHash(file.content),
+      sha256,
       sizeBytes: file.sizeBytes,
       modifiedAt: file.modifiedAt,
       language: inferLanguage(relativePath),
@@ -1178,10 +1186,25 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
   }
 
   public async listApprovalBatches(projectId: string): Promise<ApprovalBatch[]> {
-    return this.getStore(projectId).approvalBatches.map((b) => ({
+    const store = this.getStore(projectId);
+    const rawBatches = store.approvalBatches.map((b) => ({
       ...b,
       operations: b.operations.map((op) => ({ ...op })),
     }));
+    const restoreEvents: RecoveryAuditEvent[] = store.activityLogs
+      .filter((l) => l.eventType === 'restore_executed' && l.result === 'success')
+      .map((l) => ({
+        id: l.id,
+        taskId: l.taskId,
+        targetPath: l.targetPath ?? null,
+        details: l.details ?? null,
+        result: l.result,
+        timestamp: l.timestamp,
+      }));
+    const rolledBackTaskIds = new Set(
+      store.gitCheckpoints.filter((c) => Boolean(c.restoredAt)).map((c) => c.taskId),
+    );
+    return deriveApprovalBatchesWithRecoveryState(rawBatches, restoreEvents, rolledBackTaskIds);
   }
 
   public async decideApprovalOperation(operationId: string, decision: 'approve' | 'reject'): Promise<ApprovalBatch> {
@@ -1189,7 +1212,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       for (const batch of store.approvalBatches) {
         const op = batch.operations.find((o) => o.id === operationId);
         if (!op) continue;
-        this.applyDecisionToOp(store, batch, op, decision);
+        await this.applyDecisionToOp(store, batch, op, decision);
         this.recomputeBatchStatus(batch);
         return { ...batch, operations: batch.operations.map((o) => ({ ...o })) };
       }
@@ -1203,7 +1226,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       if (!batch) continue;
       for (const op of batch.operations) {
         if (op.status === 'pending') {
-          this.applyDecisionToOp(store, batch, op, decision);
+          await this.applyDecisionToOp(store, batch, op, decision);
         }
       }
       this.recomputeBatchStatus(batch);
@@ -1212,12 +1235,12 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     throw new Error(`Approval batch not found: ${batchId}`);
   }
 
-  private applyDecisionToOp(
+  private async applyDecisionToOp(
     store: PreviewProjectStore,
     batch: ApprovalBatch,
     op: ApprovalBatch['operations'][number],
     decision: 'approve' | 'reject',
-  ): void {
+  ): Promise<void> {
     const now = new Date().toISOString();
     op.decidedAt = now;
 
@@ -1264,8 +1287,8 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       relativePath: op.targetPath,
       existedBefore: Boolean(existing),
       beforeContent: existing ? existing.content : null,
-      beforeSha256: existing ? simpleHash(existing.content) : null,
-      afterSha256: op.afterContent !== null ? simpleHash(op.afterContent) : null,
+      beforeSha256: existing ? await computeBrowserSha256(existing.content) : null,
+      afterSha256: op.afterContent !== null ? await computeBrowserSha256(op.afterContent) : null,
       createdAt: now,
     };
     store.snapshots.unshift(snap);
@@ -1313,10 +1336,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
   }
 
   private recomputeBatchStatus(batch: ApprovalBatch): void {
-    if (batch.operations.some((o) => o.status === 'pending')) batch.status = 'pending';
-    else if (batch.operations.every((o) => o.status === 'rejected')) batch.status = 'rejected';
-    else if (batch.operations.some((o) => o.status === 'applied')) batch.status = 'applied';
-    else batch.status = 'approved';
+    batch.status = computeApprovalBatchStatus(batch.operations);
   }
 
   private recomputeEngineSummary(store: PreviewProjectStore): void {
@@ -1423,7 +1443,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       throw new Error('Working tree is clean; nothing to commit.');
     }
     const now = new Date().toISOString();
-    const hash = simpleHash(`${trimmed}-${now}`).slice(0, 40);
+    const hash = createVirtualCommitId(`${trimmed}-${now}`);
     const hasAgentChanges = store.gitState.changedFiles.some((f) => f.origin === 'agent');
     store.gitState.commits.unshift({
       hash,
@@ -1501,7 +1521,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     const target = store.gitState.commits.find((c) => c.hash === commitHash || c.shortHash === commitHash);
     if (!target) throw new Error(`Commit not found: ${commitHash}`);
     const now = new Date().toISOString();
-    const revertHash = simpleHash(`revert-${target.hash}-${now}`).slice(0, 40);
+    const revertHash = createVirtualCommitId(`revert-${target.hash}-${now}`);
     store.gitState.commits.unshift({
       hash: revertHash,
       shortHash: revertHash.slice(0, 7),
@@ -2269,6 +2289,254 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       method: 'POST',
       body: JSON.stringify({ projectId, format }),
     });
+  }
+
+  // --- Native Unity CLI & Optional Unity Pipeline Integration (Browser Preview) ---
+
+  public async getUnityWorkspace(projectId: string): Promise<import('../../shared/unityTypes').UnityWorkspaceSnapshot> {
+    const store = this.getStore(projectId);
+    const versionFile = store.files.get('ProjectSettings/ProjectVersion.txt')?.content ?? '';
+    const manifestFile = store.files.get('Packages/manifest.json')?.content ?? '';
+    const versionMatch = versionFile.match(/m_EditorVersion:\s*([^\r\n]+)/);
+    const revMatch = versionFile.match(/m_EditorVersionWithRevision:\s*[^\r\n(]+\(([^)]+)\)/);
+    const requiredUnityVersion = versionMatch ? versionMatch[1].trim() : store.project.engineType === 'unity' ? store.project.engineVersion : null;
+    const major = requiredUnityVersion ? Number.parseInt(requiredUnityVersion.split('.')[0] ?? '0', 10) : 0;
+    const supportsPipelineByEditorVersion = !Number.isNaN(major) && major >= 6000;
+
+    let pipelinePackageInstalled = false;
+    let pipelinePackageVersion: string | null = null;
+    if (manifestFile) {
+      try {
+        const parsed = JSON.parse(manifestFile) as { dependencies?: Record<string, string> };
+        const dep = parsed.dependencies?.['com.unity.pipeline'];
+        if (typeof dep === 'string') {
+          pipelinePackageInstalled = true;
+          pipelinePackageVersion = dep;
+        }
+      } catch {
+        // Ignore malformed JSON in preview
+      }
+    }
+
+    const isUnityProject =
+      store.project.engineType === 'unity' ||
+      Boolean(versionFile) ||
+      Array.from(store.files.keys()).some((k) => k.startsWith('Assets/'));
+
+    const projectInspection: import('../../shared/unityTypes').UnityProjectInspection = {
+      isUnityProject,
+      projectRoot: store.project.rootPath,
+      accessible: true,
+      hasAssetsDir: Array.from(store.files.keys()).some((k) => k.startsWith('Assets/')),
+      hasProjectSettingsDir: Array.from(store.files.keys()).some((k) => k.startsWith('ProjectSettings/')),
+      hasProjectVersionFile: Boolean(versionFile),
+      requiredUnityVersion,
+      revisionHash: revMatch ? revMatch[1].trim() : null,
+      hasPackagesManifest: Boolean(manifestFile),
+      pipelinePackageInstalled,
+      pipelinePackageVersion,
+      supportsPipelineByEditorVersion,
+      matchingInstalledEditor: null,
+      compatibilityStatus: isUnityProject ? 'no_editors_installed' : 'not_a_unity_project',
+      compatibilitySummary: isUnityProject
+        ? `Browser Preview inspected virtual Unity project (${requiredUnityVersion ?? 'version unknown'}). Local Unity CLI and Unity Editors are only executed in the Windows 11 Electron Desktop app.`
+        : 'Active project is not detected as a Unity project.',
+      missingDependencies: ['Official Unity CLI (`unity`) — Desktop runtime required'],
+      issues: isUnityProject
+        ? ['Browser Preview cannot spawn local `unity.exe` processes. Run GameDev AI Workspace Desktop on Windows 11 for real Unity CLI detection, builds, tests, and localhost Pipeline sessions.']
+        : [],
+    };
+
+    const diagnostics: import('../../shared/unityTypes').UnityCliDiagnosticsReport = {
+      checkedAt: new Date().toISOString(),
+      runtime: 'browser-preview',
+      detected: false,
+      executablePath: null,
+      installationSource: 'none',
+      cliVersion: null,
+      experimentalNotice:
+        'Official Unity CLI is experimental and under active development by Unity. GameDev AI Workspace discovers supported commands dynamically from the installed CLI binary and enforces explicit approval before builds, installs, or Editor actions.',
+      unityHubDetected: false,
+      unityHubPath: null,
+      installedEditors: [],
+      availableReleases: [],
+      auth: {
+        status: 'unavailable',
+        summary: 'Local Unity CLI authentication can only be inspected inside the Desktop runtime.',
+        licenseStatus: 'unavailable',
+        licenseSummary: 'Local Unity license status can only be inspected inside the Desktop runtime.',
+      },
+      commandManifest: null,
+      projectInspection,
+      pipelineStatus: {
+        available: false,
+        installedInProject: pipelinePackageInstalled,
+        packageName: 'com.unity.pipeline',
+        packageVersion: pipelinePackageVersion,
+        editorVersionEligible: supportsPipelineByEditorVersion,
+        requiredEditorMinimum: '6000.0 (Unity 6.0+)',
+        runningInstances: [],
+        connectedInstance: null,
+        localhostOnlyVerified: true,
+        scriptEvalEnabled: false,
+        securityNotice:
+          'Unity Pipeline commands run with local user privileges. GameDev AI Workspace enforces localhost-only (127.0.0.1) verification, never exposes tokens to the UI, blocks `script eval` by default, and never enables Pipeline in production Player builds.',
+        availableCommands: [],
+        issues: [
+          'Official Unity CLI (`unity`) is only available in the Desktop runtime.',
+          ...(supportsPipelineByEditorVersion
+            ? []
+            : [`Unity Pipeline requires Unity 6.0+ (6000.0+); project specifies ${requiredUnityVersion ?? 'unknown'}.`]),
+        ],
+      },
+      missingDependencies: ['Official Unity CLI (`unity`) — Desktop runtime required'],
+      installGuidance: [
+        '1. Open GameDev AI Workspace Desktop on Windows 11 (or install Unity Hub 3.16+ / official standalone Unity CLI).',
+        '2. Verify `unity --version` succeeds in PowerShell or Command Prompt (do not confuse with legacy Unity Hub CLI).',
+        '3. Click "Refresh Unity Diagnostics" in Execution → Unity CLI to inspect installed Editors, modules, builds, and tests.',
+        '4. Optional: For Unity 6.0+ (6000.0+) live Editor automation, approve installing `com.unity.pipeline` with a pre-change `Packages/manifest.json` snapshot.',
+      ],
+      warnings: [
+        'Running in Browser Preview: local Unity CLI process execution is intentionally disabled rather than simulated.',
+      ],
+    };
+
+    const buildProfiles: import('../../shared/unityTypes').UnityBuildProfileInfo[] = [
+      { id: 'win64', name: 'Windows x64 (StandaloneWindows64)', target: 'StandaloneWindows64', isActive: true, requiredModuleId: 'windows-il2cpp', moduleInstalled: null },
+      { id: 'linux64', name: 'Linux x64 (StandaloneLinux64)', target: 'StandaloneLinux64', isActive: false, requiredModuleId: 'linux-il2cpp', moduleInstalled: null },
+      { id: 'webgl', name: 'WebGL', target: 'WebGL', isActive: false, requiredModuleId: 'webgl', moduleInstalled: null },
+      { id: 'android', name: 'Android', target: 'Android', isActive: false, requiredModuleId: 'android', moduleInstalled: null },
+    ];
+
+    return {
+      projectId,
+      diagnostics,
+      buildProfiles,
+      recentJobs: [],
+      activeJobId: null,
+    };
+  }
+
+  public async refreshUnityDiagnostics(projectId: string): Promise<import('../../shared/unityTypes').UnityWorkspaceSnapshot> {
+    return this.getUnityWorkspace(projectId);
+  }
+
+  public async listUnityModules(): Promise<import('../../shared/unityTypes').UnityModuleDescriptor[]> {
+    return [];
+  }
+
+  private rejectUnityExecutionInPreview(action: string): never {
+    throw new Error(
+      `Cannot execute "${action}" in Browser Preview because the local official Unity CLI (\`unity\`) is only accessible in the Electron Desktop runtime. Open this project in GameDev AI Workspace Desktop on Windows 11 to run real Unity CLI operations.`,
+    );
+  }
+
+  public async openUnityProject(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Open Unity Project');
+  }
+
+  public async createLocalUnityProject(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Create Local Unity Project');
+  }
+
+  public async installUnityEditor(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Install Unity Editor / Modules');
+  }
+
+  public async runUnityBuild(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Run Unity Build');
+  }
+
+  public async runUnityTests(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Run Unity Tests');
+  }
+
+  public async recompileUnityScripts(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Recompile Unity Scripts');
+  }
+
+  public async cancelUnityJob(): Promise<{ cancelled: boolean }> {
+    return { cancelled: false };
+  }
+
+  public async installUnityPipeline(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Install Unity Pipeline Package');
+  }
+
+  public async invokeUnityPipelineCommand(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Invoke Unity Pipeline Command');
+  }
+
+  public async proposeUnityAgentAction(input: {
+    projectId: string;
+    operationKind: import('../../shared/unityTypes').UnityOperationKind;
+    title: string;
+    rationale: string;
+    parameters: Record<string, string | number | boolean | null>;
+    affectedFiles?: string[];
+  }): Promise<import('../../shared/unityTypes').UnityAgentToolProposal> {
+    const categoryMap: Record<
+      import('../../shared/unityTypes').UnityOperationKind,
+      import('../../shared/unityTypes').UnityPermissionCategory
+    > = {
+      inspect_environment: 'read_only',
+      inspect_project: 'read_only',
+      open_project: 'editor_launch',
+      create_project: 'dependency_mutation',
+      install_editor: 'editor_install',
+      install_modules: 'editor_install',
+      build_player: 'build_run',
+      run_tests: 'test_run',
+      recompile_scripts: 'test_run',
+      install_pipeline: 'pipeline_install',
+      invoke_pipeline_command: 'pipeline_command',
+      pipeline_script_eval: 'editor_code_execution',
+    };
+    const permissionCategory = categoryMap[input.operationKind];
+    const paramStr = Object.entries(input.parameters)
+      .filter(([, v]) => v !== null && v !== '')
+      .map(([k, v]) => `--${k} ${String(v)}`)
+      .join(' ');
+    const warnings: string[] = [];
+    if (input.operationKind === 'pipeline_script_eval') {
+      warnings.push('HIGH PRIVILEGE: Arbitrary C# execution (`unity command script eval`) is blocked by default.');
+    }
+    if (input.operationKind === 'install_pipeline') {
+      warnings.push('Requires Unity 6.0+ (6000.0+); captures a pre-change snapshot of Packages/manifest.json before modifying dependencies.');
+    }
+    if (input.operationKind === 'build_player') {
+      warnings.push('Checks output path collisions before building; overwriting existing output requires explicit confirmation.');
+    }
+    return {
+      id: `unity_prop_${Math.random().toString(36).slice(2, 10)}`,
+      projectId: input.projectId,
+      operationKind: input.operationKind,
+      permissionCategory,
+      title: input.title,
+      rationale: input.rationale,
+      parameters: input.parameters,
+      commandPreview: `unity ${input.operationKind.replace(/_/g, ' ')} ${paramStr}`.trim(),
+      requiresApproval: permissionCategory !== 'read_only',
+      mutatesProjectFiles:
+        input.operationKind === 'install_pipeline' ||
+        input.operationKind === 'create_project' ||
+        input.operationKind === 'invoke_pipeline_command' ||
+        input.operationKind === 'pipeline_script_eval',
+      affectedFiles: input.affectedFiles ?? [],
+      rollbackCapability:
+        input.operationKind === 'install_pipeline'
+          ? 'file_snapshot'
+          : permissionCategory === 'read_only' || input.operationKind === 'run_tests'
+            ? 'read_only'
+            : 'external_no_auto_rollback',
+      rollbackNotice:
+        input.operationKind === 'install_pipeline'
+          ? 'Pre-change snapshot of Packages/manifest.json is captured prior to installation.'
+          : permissionCategory === 'read_only' || input.operationKind === 'run_tests'
+            ? 'Does not modify project source files.'
+            : 'External Unity CLI / Editor operation cannot be automatically rolled back by single-file workspace snapshots.',
+      warnings,
+    };
   }
 
   private resolveProjectIdForTask(taskId: string): string | null {

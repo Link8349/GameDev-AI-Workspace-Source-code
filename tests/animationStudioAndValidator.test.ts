@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { WorkspaceDatabase } from '../backend/database/sqliteDatabase';
+import { APP_VERSION_TAG } from '../shared/workspaceCapabilities';
 import { TeamCollaborationService } from '../backend/team/teamService';
 import {
   DEFAULT_ART_BIBLE_RULES,
@@ -923,11 +924,11 @@ test('Migration 008 upgrades a Phase 3 (001-007) database backward-compatibly wi
   }
 });
 
-test('User Guide v1.8.0-phase6 accurately documents Chapters G, I, J, K, L, Tutorials 7-10 & 12, 2D Skeletal & 3D Character Active, and marks VFX as Planned / Not yet implemented', () => {
+test(`User Guide ${APP_VERSION_TAG} accurately documents Chapters G, I, J, K, L, Tutorials 7-10 & 12, 2D Skeletal & 3D Character Active, and marks VFX as Planned / Not yet implemented`, () => {
   const guidePath = path.resolve(process.cwd(), 'docs', 'USER_GUIDE.md');
   const content = fs.readFileSync(guidePath, 'utf8');
 
-  assert.match(content, /v1\.8\.0-phase6/i);
+  assert.ok(content.includes(APP_VERSION_TAG), `Expected docs/USER_GUIDE.md to include ${APP_VERSION_TAG}`);
   assert.match(content, /## Chapter G — Animation Art Studio/);
   assert.match(content, /## Chapter I — Visual Consistency Validator/);
   assert.match(content, /## Chapter J — Complete Asset Lineage and Version History/);

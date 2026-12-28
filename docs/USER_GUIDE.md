@@ -1,13 +1,13 @@
 # GameDev AI Workspace — Operational User Guide
 
-**Documentation Version:** `v1.8.0-phase6`  
-**Target Release Scope:** Global Phase 6 (Animation Art Studio with 2D Frame-by-Frame, Module B: 2D Skeletal Animation, and Module C: 3D Character Animation Active — Deterministic Humanoid & Generic 3D Skeletons, Text-to-Motion Presets, Interactive 3D Forward-Kinematics Orbit Viewport, Immutable 3D Keyframe & Root-Motion Revisions, Explicit Retargeting Compatibility Checks, 7 `char3d_*` Validator Checks, Unity 3D Humanoid/Generic `.anim` + Avatar Setup JSON Importer with Zero Fabricated `.fbx`, Complete Asset Lineage Manifest `1.2.0-phase6`, Project Art Direction System, Hybrid Native Gemini + Orca Execution Architecture, Deterministic Execution Framework, Safe Git Worktrees, Team Collaboration, and Operational User Guide)
+**Documentation Version:** `v1.2.0`  
+**Target Release Scope:** v1.2.0 (Native Unity CLI & Optional Unity Pipeline Integration; Complete Beginner Operational User Guide; Animation Art Studio with 2D Frame-by-Frame, Module B: 2D Skeletal Animation, and Module C: 3D Character Animation Active; Token Benchmark & Context Engineering Lab; Project Art Direction System; Hybrid Native Gemini + Orca Execution Architecture; Deterministic Execution Framework; Safe Git Worktrees; and Team Collaboration)
 
 > **Truthfulness Policy:** This guide documents ONLY features that exist and operate in the current codebase. Every capability is explicitly labeled using one of four statuses:
 > - **Available** — Implemented and functional in the current release.
 > - **Available with limitations** — Functional, with explicit runtime or environment caveats noted below.
-> - **Requires external configuration or credentials** — Requires user-installed external tools (such as `@google/gemini-cli`, Orca CLI, or local Git remotes) or server-side API credentials (`GEMINI_API_KEY`) not bundled with the app.
-> - **Planned / Not yet implemented** — Scheduled for future approved implementation phases (Global Phase 7); NOT functional yet.
+> - **Requires external configuration or credentials** — Requires user-installed external tools (such as `@google/gemini-cli`, standalone `unity` CLI, Unity Editor, Orca CLI, or local Git remotes) or server-side API credentials (`GEMINI_API_KEY`) not bundled with the app.
+> - **Planned / Not yet implemented** — Scheduled for future approved implementation phases (Global Phase 7 or deferred releases); NOT functional yet.
 
 ---
 
@@ -26,7 +26,10 @@
 11. [Chapter J — Complete Asset Lineage and Version History](#chapter-j--complete-asset-lineage-and-version-history)
 12. [Chapter K — Unity Integration](#chapter-k--unity-integration)
 13. [Chapter L — Cloud Providers, Costs, and Security](#chapter-l--cloud-providers-costs-and-security)
-14. [Practical Tutorials and End-to-End Workflows (Tutorials 1–12)](#practical-tutorials-and-end-to-end-workflows)
+14. [Chapter M — Token Benchmark & Context Engineering Lab](#chapter-m--token-benchmark--context-engineering-lab)
+15. [Chapter N — Native Unity CLI & Optional Unity Pipeline](#chapter-n--native-unity-cli--optional-unity-pipeline)
+16. [Chapter O — Help, Settings, Modals, Utilities & Status Indicators](#chapter-o--help-settings-modals-utilities--status-indicators)
+17. [Practical Tutorials and End-to-End Workflows (Tutorials 1–14)](#practical-tutorials-and-end-to-end-workflows)
    - [Tutorial 1: Connecting a New Unity Project and Asking the Agent to Analyze It](#tutorial-1-connecting-a-new-unity-project-and-asking-the-agent-to-analyze-it)
    - [Tutorial 2: Asking the Agent to Implement a Gameplay Feature with Approval and Verification](#tutorial-2-asking-the-agent-to-implement-a-gameplay-feature-with-approval-and-verification)
    - [Tutorial 3: Reviewing an Execution Plan and Safely Approving File Modifications](#tutorial-3-reviewing-an-execution-plan-and-safely-approving-file-modifications)
@@ -39,6 +42,10 @@
    - [Tutorial 10: Tracking an Asset from Original Generation Through Processing, Approval, and Unity Import](#tutorial-10-tracking-an-asset-from-original-generation-through-processing-approval-and-unity-import)
    - [Tutorial 11: Reusing an Existing Recipe for a New Asset](#tutorial-11-reusing-an-existing-recipe-for-a-new-asset)
    - [Tutorial 12: Replaying a Previous Processing Workflow Without Repeating Cloud Generation](#tutorial-12-replaying-a-previous-processing-workflow-without-repeating-cloud-generation)
+   - [Tutorial 13: Checking Unity CLI Diagnostics, Running Edit Mode Tests, and Safely Building a Unity Project](#tutorial-13-checking-unity-cli-diagnostics-running-edit-mode-tests-and-safely-building-a-unity-project)
+   - [Tutorial 14: Complete Beginner Quickstart — First Launch to Safe Code Edit and Snapshot Recovery](#tutorial-14-complete-beginner-quickstart--first-launch-to-safe-code-edit-and-snapshot-recovery)
+18. [Plain-English Beginner Glossary](#plain-english-beginner-glossary)
+19. [Beginner Troubleshooting & Safe Recovery Playbook](#beginner-troubleshooting--safe-recovery-playbook)
 
 ---
 
@@ -69,6 +76,10 @@
 | Unity Asset Importer — 3D Character Animation (Chapter K) | **Available with limitations** | Exports `_Skeleton3D.json`, `_MotionClip3D.json`, `_Motion3D.anim` Unity YAML 3D bone curves (`localEulerAnglesRaw.x/y/z`, `m_LocalPosition`), `_Unity3DAvatarSetup.json` (Humanoid `animationType=3` / Generic `animationType=2`, `humanDescription` bone map, root motion settings, explicit FBX non-fabrication disclosure), and optional `_preview_turntable.png`; runs 4 post-import disk checks verifying zero `.fbx` files were fabricated, with human approval, overwrite protection, pre-import backups, and selective rollback. |
 | Unity Asset Importer — VFX & Environment (Chapter K) | **Planned / Not yet implemented** | Scheduled for Global Phase 7. |
 | Cloud Generation Providers, Cost Controls & Budgets (Chapter L) | **Available with limitations** *(Requires external configuration or credentials)* | Provider registry with `gemini_cloud_image` (`GEMINI_API_KEY` server-side only; raster visual only, `supportsStructuredSkeletalRig: false`, `supportsStructured3DMotion: false`), `local_skeletal_2d_authoring`, `local_motion_3d_authoring` ($0 cloud cost, `supportsStructured3DMotion: true`, `supportsReferenceVideoToMotion: false`, `supportsNativeFbxExport: false`), `local_test_fixture_2d`, `local_test_fixture_3d` (non-production fixtures), `planned_3d_motion_cloud` (`BLOCKED_BY_MISSING_CREDENTIALS`), per-job/project/user budget limits (`COST_LIMIT_REACHED`), idempotency deduplication, and local vs remote cancellation tracking. |
+| Token Benchmark & Context Engineering Lab (Chapter M) | **Available with limitations** | Runs reproducible Benchmark Suites (A–H; Suite D Blender is explicitly Deferred), compares context-engineering strategies in the Context Engineering Lab, enforces token Governance & Budgets, exports JSON/Markdown reports, and distinguishes `Provider-Reported`, `Locally Estimated`, and `Workflow Proxy` provenance without fabricating provider metrics. |
+| Native Unity CLI & Optional Unity Pipeline Integration (Chapter N) | **Available with limitations** *(Requires external configuration or credentials)* | Official standalone `unity` CLI detection (`--version`, dynamic `--help`), installed Editor & `ProjectVersion.txt` compatibility, local-only project creation (`--no-cloud`), collision-checked Builds, Edit/Play Mode NUnit Test Runner (never marks incomplete/crashed runs passed), Optional Unity Pipeline (`com.unity.pipeline`, Unity 6.0+ / `6000.0+`, `127.0.0.1` localhost-only, pre-change `Packages/manifest.json` snapshot, `script eval` blocked by default), and Gemini Agent Unity proposal cards. Requires user-installed `unity` CLI & Unity Editor on Windows 11 Desktop; Browser Preview honestly reports `Not Detected`. |
+| Help, Settings, Modals, Utilities & Status Indicators (Chapter O) | **Available** | Beginner-friendly searchable manual (`v1.2.0`), category filters, Glossary, Troubleshooting Playbook, Contextual Help tooltips, Destructive Action confirmation modals (Cancel focused by default), Markdown export, and Print/PDF. |
+| Production Desktop Auto-Updater | **Planned / Not yet implemented** | Deferred pending Authenticode code-signing credentials and separate release approval. |
 
 ---
 
@@ -293,26 +304,6 @@ In **Art Direction → Compiler & Contracts**, compile a deterministic, versione
 
 ---
 
-## Chapter H — Asset Production Recipes (Basic Version)
-
-**Status:** Available
-
-Open **Art Direction → Recipes** to create repeatable, versioned production recipes that define **HOW** a category of asset is produced (separate from the Art Bible's **HOW THE PROJECT SHOULD LOOK** and the Contract's **HOW THIS SPECIFIC ASSET MUST BE PRODUCED**).
-
-### H.1 Creating & Versioning a Recipe
-1. Open **Top Bar → Art Direction → Recipes**.
-2. Enter a Recipe Name (e.g., `2D Character Walk Cycle — 8 Frames`), Asset Category, Asset Type, linked Production Profile, supported provider specs, required capabilities, required reference roles, prompt/negative prompt templates, generation settings (frame count, FPS, resolution, loop), processing pipeline steps, validation criteria, and Unity export/import notes.
-3. Click **Save Recipe** to create `v1`. Editing an existing Recipe and saving increments its version (`v2`, `v3`, ...) while preserving compatibility metadata.
-
-### H.2 Reusing a Recipe Safely
-- In **Art Direction → Compiler & Contracts**, pick any saved Recipe from the **Production Recipe** dropdown (or click **Use in Compiler** on a Recipe card).
-- The compiler loads the Recipe's settings, templates, and pipeline steps alongside the current approved Art Bible version.
-- **Mandatory Safety Rules:**
-  - Reusing a Recipe always compiles a **new** Asset Production Contract in `awaiting_approval` (or `blocked`) state requiring fresh explicit human approval (and cost verification once cloud providers are configured in Phase 4+).
-  - Updating a Recipe to a newer version **never** silently modifies previously approved Asset Production Contracts or assets; earlier contracts remain immutably pinned to the exact `recipeVersion` used when they were compiled.
-
----
-
 ## Chapter G — Animation Art Studio
 
 **Status:** Available with limitations (2D Frame-by-Frame, 2D Skeletal, and 3D Character Animation active; VFX & Environment is **Planned / Not yet implemented**)
@@ -356,6 +347,26 @@ When inspecting a `3d_character` revision in **Animation Studio → Review & Tim
 2. **3D Bone Hierarchy & Unity Humanoid Mapping Table**: Displays every bone (`boneId`, parent bone, Unity Humanoid slot, bone length in meters, and bind-pose local offset). Click any bone in the viewport or table to focus it in the keyframe editor.
 3. **Immutable 3D Keyframe & Root-Motion Revision Editor**: Adjust `FPS`, `Loop Enabled`, `Root Motion Mode` (`in_place`, `apply_root_motion`, `bake_into_pose`), target bone `timeSec`, Euler rotation `(rotX, rotY, rotZ)`, optional root translation `(posX, posY, posZ)`, and `easing`, then click **Save Immutable 3D Revision**. Creates a brand-new immutable revision (`rev 2`, `rev 3`, ...), updates the orthographic turntable preview PNG, re-runs all 7 `char3d_*` validator checks, and preserves Revision 1 intact.
 4. **Explicit 3D Motion Retargeting Compatibility Check**: Never assumes arbitrary generated 3D motion fits every skeleton. Choose a target rig (`Unity Humanoid` or `Unity Generic Quadruped`), enter a Retargeting Note, and click **Run Explicit Retargeting Check**. The backend evaluates required bone mappings and hierarchy paths explicitly, creating a new revision with a persisted `retargetingReport` (compatible vs incompatible, mapped/unmapped bones, and explicit warnings) and re-running validation.
+
+---
+
+## Chapter H — Asset Production Recipes (Basic Version)
+
+**Status:** Available
+
+Open **Art Direction → Recipes** to create repeatable, versioned production recipes that define **HOW** a category of asset is produced (separate from the Art Bible's **HOW THE PROJECT SHOULD LOOK** and the Contract's **HOW THIS SPECIFIC ASSET MUST BE PRODUCED**).
+
+### H.1 Creating & Versioning a Recipe
+1. Open **Top Bar → Art Direction → Recipes**.
+2. Enter a Recipe Name (e.g., `2D Character Walk Cycle — 8 Frames`), Asset Category, Asset Type, linked Production Profile, supported provider specs, required capabilities, required reference roles, prompt/negative prompt templates, generation settings (frame count, FPS, resolution, loop), processing pipeline steps, validation criteria, and Unity export/import notes.
+3. Click **Save Recipe** to create `v1`. Editing an existing Recipe and saving increments its version (`v2`, `v3`, ...) while preserving compatibility metadata.
+
+### H.2 Reusing a Recipe Safely
+- In **Art Direction → Compiler & Contracts**, pick any saved Recipe from the **Production Recipe** dropdown (or click **Use in Compiler** on a Recipe card).
+- The compiler loads the Recipe's settings, templates, and pipeline steps alongside the current approved Art Bible version.
+- **Mandatory Safety Rules:**
+  - Reusing a Recipe always compiles a **new** Asset Production Contract in `awaiting_approval` (or `blocked`) state requiring fresh explicit human approval (and cost verification once cloud providers are configured).
+  - Updating a Recipe to a newer version **never** silently modifies previously approved Asset Production Contracts or assets; earlier contracts remain immutably pinned to the exact `recipeVersion` used when they were compiled.
 
 ---
 
@@ -436,9 +447,107 @@ Open **Animation Studio → Providers & Budgets** to inspect provider status and
 
 ---
 
+## Chapter M — Token Benchmark & Context Engineering Lab
+
+**Status:** Available with limitations
+
+Open **Top Bar → Token Benchmark** to measure, compare, and govern context-window consumption across game-development workflows using honest telemetry provenance.
+
+### M.1 Three Workspace Views
+1. **Benchmark Suite**: Runs reproducible Suites A–H covering Unity C# gameplay, Unreal C++ systems, Art Direction, Animation Studio, Team Knowledge, and multi-file refactoring. Suite D (Blender) is explicitly marked **Deferred** until a real Blender adapter exists.
+2. **Context Engineering Lab**: Evaluates context-shaping strategies (targeted file slices, pinned knowledge budgets, diff-only context, and summary compression), compares Baseline vs Optimized token deltas, and exports JSON or Markdown reports.
+3. **Governance & Budgets**: Configures warning and hard-cap token limits per task and per project, inspects historical compliance runs, and flags budget breaches before uncontrolled context growth occurs.
+
+### M.2 Telemetry Provenance Classifications
+Every recorded token measurement explicitly declares its provenance:
+- **Provider-Reported**: Exact token usage returned directly by an authenticated provider/CLI response.
+- **Locally Estimated**: Deterministic local token count computed from exact prompt and attached-file payloads when live provider telemetry is unavailable (such as offline desktop runs or Browser Preview).
+- **Workflow Proxy**: Deterministic artifact/step measurement used when provider billing telemetry does not apply.
+
+> **Interpretation Warning:** Never compare `Locally Estimated` or `Workflow Proxy` baselines as though they were billed provider invoices. Export JSON or Markdown snapshots from the toolbar to track repeatable savings across changes.
+
+---
+
+## Chapter N — Native Unity CLI & Optional Unity Pipeline
+
+**Status:** Available with limitations *(Requires external configuration or credentials — standalone `unity` CLI & Unity Editor on Windows 11 Desktop)*
+
+Open **Top Bar → Execution → Unity CLI** (or use the **Unity Context Bar** in **Top Bar → Gemini Agent**) to inspect your Unity environment, validate project compatibility, run builds and Edit/Play Mode NUnit tests, and optionally control a running Unity 6.0+ Editor via `com.unity.pipeline`.
+
+### N.1 What Is Unity CLI? (Unity CLI vs Unity Hub vs Unity Editor)
+- **Unity Editor**: The full visual game engine window where you edit scenes and press Play.
+- **Unity Hub**: The launcher app used to install Editor versions, platform build modules, and manage Unity licenses.
+- **Official Standalone Unity CLI (`unity` — Experimental)**: Unity's official modern CLI used by GameDev AI Workspace for structured diagnostics, local project management, builds, tests, and optional Pipeline Editor commands.
+- **Legacy Unity Hub CLI**: A separate, deprecated interface. GameDev AI Workspace does **not** build new workflows around the legacy Hub CLI.
+
+> **Experimental Capability Notice:** Because Unity's official standalone `unity` CLI is experimental, GameDev AI Workspace inspects `unity --version` and queries `unity --help` dynamically at runtime so it only invokes commands actually supported by your installed CLI version.
+
+### N.2 Before You Start (Installing & Verifying on Windows 11)
+GameDev AI Workspace never installs or updates Unity CLI automatically. Install the official standalone `unity` CLI on Windows 11 and confirm in PowerShell:
+```bash
+unity --version
+unity --help
+unity editor list --format json
+```
+- If `unity` is installed outside your default `PATH`, set `GAMEDEV_UNITY_CLI_BIN` to the full executable path (`unity.exe`).
+- In **Browser Preview**, Unity CLI is honestly reported as **Not Detected** because web browsers cannot run local Windows executables (virtual `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json` files are still inspected).
+- Authentication and licensing are shown as **safe summaries only** — tokens, passwords, and license serials are never displayed or logged.
+
+### N.3 Step-by-Step: Diagnostics, Local Projects, Builds & NUnit Tests
+1. **Diagnostics**: Open **Top Bar → Execution → Unity CLI** and click **Refresh Diagnostics**. Review CLI detection, version, resolved executable path, Unity Hub status, installed Editors & modules, `ProjectSettings/ProjectVersion.txt` compatibility, and safe Auth/License summaries.
+2. **Safe Editor Opening**: Never silently upgrades a project to a mismatched Editor version. Verify the green `Compatible` badge before clicking **Open in Matching Editor**.
+3. **Local-Only Project Creation (`--no-cloud`)**: New projects default to `--no-cloud` so no Unity Cloud project is created, linked, or uploaded unless you explicitly opt in:
+   ```bash
+   unity project create --path C:\Dev\MyGame --no-cloud
+   ```
+4. **Collision-Checked Builds**: Pick a Build Target (e.g., `StandaloneWindows64`), enter an explicit Output Path inside your workspace, check for missing target modules, inspect the command preview, explicitly confirm overwrite if existing build output files would be replaced, and click **Run Build**. C# compiler errors (`Assets/...(line,col): error CS...`) are separated from warnings with full raw logs preserved.
+5. **Edit Mode & Play Mode Tests**: Choose **Edit Mode** (fast logic tests) or **Play Mode** (runtime scene tests) and click **Run Tests**. NUnit XML/JSON results display exact Passed / Failed / Skipped / Inconclusive counts, stack traces, and source paths. **If Unity crashes, times out, or is cancelled before finishing NUnit execution, the run is marked Failed/Incomplete — never Passed.**
+
+### N.4 Optional Unity Pipeline (`com.unity.pipeline`) — Unity 6.0+ Only
+Unity Pipeline (`com.unity.pipeline`) is an **optional** advanced package for sending structured commands to a compatible **running Unity 6.0+ (`6000.0+`) Editor**. Basic Unity CLI diagnostics, builds, and batch tests work without it.
+- **No Automatic Installation**: Clicking **Install Unity Pipeline** checks Unity 6.0+ compatibility, explains that `Packages/manifest.json` will be modified, automatically captures a **pre-change Recovery Snapshot** of `Packages/manifest.json`, requires explicit human approval, and records the install in Activity Log.
+- **Localhost-Only Security (`127.0.0.1`)**: Pipeline commands execute with your OS user permissions. GameDev AI Workspace restricts Pipeline connections strictly to `127.0.0.1` / `localhost`, blocks LAN/external exposure, never reads or logs Pipeline authentication tokens, and never exposes tokens to the UI renderer.
+- **Production Build Rule**: Never enable the Pipeline runtime server in production Player builds.
+- **`unity command script eval` Blocked by Default**: Arbitrary C# script evaluation is disabled by default for Gemini Agent; prefer structured commands discovered via `unity command list --format json`.
+
+### N.5 Gemini Agent Unity Proposals
+When a Unity project is active in **Top Bar → Gemini Agent**, the **Unity Context Bar** displays Unity version, CLI status, and Pipeline status. Open **Propose Unity Action** to stage a structured proposal card (Diagnostics, Edit/Play Tests, Build, Recompile, Pipeline Command) showing its Permission Category, exact argument preview, rollback disclosure, and explicit human **Approve & Execute** / **Reject** buttons. Agents cannot self-approve Unity operations.
+
+### N.6 Process Safety & Rollback Honesty
+- All Unity CLI commands run with `shell: false`, validated executable paths, structured argument arrays, command allowlisting, shell metacharacter rejection, project-path boundary enforcement, secret redaction, timeout/cancellation, and child-process cleanup.
+- File changes such as `Packages/manifest.json` are backed by pre-change snapshots in **Bottom Panel → Recovery**. External Editor/module installations and external build artifacts cannot be automatically rolled back by file snapshots; this limitation is always disclosed before approval.
+
+---
+
+## Chapter O — Help, Settings, Modals, Utilities & Status Indicators
+
+**Status:** Available
+
+### O.1 Help & Documentation Controls
+- **Search Bar**: Filters all Chapters (A–O), Tutorials (1–14), Glossary entries, and Troubleshooting tips live.
+- **Category Filter Tabs & Quick-Jump Buttons**: Jump directly to **5-Min Quickstart**, **Unity CLI Guide (Chapter N)**, **Glossary**, or **Troubleshooting**.
+- **Contextual Help (`?`) Buttons**: Inline popovers across Execution, Unity CLI, Art Direction, and Animation Studio with direct links into the matching chapter.
+- **Export `.md` & Print / PDF**: Export the complete `v1.2.0` manual to Markdown or save as PDF.
+
+### O.2 Modals & Dialogs Reference
+1. **Register Local Game Project** (`Top Bar → Register Project`): Registers a local disk folder (Desktop) or virtual sample project (Browser Preview) with Unity, Unreal, or Custom engine selection.
+2. **Text Prompt Modal**: Creates files, folders, renames, or Git branches; `Escape` cancels safely.
+3. **Confirm File Deletion Modal**: Requires confirmation before deleting any file from Explorer and records the deletion in Activity Log.
+4. **Confirm Destructive Action Modal**: Protects Snapshot Restore, Task Rollback, and Git Safe Revert. **Cancel is focused by default**, `Escape` or outside click cancels safely, affected files and warnings are displayed, and a single-execution lock blocks accidental double-clicks.
+5. **Desktop Runtime & Windows 11 Download Modal** (`Top Bar → Desktop/Preview`): Displays current runtime, automatic SQLite schema upgrade coverage (`Migrations 001–012, 12 migrations`), and Windows 11 package download in Browser Preview.
+
+### O.3 Status Badges, Shortcuts & Language Support
+- **Top Bar Counters**: Blue `(N)` on `Execution` = active tasks; Amber `(N)` on `Approvals` = pending operations; Amber `(N)` on `Team` = conflict alerts.
+- **Approval Badges**: `pending`, `applied`, `rejected`, `restored` (single-file snapshot restored), and `reverted` (undone via task rollback).
+- **Right Inspector SHA-256 Digest**: Genuine 64-character cryptographic hash computed with Node crypto on Desktop and Web Crypto API in Browser Preview.
+- **Keyboard Shortcuts**: `Ctrl+S` / `Cmd+S` saves the active Monaco editor file with SHA-256 conflict checks; `Escape` closes modals/menus safely.
+- **Persian / RTL & Mixed Language**: Automatically aligns RTL paragraphs while isolating file paths, code, and commands left-to-right.
+
+---
+
 ## Practical Tutorials and End-to-End Workflows
 
-> **Note:** Tutorials 1–12 cover all verified workflows implemented through Global Phase 6 (2D Frame-by-Frame, 2D Skeletal, and 3D Character Animation Studio, Visual Consistency Validator, Asset Lineage, Unity Export & Selective Rollback, and Local Operation Replay). VFX & Environment Animation remains **Planned / Not yet implemented** for Global Phase 7.
+> **Note:** Tutorials 1–14 cover all verified workflows implemented through v1.2.0 (Project Setup, Deterministic Execution, Approvals, Recovery, Team Collaboration, Art Direction, 2D/Skeletal/3D Animation Studio, Unity Export, Asset Lineage, Recipes, Local Operation Replay, Native Unity CLI & Pipeline, and the 5-Minute Beginner Quickstart). VFX & Environment Animation remains **Planned / Not yet implemented** for Global Phase 7.
 
 ### Tutorial 1: Connecting a New Unity Project and Asking the Agent to Analyze It
 
@@ -619,41 +728,6 @@ Open **Animation Studio → Providers & Budgets** to inspect provider status and
 
 ---
 
-### Tutorial 11: Reusing an Existing Recipe for a New Asset
-
-**Prerequisites**
-- An approved Project Art Bible (`v1` or newer) exists (see Tutorial 6).
-- At least one **Production Profile** (e.g., `2D Animation Production`) and one approved **Reference Asset** exist.
-- Active team member role is `Owner`, `Lead`, or `Developer`.
-
-**Exact Navigation Steps**
-1. Open **Top Bar → Art Direction → Recipes**.
-2. Create a reusable Recipe (e.g., Name `2D Character Walk Cycle — 8 Frames`, Category `2D Animation Production`, Asset Type `2d_frame_by_frame`, Linked Profile `2D Animation Production`, Required Roles `character_identity`, Frame Count `8`, FPS `12`, Loop enabled, Prompt Template `{{character_name}} {{action}} cycle preserving silhouette and palette`) and click **Save Recipe**. Verify `v1` is saved.
-3. Click **Use in Compiler** on the Recipe card (or switch to **Compiler & Contracts** and select the Recipe in the **Production Recipe** dropdown).
-4. Enter a new Asset Name (e.g., `WardenKael_Walk_v1`), select Character `Warden Kael`, select Target Provider Spec `Standard 2D Cloud Image/Sprite Spec (Unconfigured)`, confirm the target directory (`Assets/Art/Animations/WardenKael`), and click **Compile Production Contract**.
-5. Inspect the compiled instruction package: verify it lists the exact `Art Bible Version`, `Recipe Version`, `Mandatory Constraints`, `Reference IDs & SHA-256 Hashes`, `Prompt Instructions`, and `Cost Estimate: unavailable (UNCONFIGURED_CLOUD_SPEC)`.
-6. Click **Approve Contract** to record explicit human approval for this specific contract.
-7. Return to **Recipes**, edit the Recipe (e.g., change FPS to `15`) and click **Save Recipe** to create `v2`. Compile a second asset (`WardenKael_Run_v1`) reusing Recipe `v2`.
-
-**Expected Results**
-- `WardenKael_Walk_v1` remains immutably bound to `recipeVersion: 1` and keeps its approved record untouched.
-- `WardenKael_Run_v1` is compiled with `recipeVersion: 2` and starts in `awaiting_approval` — reusing a Recipe never auto-approves a new asset or transfers approval from an earlier contract.
-
-**Important Warnings & Approval Points**
-- If you select a target provider spec that lacks a mandatory Art Bible capability (for example, `Basic Prompt-Only Cloud Spec` when `transparent_background` is mandatory), the compiler sets the contract to `blocked` and refuses standard approval unless an explicit human **Authorized Alternative** note is recorded.
-- No live paid cloud generation request is dispatched in Phase 3; provider specs are marked `UNCONFIGURED_CLOUD_SPEC` until Global Phase 4+.
-
-**Common Mistakes & Resolutions**
-- *Contract blocked after selecting a basic provider spec*: Switch to a provider spec that declares the required mandatory capabilities, or record an explicit authorized alternative if intentionally proceeding with a fallback workflow.
-- *Attempted to override a mandatory Art Bible rule in a profile or contract*: Mandatory rules cannot be overridden; revise and approve a new Art Bible version if the project-wide rule genuinely changed.
-
-**Success Checklist**
-- [ ] Recipe saved (`v1`) and reused to compile a new Asset Production Contract.
-- [ ] Compiled contract verified to include Art Bible rules, mandatory constraints, and reference SHA-256 hashes.
-- [ ] Updating the Recipe to `v2` preserved the earlier contract's `v1` record unchanged and required fresh approval for the new contract.
-
----
-
 ### Tutorial 7: Generating a Consistent 2D Character Animation Using the Art Direction System
 
 **Prerequisites**
@@ -665,7 +739,7 @@ Open **Animation Studio → Providers & Budgets** to inspect provider status and
 1. Click **Animation Studio** in the **Top Bar** and stay on **Dashboard**.
 2. Under **Create Animation Project**, enter a name (e.g., `Hero 2D Locomotion`), set Unity Target Directory `Assets/Art/Animations/Hero`, and click **Create Animation Project**.
 3. Switch to **Create & Jobs**. Select your Animation Project and your **Approved Art Direction Contract**.
-4. Confirm Animation Category is `2D Frame-by-Frame (Available with limitations)` or `2D Skeletal Animation (Available with limitations)` (note that 3D Character and VFX & Environment are disabled as `Planned / Not yet implemented`).
+4. Confirm Animation Category is `2D Frame-by-Frame (Available with limitations)`, `2D Skeletal Animation (Available with limitations)`, or `3D Character Animation (Available with limitations)` (note that `VFX & Environment` remains disabled as `Planned / Not yet implemented`).
 5. Choose Preset `WALK`, set Frames `6`, FPS `12`, Width/Height `64x64`, Loop enabled, Per-Job Cost Limit `$1.00`, select your provider, and click **Stage Animation Task**.
 6. In the **Generation Job Queue**, inspect the staged job (`AWAITING_APPROVAL`), check its cost estimate and provider badge, and click **Approve & Execute**.
 
@@ -773,6 +847,41 @@ Open **Animation Studio → Providers & Budgets** to inspect provider status and
 
 ---
 
+### Tutorial 11: Reusing an Existing Recipe for a New Asset
+
+**Prerequisites**
+- An approved Project Art Bible (`v1` or newer) exists (see Tutorial 6).
+- At least one **Production Profile** (e.g., `2D Animation Production`) and one approved **Reference Asset** exist.
+- Active team member role is `Owner`, `Lead`, or `Developer`.
+
+**Exact Navigation Steps**
+1. Open **Top Bar → Art Direction → Recipes**.
+2. Create a reusable Recipe (e.g., Name `2D Character Walk Cycle — 8 Frames`, Category `2D Animation Production`, Asset Type `2d_frame_by_frame`, Linked Profile `2D Animation Production`, Required Roles `character_identity`, Frame Count `8`, FPS `12`, Loop enabled, Prompt Template `{{character_name}} {{action}} cycle preserving silhouette and palette`) and click **Save Recipe**. Verify `v1` is saved.
+3. Click **Use in Compiler** on the Recipe card (or switch to **Compiler & Contracts** and select the Recipe in the **Production Recipe** dropdown).
+4. Enter a new Asset Name (e.g., `WardenKael_Walk_v1`), select Character `Warden Kael`, select Target Provider Spec `Standard 2D Cloud Image/Sprite Spec (Unconfigured)`, confirm the target directory (`Assets/Art/Animations/WardenKael`), and click **Compile Production Contract**.
+5. Inspect the compiled instruction package: verify it lists the exact `Art Bible Version`, `Recipe Version`, `Mandatory Constraints`, `Reference IDs & SHA-256 Hashes`, `Prompt Instructions`, and `Cost Estimate: unavailable (UNCONFIGURED_CLOUD_SPEC)`.
+6. Click **Approve Contract** to record explicit human approval for this specific contract.
+7. Return to **Recipes**, edit the Recipe (e.g., change FPS to `15`) and click **Save Recipe** to create `v2`. Compile a second asset (`WardenKael_Run_v1`) reusing Recipe `v2`.
+
+**Expected Results**
+- `WardenKael_Walk_v1` remains immutably bound to `recipeVersion: 1` and keeps its approved record untouched.
+- `WardenKael_Run_v1` is compiled with `recipeVersion: 2` and starts in `awaiting_approval` — reusing a Recipe never auto-approves a new asset or transfers approval from an earlier contract.
+
+**Important Warnings & Approval Points**
+- If you select a target provider spec that lacks a mandatory Art Bible capability (for example, `Basic Prompt-Only Cloud Spec` when `transparent_background` is mandatory), the compiler sets the contract to `blocked` and refuses standard approval unless an explicit human **Authorized Alternative** note is recorded.
+- Paid cloud generation requires configured provider credentials and explicit human job approval.
+
+**Common Mistakes & Resolutions**
+- *Contract blocked after selecting a basic provider spec*: Switch to a provider spec that declares the required mandatory capabilities, or record an explicit authorized alternative if intentionally proceeding with a fallback workflow.
+- *Attempted to override a mandatory Art Bible rule in a profile or contract*: Mandatory rules cannot be overridden; revise and approve a new Art Bible version if the project-wide rule genuinely changed.
+
+**Success Checklist**
+- [ ] Recipe saved (`v1`) and reused to compile a new Asset Production Contract.
+- [ ] Compiled contract verified to include Art Bible rules, mandatory constraints, and reference SHA-256 hashes.
+- [ ] Updating the Recipe to `v2` preserved the earlier contract's `v1` record unchanged and required fresh approval for the new contract.
+
+---
+
 ### Tutorial 12: Replaying a Previous Processing Workflow Without Repeating Cloud Generation
 
 **Prerequisites**
@@ -799,3 +908,87 @@ Open **Animation Studio → Providers & Budgets** to inspect provider status and
 - [ ] New revision produced locally with updated dimensions/FPS.
 - [ ] `replayedFromOperationId` recorded in Lineage & History.
 - [ ] Generation Job count and cloud cost remained unchanged ($0 additional cloud cost).
+
+---
+
+### Tutorial 13: Checking Unity CLI Diagnostics, Running Edit Mode Tests, and Safely Building a Unity Project
+
+**Prerequisites**
+- A Unity project is registered and active (containing `Assets/` and `ProjectSettings/ProjectVersion.txt`).
+- For real local Unity execution: Windows 11 Electron Desktop with standalone `unity` CLI and a matching Unity Editor installed. *(In Browser Preview, Unity CLI honestly reports `Not Detected` while virtual project metadata remains inspectable.)*
+
+**Exact Navigation Steps**
+1. Click **Execution** in the **Top Bar** and open the **Unity CLI** tab.
+2. Click **Refresh Diagnostics** and confirm CLI status (`Detected` + version), Installed Editors, `ProjectVersion.txt` compatibility, and Safe Auth/License Summary.
+3. In **Unity Test Runner**, pick **Edit Mode** and click **Run Tests** (approving execution explicitly). Inspect Passed / Failed / Skipped / Inconclusive NUnit counts and source file links.
+4. In **Unity Build Workflow**, pick a build target (e.g., `StandaloneWindows64`), enter a clean Output Path (e.g., `Builds/Windows64/Game.exe`), confirm overwrite protection if files already exist there, and click **Run Build**.
+5. Switch to **Top Bar → Gemini Agent**, inspect the **Unity Context Bar**, open **Propose Unity Action**, stage a **Run Edit Mode Tests** proposal card, verify its permission category and command preview, and click **Approve & Execute** (or **Reject** to cancel).
+
+**Expected Results**
+- Diagnostics match your installed Unity CLI version via dynamic `unity --help` inspection.
+- Edit Mode tests report honest NUnit counts; crashed or cancelled runs are never marked passed.
+- Build artifacts write cleanly without silently overwriting prior builds.
+- Gemini Agent proposals execute ONLY after explicit human click.
+
+**Success Checklist**
+- [ ] Unity CLI diagnostics and `ProjectVersion.txt` compatibility inspected.
+- [ ] Edit Mode NUnit test report and raw logs reviewed.
+- [ ] Build executed with overwrite protection respected.
+- [ ] Gemini Agent Unity proposal explicitly approved or rejected by a human.
+
+---
+
+### Tutorial 14: Complete Beginner Quickstart — First Launch to Safe Code Edit and Snapshot Recovery
+
+**Prerequisites**
+- GameDev AI Workspace open in either **Electron Desktop** or **Browser Preview**.
+
+**Exact Navigation Steps**
+1. Look at the runtime button in the top-right corner of the **Top Bar** (`Electron Desktop` or `Browser Preview`).
+2. In **Left Sidebar → Explorer**, open `Assets/Scripts/PlayerMovementController.cs` and inspect its genuine 64-character SHA-256 digest in **Right Inspector → File Info**.
+3. Add a harmless comment line (`// Checked in Beginner Quickstart`) and press `Ctrl+S` (or `Cmd+S` on macOS). Confirm the unsaved dot disappears.
+4. Open **Top Bar → Approvals**, click **Diff** on a pending proposal to inspect green added and red removed lines, then click **Approve**.
+5. Open **Bottom Panel → Recovery** to view the automatic pre-change snapshot captured before the edit applied.
+6. Click **Restore File**, review the Destructive Action modal (Cancel is focused by default), and confirm. Open **Top Bar → Approvals** to see the operation badge updated honestly to `restored`.
+
+**Success Checklist**
+- [ ] Opened and saved a file using `Ctrl+S` / `Cmd+S`.
+- [ ] Reviewed a unified diff before clicking Approve.
+- [ ] Restored a file from **Bottom Panel → Recovery** and verified synchronized `restored` status.
+
+---
+
+## Plain-English Beginner Glossary
+
+- **Project Root**: The top folder of your game project (for Unity, the folder directly containing `Assets/` and `ProjectSettings/`).
+- **SHA-256 Digest / Fingerprint**: A unique 64-character digital seal of a file's exact contents used to detect unexpected edits before saving or executing plans.
+- **Approval Gate**: A mandatory pause showing exact files, diffs, or Unity commands and waiting for a human click before execution.
+- **Pre-Change Snapshot**: An automatic backup of a file captured before an approved AI edit or Unity package install (`Packages/manifest.json`), restorable from **Bottom Panel → Recovery**.
+- **Git Checkpoint**: A non-destructive Git safety ref (`refs/gamedev-ai/checkpoints/<taskId>`) created without touching your working tree.
+- **Git Worktree**: A separate folder checked out to a different branch for parallel tasks — isolates files, NOT security permissions.
+- **RBAC Role**: Backend-enforced team permission level (`Owner`, `Lead`, `Developer`, or read-only `Reviewer`).
+- **Native Agent Bridge vs Orca-managed Agent**: Native Agent Bridge runs local Gemini CLI with `FULL` approval enforcement; Orca-managed Agent connects to an optional external Orca CLI (`>= 0.5.0`) and stays fail-closed unless verified mutation hooks exist.
+- **Standalone Unity CLI (`unity`)**: Unity's official experimental command-line executable (separate from legacy Unity Hub CLI and Unity Editor) used for diagnostics, `--no-cloud` local project creation, builds, and NUnit tests.
+- **Unity Pipeline (`com.unity.pipeline`)**: An optional Unity 6.0+ (`6000.0+`) package enabling structured commands against a running Unity Editor over `127.0.0.1` localhost only.
+- **Edit Mode vs Play Mode Tests**: Edit Mode checks C# logic quickly without entering Play Mode; Play Mode runs full Unity runtime scenes.
+- **Telemetry Provenance**: Honest label (`Provider-Reported`, `Locally Estimated`, `Workflow Proxy`) explaining where a token benchmark number came from.
+
+---
+
+## Beginner Troubleshooting & Safe Recovery Playbook
+
+| Symptom | Likely Cause | Safe Recovery Steps |
+| --- | --- | --- |
+| Top Bar shows `Browser Preview` and local folders/CLIs are unavailable | Running inside a browser instead of Electron Desktop | Click **Download PC (.zip)** or launch your installed Windows Desktop `.exe`. |
+| Right Inspector shows Gemini CLI `Not Connected` | `@google/gemini-cli` not installed in PATH or not signed in | Run `npm install -g @google/gemini-cli`, run `gemini` once to sign in, confirm `gemini --version`, and restart Desktop. |
+| Editor save reports a SHA-256 conflict | Another program (Unity/VS Code/Git) modified the file on disk | Copy your unsaved lines, reload the file, and re-apply cleanly so external edits are not overwritten. |
+| Execution task enters `BLOCKED` | File drifted after approval, teammate claimed the file, or verification tool unavailable | Click **Check External Changes**, inspect diffs/claims, then click **Revalidate & Rebaseline** or **Cancel**. |
+| Approve button disabled | Active role is read-only `Reviewer`, sensitive checkbox unchecked, or Validator `canApprove = false` | Switch to an authorized role, inspect sensitive warnings, or fix critical validation failures first. |
+| Git `Commit Changes` disabled | No changed files or blank/whitespace commit message | Enter a clear non-empty commit message describing your changes. |
+| Unity CLI shows `Not Detected` | Official standalone `unity` CLI missing from PATH or Browser Preview active | Install standalone `unity` CLI on Windows 11, verify `unity --version` (or set `GAMEDEV_UNITY_CLI_BIN`), and click **Refresh Diagnostics**. |
+| Unity Build stops with overwrite warning | Existing files detected at target output path | Pick a new output folder or explicitly confirm overwrite if you intend to replace the previous build. |
+| Unity Test run ended early / Editor crashed | Compilation error, timeout, or Editor crash before NUnit completed | Inspect the preserved raw log and C# Compiler Diagnostics in **Execution → Unity CLI**; never treat an incomplete run as passed. |
+| Unity Pipeline install blocked | Project Editor version is below Unity 6.0 (`6000.0`) or role is `Reviewer` | Use standard Unity CLI Builds/Tests without Pipeline, or switch to a Unity 6.0+ project; restore `Packages/manifest.json` via **Bottom Panel → Recovery** if needed. |
+
+> **When NOT to Blindly Retry:** Never repeatedly retry a failed paid cloud generation job, Unity Editor/module installation, or Git conflict without first reading **Bottom Panel → Output** and **Activity Log**. Fix the root cause first so you do not waste cloud budget or corrupt build output folders.
+

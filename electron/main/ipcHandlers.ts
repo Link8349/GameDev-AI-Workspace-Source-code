@@ -61,6 +61,17 @@ import {
   PreviewContextEngineeringSchema,
   RunTokenBenchmarkSchema,
   SwitchTaskProviderSchema,
+  UnityBuildSchema,
+  UnityCancelJobSchema,
+  UnityCreateProjectSchema,
+  UnityInstallEditorSchema,
+  UnityInstallPipelineSchema,
+  UnityInvokePipelineSchema,
+  UnityListModulesSchema,
+  UnityOpenProjectSchema,
+  UnityProposeAgentActionSchema,
+  UnityRecompileSchema,
+  UnityTestRunSchema,
   UpdateAnimationBudgetSchema,
   UpdateTeamHostingSchema,
   UpdateTeamMemberSchema,
@@ -72,6 +83,8 @@ import type { ApprovalBatch, ChatMessage, Conversation } from '../../shared/type
 import { buildEngineeredContext, updateConversationSummaryIncrementally } from '../../backend/tokens/contextEngineering';
 import { evaluateModelGateAndRoute } from '../../backend/tokens/orchestrationOptimizer';
 import type { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
+import type { UnityBuildTestService } from '../../backend/unity/unityBuildTestService';
+import type { UnityEnvironmentService } from '../../backend/unity/unityEnvironmentService';
 import type { GeminiAgentAdapter } from '../../backend/agent/geminiAdapter';
 import { normalizeGeminiCliModel } from '../../backend/agent/geminiAdapter';
 import type { AnimationStudioService } from '../../backend/animation/animationStudioService';
@@ -98,6 +111,8 @@ export interface MainServices {
   artDirectionService: ArtDirectionService;
   animationStudioService: AnimationStudioService;
   tokenEfficiencyService: TokenEfficiencyService;
+  unityEnvironmentService?: UnityEnvironmentService;
+  unityBuildTestService?: UnityBuildTestService;
   appVersion: string;
   getWindow: () => BrowserWindow | null;
   dialog: Dialog;
@@ -1045,5 +1060,131 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
   ipcMain.handle('tokens:export-report', async (_ev, rawInput) => {
     const input = ExportTokenBenchmarkReportSchema.parse(rawInput);
     return tokenEfficiencyService.exportReport(input.projectId, input.format);
+  });
+
+  // --- Native Unity CLI & Optional Unity Pipeline Integration ---
+
+  const requireUnityServices = () => {
+    if (!services.unityEnvironmentService || !services.unityBuildTestService) {
+      throw new Error('Unity CLI services are not initialized in this runtime.');
+    }
+    return {
+      unityEnv: services.unityEnvironmentService,
+      unityBuildTest: services.unityBuildTestService,
+    };
+  };
+
+  const buildUnityWorkspaceSnapshot = async (projectId: string) => {
+    const { unityEnv, unityBuildTest } = requireUnityServices();
+    const project = projectService.getProject(projectId);
+    const diagnostics = await unityEnv.getDiagnostics(project.rootPath);
+    const buildProfiles = await unityBuildTest.discoverBuildProfiles(project.rootPath);
+    const recentJobs = unityEnv.listRecentJobs(projectId);
+    const activeJobId = recentJobs.find((j) => j.status === 'running')?.id ?? null;
+    return {
+      projectId,
+      diagnostics,
+      buildProfiles,
+      recentJobs,
+      activeJobId,
+    };
+  };
+
+  ipcMain.handle('unity:workspace', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return buildUnityWorkspaceSnapshot(projectId);
+  });
+
+  ipcMain.handle('unity:refresh-diagnostics', async (_ev, rawInput) => {
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return buildUnityWorkspaceSnapshot(projectId);
+  });
+
+  ipcMain.handle('unity:list-modules', async (_ev, rawInput) => {
+    const { editorVersion } = UnityListModulesSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    return unityEnv.listModulesForEditor(editorVersion);
+  });
+
+  ipcMain.handle('unity:open-project', async (_ev, rawInput) => {
+    const input = UnityOpenProjectSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    const job = await unityEnv.openUnityProject(project.rootPath, input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:create-project', async (_ev, rawInput) => {
+    const input = UnityCreateProjectSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    const job = await unityEnv.createLocalUnityProject(input);
+    const workspace = input.projectId ? await buildUnityWorkspaceSnapshot(input.projectId) : null;
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:install-editor', async (_ev, rawInput) => {
+    const input = UnityInstallEditorSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    const job = await unityEnv.installEditorOrModules(input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:run-build', async (_ev, rawInput) => {
+    const input = UnityBuildSchema.parse(rawInput);
+    const { unityBuildTest } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    const job = await unityBuildTest.runBuild(project.rootPath, input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:run-tests', async (_ev, rawInput) => {
+    const input = UnityTestRunSchema.parse(rawInput);
+    const { unityBuildTest } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    const job = await unityBuildTest.runTests(project.rootPath, input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:recompile-scripts', async (_ev, rawInput) => {
+    const input = UnityRecompileSchema.parse(rawInput);
+    const { unityBuildTest } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    const job = await unityBuildTest.recompileScripts(project.rootPath, input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:cancel-job', async (_ev, rawInput) => {
+    const { jobId } = UnityCancelJobSchema.parse(rawInput);
+    const { unityBuildTest } = requireUnityServices();
+    return { cancelled: unityBuildTest.cancelJob(jobId) };
+  });
+
+  ipcMain.handle('unity:install-pipeline', async (_ev, rawInput) => {
+    const input = UnityInstallPipelineSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    const job = await unityEnv.installPipelinePackage(project.rootPath, input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:invoke-pipeline', async (_ev, rawInput) => {
+    const input = UnityInvokePipelineSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    const job = await unityEnv.invokePipelineCommand(project.rootPath, input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:propose-agent-action', async (_ev, rawInput) => {
+    const input = UnityProposeAgentActionSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    return unityEnv.buildAgentToolProposal(input);
   });
 }

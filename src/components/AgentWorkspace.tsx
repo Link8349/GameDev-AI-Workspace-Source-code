@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Box,
   Check,
   Copy,
   FileCode2,
   Paperclip,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Square,
   Terminal,
@@ -12,7 +15,17 @@ import {
   X,
   Info,
 } from 'lucide-react';
-import type { ChatMessage, Conversation, ExecutionMode, GeminiCliStatus } from '../../shared/types';
+import type {
+  ChatMessage,
+  Conversation,
+  ExecutionMode,
+  GeminiCliStatus,
+  UnityAgentToolProposal,
+  UnityJobRecord,
+  UnityOperationKind,
+  UnityWorkspaceSnapshot,
+} from '../../shared/types';
+import { tokenizeProseWithTechnicalIsolates } from '../utils/bidiText';
 
 interface AgentWorkspaceProps {
   geminiStatus: GeminiCliStatus | null;
@@ -21,8 +34,18 @@ interface AgentWorkspaceProps {
   availableFilePaths: string[];
   attachedFiles: string[];
   executionMode?: ExecutionMode;
+  unityWorkspace?: UnityWorkspaceSnapshot | null;
+  actorName?: string;
   onChangeExecutionMode?: (mode: ExecutionMode) => Promise<void>;
   onOpenExecutionWorkspace?: () => void;
+  onProposeUnityAction?: (input: {
+    operationKind: UnityOperationKind;
+    title: string;
+    rationale: string;
+    parameters: Record<string, string | number | boolean | null>;
+    affectedFiles?: string[];
+  }) => Promise<UnityAgentToolProposal>;
+  onApproveUnityProposal?: (proposal: UnityAgentToolProposal) => Promise<UnityJobRecord>;
   onToggleAttachedFile: (path: string) => void;
   onChangeModel: (model: string) => Promise<void>;
   onSendMessage: (prompt: string) => Promise<void>;
@@ -41,7 +64,11 @@ function renderMessageContent(content: string, onCopyCode: (text: string, idx: n
       const lang = firstNewline > -1 ? inner.slice(0, firstNewline).trim() : 'code';
       const code = firstNewline > -1 ? inner.slice(firstNewline + 1) : inner;
       return (
-        <div key={index} className="my-2.5 border border-[#252d3d] rounded bg-[#0b0e13] overflow-hidden">
+        <div
+          key={index}
+          dir="ltr"
+          className="my-2.5 border border-[#252d3d] rounded bg-[#0b0e13] overflow-hidden text-left"
+        >
           <div className="px-3 py-1.5 bg-[#141821] border-b border-[#252d3d] flex items-center justify-between text-[11px] text-slate-400">
             <span className="font-mono">{lang || 'text'}</span>
             <button
@@ -53,28 +80,54 @@ function renderMessageContent(content: string, onCopyCode: (text: string, idx: n
               <span>{copiedIdx === index ? 'Copied' : 'Copy'}</span>
             </button>
           </div>
-          <pre className="p-3 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed">
+          <pre dir="ltr" className="p-3 text-xs font-mono text-slate-200 overflow-x-auto leading-relaxed text-left">
             <code>{code}</code>
           </pre>
         </div>
       );
     }
 
-    const inlineParts = segment.split(/(`[^`]+`)/g);
+    const paragraphs = segment.split('\n');
     return (
-      <div key={index} className="whitespace-pre-wrap text-[13px] leading-relaxed text-slate-200">
-        {inlineParts.map((token, tIdx) => {
-          if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
-            return (
-              <code
-                key={tIdx}
-                className="px-1.5 py-0.5 mx-0.5 text-[12px] font-mono bg-[#0b0e13] border border-[#252d3d] text-blue-300 rounded"
-              >
-                {token.slice(1, -1)}
-              </code>
-            );
+      <div key={index} className="space-y-1 text-[13px] leading-relaxed text-slate-200">
+        {paragraphs.map((line, lineIdx) => {
+          if (line.length === 0) {
+            return <div key={lineIdx} className="h-2" aria-hidden="true" />;
           }
-          return <span key={tIdx}>{token}</span>;
+          const tokens = tokenizeProseWithTechnicalIsolates(line);
+          return (
+            <p
+              key={lineIdx}
+              dir="auto"
+              className="whitespace-pre-wrap break-words [unicode-bidi:plaintext]"
+            >
+              {tokens.map((token, tIdx) => {
+                if (token.kind === 'inline_code') {
+                  return (
+                    <code
+                      key={tIdx}
+                      dir="ltr"
+                      className="inline-block px-1.5 py-0.5 mx-0.5 text-[12px] font-mono bg-[#0b0e13] border border-[#252d3d] text-blue-300 rounded [unicode-bidi:isolate]"
+                    >
+                      {token.value}
+                    </code>
+                  );
+                }
+                if (token.kind === 'file_path') {
+                  return (
+                    <span
+                      key={tIdx}
+                      dir="ltr"
+                      className="font-mono text-[12px] text-blue-300 [unicode-bidi:isolate]"
+                    >
+                      {token.value}
+                    </span>
+                  );
+                }
+                return <span key={tIdx}>{token.value}</span>;
+              })}
+            </p>
+          );
         })}
       </div>
     );
@@ -88,8 +141,12 @@ export function AgentWorkspace({
   availableFilePaths,
   attachedFiles,
   executionMode = 'controlled',
+  unityWorkspace = null,
+  actorName = 'Local Developer',
   onChangeExecutionMode,
   onOpenExecutionWorkspace,
+  onProposeUnityAction,
+  onApproveUnityProposal,
   onToggleAttachedFile,
   onChangeModel,
   onSendMessage,
@@ -101,8 +158,87 @@ export function AgentWorkspace({
   const [prompt, setPrompt] = useState('');
   const [sending, setSending] = useState(false);
   const [showFilePicker, setShowFilePicker] = useState(false);
+  const [showUnityTools, setShowUnityTools] = useState(false);
+  const [unityProposals, setUnityProposals] = useState<
+    Array<{ proposal: UnityAgentToolProposal; status: 'pending' | 'approved' | 'rejected' | 'error'; resultNote?: string }>
+  >([]);
+  const [unityBusyId, setUnityBusyId] = useState<string | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
+
+  const unityInspection = unityWorkspace?.diagnostics.projectInspection ?? null;
+  const unityPipeline = unityWorkspace?.diagnostics.pipelineStatus ?? null;
+  const isUnityProject = Boolean(unityInspection?.isUnityProject);
+
+  const handleStageUnityProposal = async (kind: UnityOperationKind) => {
+    if (!onProposeUnityAction) return;
+    const presetMap: Record<
+      string,
+      { title: string; rationale: string; parameters: Record<string, string | number | boolean | null>; affectedFiles?: string[] }
+    > = {
+      run_tests: {
+        title: 'Run Unity Edit Mode Tests (NUnit)',
+        rationale: 'Verify C# script logic and Unity Edit Mode tests after recent changes.',
+        parameters: { mode: 'editmode' },
+      },
+      recompile_scripts: {
+        title: 'Recompile Unity C# Scripts & Inspect Diagnostics',
+        rationale: 'Check for C# compiler errors and warnings before opening Play Mode or building.',
+        parameters: {},
+      },
+      build_player: {
+        title: 'Build Unity Windows x64 Player (Collision-Checked)',
+        rationale: 'Produce a local StandaloneWindows64 Player build without overwriting existing artifacts silently.',
+        parameters: { target: 'StandaloneWindows64', outputPath: 'Builds/Win64/Game.exe' },
+      },
+      open_project: {
+        title: 'Open Project in Compatible Unity Editor',
+        rationale: 'Launch the matching installed Unity Editor for visual scene inspection.',
+        parameters: { editorVersion: unityInspection?.requiredUnityVersion ?? null },
+      },
+      install_pipeline: {
+        title: 'Install Optional `com.unity.pipeline` Package (Unity 6.0+)',
+        rationale: 'Enable localhost-only structured Unity Editor Pipeline commands after snapshotting Packages/manifest.json.',
+        parameters: {},
+        affectedFiles: ['Packages/manifest.json'],
+      },
+    };
+    const preset = presetMap[kind];
+    if (!preset) return;
+    const proposal = await onProposeUnityAction({
+      operationKind: kind,
+      title: preset.title,
+      rationale: preset.rationale,
+      parameters: preset.parameters,
+      affectedFiles: preset.affectedFiles,
+    });
+    setUnityProposals((prev) => [{ proposal, status: 'pending' }, ...prev]);
+  };
+
+  const handleApproveProposalCard = async (proposal: UnityAgentToolProposal) => {
+    if (!onApproveUnityProposal) return;
+    setUnityBusyId(proposal.id);
+    try {
+      const job = await onApproveUnityProposal(proposal);
+      setUnityProposals((prev) =>
+        prev.map((item) =>
+          item.proposal.id === proposal.id
+            ? { ...item, status: 'approved', resultNote: `Executed (${job.status}): ${job.errorMessage ?? job.title}` }
+            : item,
+        ),
+      );
+    } catch (err) {
+      setUnityProposals((prev) =>
+        prev.map((item) =>
+          item.proposal.id === proposal.id
+            ? { ...item, status: 'error', resultNote: err instanceof Error ? err.message : String(err) }
+            : item,
+        ),
+      );
+    } finally {
+      setUnityBusyId(null);
+    }
+  };
 
   useEffect(() => {
     timelineEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -150,12 +286,19 @@ export function AgentWorkspace({
           <h2 className="text-xs font-semibold text-slate-100 truncate">
             {activeConversation?.title ?? 'Gemini CLI Agent Session'}
           </h2>
-          <p className="text-[11px] text-slate-400 truncate mt-0.5">
-            <span>Permission Mode: READ / PROPOSE</span>
-            <span aria-hidden="true" className="mx-1.5">
-              ·
+          <p
+            title={`Permission Mode: READ / PROPOSE · ${
+              geminiStatus?.installed
+                ? `CLI ${geminiStatus.version ?? 'detected'} (${geminiStatus.transportMode})`
+                : 'Local CLI Offline in Browser Preview'
+            }`}
+            className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5"
+          >
+            <span className="whitespace-nowrap">Permission Mode: READ / PROPOSE</span>
+            <span aria-hidden="true" className="text-slate-600">
+              {' · '}
             </span>
-            <span className="font-mono">
+            <span className="font-mono break-words">
               {geminiStatus?.installed
                 ? `CLI ${geminiStatus.version ?? 'detected'} (${geminiStatus.transportMode})`
                 : 'Local CLI Offline in Browser Preview'}
@@ -232,20 +375,180 @@ export function AgentWorkspace({
 
       {/* Honest Browser Preview Runtime Banner */}
       {geminiStatus?.runtime === 'browser-preview' && (
-        <div className="px-4 py-2.5 bg-[#171c26] border-b border-[#252d3d] flex items-center justify-between gap-4 text-xs text-slate-300 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <Info className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-            <span className="truncate">
+        <div className="px-4 py-2.5 bg-[#171c26] border-b border-[#252d3d] flex items-start justify-between gap-4 text-xs text-slate-300 shrink-0">
+          <div className="flex items-start gap-2 min-w-0">
+            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="leading-snug break-words">
               Browser Preview Mode: Local Gemini CLI execution requires the Windows Electron desktop app. Messages below will not fabricate fake AI replies.
             </span>
           </div>
           <button
             type="button"
             onClick={onOpenRuntimeGuide}
-            className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap shrink-0"
+            className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap shrink-0 mt-0.5"
           >
             Windows Setup Guide
           </button>
+        </div>
+      )}
+
+      {/* Unity CLI & Optional Pipeline Agent Context Bar */}
+      {isUnityProject && (
+        <div className="px-4 py-2 bg-[#121722] border-b border-[#252d3d] space-y-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <Box className="w-3.5 h-3.5 text-blue-400 shrink-0" aria-hidden="true" />
+              <span className="font-medium text-slate-200">
+                Unity {unityInspection?.requiredUnityVersion ?? 'Project'}
+              </span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#0e1116] border border-[#252d3d] text-slate-300">
+                CLI: {unityWorkspace?.diagnostics.detected ? `detected (${unityWorkspace.diagnostics.cliVersion ?? 'ok'})` : 'offline'}
+              </span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#0e1116] border border-[#252d3d] text-slate-300">
+                Pipeline: {unityPipeline?.available ? 'localhost connected' : unityPipeline?.editorVersionEligible ? 'eligible (6.0+)' : 'unavailable'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {onProposeUnityAction && (
+                <button
+                  type="button"
+                  onClick={() => setShowUnityTools((v) => !v)}
+                  className="px-2 py-0.5 text-[11px] font-medium bg-[#1a2233] hover:bg-[#222d44] border border-[#2c3a54] text-blue-300 rounded"
+                >
+                  {showUnityTools ? 'Hide Unity Actions' : 'Propose Unity Action'}
+                </button>
+              )}
+              {onOpenExecutionWorkspace && (
+                <button
+                  type="button"
+                  onClick={onOpenExecutionWorkspace}
+                  className="text-[11px] text-slate-400 hover:text-slate-200 underline"
+                >
+                  Open Unity CLI Tab
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showUnityTools && (
+            <div className="pt-2 border-t border-[#1e2638] space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-slate-400 mr-1">Stage approved-only Unity proposal:</span>
+                <button
+                  type="button"
+                  onClick={() => handleStageUnityProposal('run_tests')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                >
+                  Run Edit Mode Tests
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStageUnityProposal('recompile_scripts')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                >
+                  Recompile Scripts
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStageUnityProposal('build_player')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                >
+                  Build Windows x64
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStageUnityProposal('open_project')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                >
+                  Open Unity Editor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStageUnityProposal('install_pipeline')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                >
+                  Install Pipeline (6.0+)
+                </button>
+              </div>
+
+              {unityProposals.length > 0 && (
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {unityProposals.map(({ proposal, status, resultNote }) => (
+                    <div
+                      key={proposal.id}
+                      className="p-2.5 bg-[#0e1116] border border-[#252d3d] rounded text-[11px] space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                          <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                          <span>{proposal.title}</span>
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#141821] border border-[#252d3d] text-amber-300">
+                            {proposal.permissionCategory}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {status === 'pending' ? 'Awaiting Human Approval' : status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[10.5px] text-blue-300 bg-[#0b0e13] px-2 py-1 rounded border border-[#1f2737] break-all">
+                        {proposal.commandPreview}
+                      </div>
+                      <p className="text-slate-400">
+                        <span className="text-slate-300 font-medium">Rollback:</span> {proposal.rollbackNotice}
+                      </p>
+                      {proposal.warnings.map((w, idx) => (
+                        <div key={idx} className="flex items-start gap-1 text-amber-300/90">
+                          <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>{w}</span>
+                        </div>
+                      ))}
+                      {resultNote && (
+                        <div
+                          className={`px-2 py-1 rounded text-[10.5px] ${
+                            status === 'error'
+                              ? 'bg-red-950/50 border border-red-900/70 text-red-200'
+                              : 'bg-emerald-950/40 border border-emerald-900/60 text-emerald-200'
+                          }`}
+                        >
+                          {resultNote}
+                        </div>
+                      )}
+                      {status === 'pending' && (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[10px] text-slate-500">Approver: {actorName}</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setUnityProposals((prev) =>
+                                  prev.map((item) =>
+                                    item.proposal.id === proposal.id
+                                      ? { ...item, status: 'rejected', resultNote: 'Rejected by user.' }
+                                      : item,
+                                  ),
+                                )
+                              }
+                              className="px-2 py-1 text-[11px] text-slate-300 hover:text-white bg-[#1a202c] border border-[#252d3d] rounded"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              disabled={unityBusyId === proposal.id}
+                              onClick={() => handleApproveProposalCard(proposal)}
+                              className="px-2.5 py-1 text-[11px] font-medium text-white bg-blue-600 hover:bg-blue-500 rounded disabled:opacity-40"
+                            >
+                              {unityBusyId === proposal.id ? 'Executing…' : 'Approve & Execute'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -298,8 +601,9 @@ export function AgentWorkspace({
                       <button
                         key={filePath}
                         type="button"
+                        dir="ltr"
                         onClick={() => onOpenFile(filePath)}
-                        className="inline-flex items-center gap-1 font-mono text-blue-400 hover:text-blue-300"
+                        className="inline-flex items-center gap-1 font-mono text-blue-400 hover:text-blue-300 [unicode-bidi:isolate]"
                       >
                         <FileCode2 className="w-3 h-3" aria-hidden="true" />
                         {filePath}
@@ -421,6 +725,7 @@ export function AgentWorkspace({
 
           <textarea
             rows={2}
+            dir="auto"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
@@ -431,7 +736,7 @@ export function AgentWorkspace({
             }}
             placeholder="Describe a gameplay system, ask for project analysis, or request a prototype patch..."
             aria-label="Message to Gemini CLI agent"
-            className="flex-1 resize-none px-3 py-2 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100 placeholder:text-slate-500"
+            className="flex-1 resize-none px-3 py-2 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100 placeholder:text-slate-500 [unicode-bidi:plaintext]"
           />
 
           <button

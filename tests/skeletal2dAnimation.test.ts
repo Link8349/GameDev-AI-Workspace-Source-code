@@ -18,6 +18,7 @@ import { renderReferenceSpritePng } from '../backend/animation/pngCodec';
 import { GitService } from '../backend/git/gitService';
 import { RecoveryService } from '../backend/history/recoveryService';
 import type { Project, SkeletalFixtureScenario } from '../shared/types';
+import { APP_VERSION_TAG } from '../shared/workspaceCapabilities';
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'backend', 'database', 'migrations');
 
@@ -700,7 +701,7 @@ test('Phase 5 Migration 009: upgrades a Phase 4 (001–008) SQLite DB without da
   }
 });
 
-test('Phase 5 Availability & User Guide v1.8.0-phase6: 2D Skeletal & 3D Character active, VFX remains 501 Planned', () => {
+test(`Phase 5 Availability & User Guide ${APP_VERSION_TAG}: 2D Skeletal & 3D Character active, VFX remains 501 Planned`, () => {
   const h = createPhase5Harness();
   try {
     const ws = h.animService.getWorkspace(h.project.id);
@@ -728,7 +729,7 @@ test('Phase 5 Availability & User Guide v1.8.0-phase6: 2D Skeletal & 3D Characte
     );
 
     const guide = fs.readFileSync(path.resolve(process.cwd(), 'docs', 'USER_GUIDE.md'), 'utf8');
-    assert.match(guide, /v1\.8\.0-phase6/);
+    assert.ok(guide.includes(APP_VERSION_TAG), `Expected docs/USER_GUIDE.md to include ${APP_VERSION_TAG}`);
     assert.match(guide, /com\.unity\.2d\.animation/);
     assert.match(guide, /local_skeletal_2d_authoring/);
     assert.match(guide, /skel_motion_naturalness_subjective/);

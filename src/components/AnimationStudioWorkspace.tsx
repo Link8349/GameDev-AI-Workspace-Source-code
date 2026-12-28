@@ -64,6 +64,7 @@ import type {
   VisualConsistencyRunRecord,
 } from '../../shared/types';
 import { ContextualHelp } from './ContextualHelp';
+import { ScrollableTabBar } from './ScrollableTabBar';
 import { Skeletal2DPreviewCanvas } from './Skeletal2DPreviewCanvas';
 import { Character3DPreviewCanvas } from './Character3DPreviewCanvas';
 import type { DeferredCacheStatus } from '../hooks/useDeferredWorkspaceCache';
@@ -718,37 +719,22 @@ export function AnimationStudioWorkspace({
       </div>
 
       {/* Sub-tab Navigation */}
-      <div className="px-4 py-1.5 bg-[#11151d] border-b border-[#252d3d] flex items-center gap-1 overflow-x-auto shrink-0">
-        {(
-          [
-            { id: 'dashboard', label: 'Dashboard', icon: Layers },
-            { id: 'create', label: 'Create & Jobs', icon: Sparkles },
-            { id: 'review', label: 'Review & Timeline', icon: Play },
-            { id: 'validation', label: 'Consistency Validation', icon: ShieldCheck },
-            { id: 'lineage', label: 'Lineage & History', icon: GitBranch },
-            { id: 'unity_export', label: 'Unity Export', icon: FolderOutput },
-            { id: 'providers', label: 'Providers & Budgets', icon: DollarSign },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = subTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                active
-                  ? 'bg-[#1f293d] text-slate-100 border border-[#324260]'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      <ScrollableTabBar
+        ariaLabel="Animation Studio sections"
+        activeTab={subTab}
+        onSelectTab={setSubTab}
+        className="px-4 py-1.5 bg-[#11151d] border-b border-[#252d3d]"
+        tabClassName="px-2.5 py-1.5 text-xs font-medium rounded"
+        tabs={[
+          { id: 'dashboard', label: 'Dashboard', icon: Layers },
+          { id: 'create', label: 'Create & Jobs', icon: Sparkles },
+          { id: 'review', label: 'Review & Timeline', icon: Play },
+          { id: 'validation', label: 'Consistency Validation', icon: ShieldCheck },
+          { id: 'lineage', label: 'Lineage & History', icon: GitBranch },
+          { id: 'unity_export', label: 'Unity Export', icon: FolderOutput },
+          { id: 'providers', label: 'Providers & Budgets', icon: DollarSign },
+        ]}
+      />
 
       {/* Feedback Banner */}
       {(localError || localSuccess) && (

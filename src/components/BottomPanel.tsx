@@ -7,6 +7,7 @@ import type {
   GitRepoState,
   TeamActivityEvent,
 } from '../../shared/types';
+import { ScrollableTabBar } from './ScrollableTabBar';
 
 export type BottomPanelTab = 'activity' | 'team' | 'recovery' | 'git' | 'output';
 
@@ -52,66 +53,53 @@ export function BottomPanel({
       className="shrink-0 flex flex-col bg-[#141821] border-t border-[#252d3d] overflow-hidden"
     >
       {/* Header Tabs */}
-      <div className="h-9 px-2.5 flex items-center justify-between gap-2 border-b border-[#252d3d] shrink-0">
-        <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto">
-          {(
-            [
-              { id: 'activity', label: 'Activity Log', icon: Activity, count: activityLogs.length },
-              { id: 'team', label: 'Team Feed', icon: Users, count: teamActivity.length },
-              { id: 'recovery', label: 'Recovery', icon: History, count: snapshots.length },
-              { id: 'git', label: 'Git Status', icon: GitBranch, count: gitState?.changedFiles.length ?? 0 },
-              { id: 'output', label: 'Output', icon: Terminal, count: 0 },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  onChangeTab(tab.id);
-                  if (collapsed) onToggleCollapsed();
-                }}
-                className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                  active && !collapsed ? 'bg-[#1f293d] text-slate-100' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{tab.label}</span>
-                {tab.count > 0 && <span className="font-mono text-[11px] text-slate-400 tabular-nums">({tab.count})</span>}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!collapsed && activeTab === 'activity' && (
-            <div className="hidden 2xl:flex items-center gap-0.5 text-[11px]">
-              {(['all', 'agent', 'user', 'snapshot'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setLogFilter(f)}
-                  className={`px-1.5 py-0.5 rounded capitalize ${
-                    logFilter === f ? 'bg-[#1f293d] text-slate-100' : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={onToggleCollapsed}
-            aria-label={collapsed ? 'Expand bottom panel' : 'Collapse bottom panel'}
-            className="p-1 text-slate-400 hover:text-slate-100 rounded shrink-0"
-          >
-            {collapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </button>
-        </div>
-      </div>
+      <ScrollableTabBar
+        ariaLabel="Bottom panel sections"
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          onChangeTab(tab);
+          if (collapsed) onToggleCollapsed();
+        }}
+        className="h-9 px-2 bg-[#141821] border-b border-[#252d3d]"
+        tabClassName="px-2 py-1 text-xs font-medium rounded"
+        activeTabClassName={!collapsed ? 'bg-[#1f293d] text-slate-100 border border-[#324361]' : 'text-slate-400 hover:text-slate-200 border border-transparent'}
+        inactiveTabClassName="text-slate-400 hover:text-slate-200 border border-transparent"
+        tabs={[
+          { id: 'activity', label: 'Activity Log', icon: Activity, count: activityLogs.length },
+          { id: 'team', label: 'Team Feed', icon: Users, count: teamActivity.length },
+          { id: 'recovery', label: 'Recovery', icon: History, count: snapshots.length },
+          { id: 'git', label: 'Git Status', icon: GitBranch, count: gitState?.changedFiles.length ?? 0 },
+          { id: 'output', label: 'Output', icon: Terminal, count: outputLines.length },
+        ]}
+        rightSlot={
+          <>
+            {!collapsed && activeTab === 'activity' && (
+              <div className="hidden 2xl:flex items-center gap-0.5 text-[11px]">
+                {(['all', 'agent', 'user', 'snapshot'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setLogFilter(f)}
+                    className={`px-1.5 py-0.5 rounded capitalize ${
+                      logFilter === f ? 'bg-[#1f293d] text-slate-100' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onToggleCollapsed}
+              aria-label={collapsed ? 'Expand bottom panel' : 'Collapse bottom panel'}
+              className="p-1 text-slate-400 hover:text-slate-100 rounded shrink-0"
+            >
+              {collapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+          </>
+        }
+      />
 
       {/* Body */}
       {!collapsed && (

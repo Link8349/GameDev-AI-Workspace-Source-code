@@ -39,6 +39,20 @@ import type { TeamWorkspaceTab } from './TeamWorkspace';
 
 export type LeftSidebarSection = 'projects' | 'explorer' | 'git' | 'sessions' | 'team';
 
+export function canSubmitGitCommit(input: {
+  message: string;
+  changedFilesCount: number;
+  isRepository: boolean;
+  busy: boolean;
+}): boolean {
+  return (
+    !input.busy &&
+    input.isRepository &&
+    input.changedFilesCount > 0 &&
+    input.message.trim().length > 0
+  );
+}
+
 interface LeftSidebarProps {
   width: number;
   activeSection: LeftSidebarSection;
@@ -595,18 +609,45 @@ export function LeftSidebar({
                       id="git-commit-msg"
                       type="text"
                       value={commitMessage}
-                      onChange={(e) => setCommitMessage(e.target.value)}
+                      onChange={(e) => {
+                        setCommitMessage(e.target.value);
+                        if (commitError && e.target.value.trim().length > 0) {
+                          setCommitError(null);
+                        }
+                      }}
                       placeholder="Describe changes to commit..."
                       className="w-full px-2.5 py-1.5 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-200 placeholder:text-slate-500"
                     />
-                    {commitError && <p className="text-[11px] text-red-400">{commitError}</p>}
-                    <button
-                      type="submit"
-                      disabled={gitBusy || gitState.changedFiles.length === 0}
-                      className="w-full py-1.5 px-3 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed rounded transition-colors"
-                    >
-                      Commit Changes
-                    </button>
+                    {commitError && (
+                      <p role="alert" className="text-[11px] text-red-400">
+                        {commitError}
+                      </p>
+                    )}
+                    {(() => {
+                      const canCommit = canSubmitGitCommit({
+                        message: commitMessage,
+                        changedFilesCount: gitState.changedFiles.length,
+                        isRepository: gitState.isRepository,
+                        busy: gitBusy,
+                      });
+                      const disabledReason = gitBusy
+                        ? 'Commit in progress...'
+                        : gitState.changedFiles.length === 0
+                          ? 'Working tree is clean — no changes to commit'
+                          : commitMessage.trim().length === 0
+                            ? 'Enter a commit message before committing'
+                            : undefined;
+                      return (
+                        <button
+                          type="submit"
+                          disabled={!canCommit}
+                          title={disabledReason}
+                          className="w-full py-1.5 px-3 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed rounded transition-colors"
+                        >
+                          {gitBusy ? 'Committing...' : 'Commit Changes'}
+                        </button>
+                      );
+                    })()}
                   </form>
 
                   {/* Changed Files */}

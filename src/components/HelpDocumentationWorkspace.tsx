@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
   Download,
+  HelpCircle,
   Info,
+  LifeBuoy,
   Printer,
   Search,
   ShieldCheck,
+  Terminal,
 } from 'lucide-react';
+
+import { APP_VERSION_TAG } from '../../shared/workspaceCapabilities';
 
 export type FeatureAvailabilityLabel =
   | 'Available'
@@ -16,11 +21,18 @@ export type FeatureAvailabilityLabel =
   | 'Planned / Not yet implemented'
   | 'Requires external configuration or credentials';
 
-interface GuideSection {
+export type GuideCategory = 'chapters' | 'tutorials' | 'reference' | 'roadmap';
+
+export interface GuideCommandExample {
+  command: string;
+  explanation: string;
+}
+
+export interface GuideSection {
   id: string;
   code: string;
   title: string;
-  category: 'chapters' | 'tutorials' | 'roadmap';
+  category: GuideCategory;
   availability: FeatureAvailabilityLabel;
   summary: string;
   body: Array<{
@@ -28,57 +40,81 @@ interface GuideSection {
     paragraphs?: string[];
     steps?: string[];
     bullets?: string[];
+    commands?: GuideCommandExample[];
     warning?: string;
     checklist?: string[];
   }>;
 }
 
-const GUIDE_VERSION = 'v1.8.0-phase6';
+export const GUIDE_VERSION = APP_VERSION_TAG;
 
-const GUIDE_SECTIONS: GuideSection[] = [
+export const GUIDE_SECTIONS: GuideSection[] = [
+  // =========================================================================
+  // OPERATIONAL CHAPTERS (A – O)
+  // =========================================================================
   {
     id: 'chapter-a',
     code: 'Chapter A',
-    title: 'Getting Started & Workspace Setup',
+    title: 'Getting Started, Installation & First Launch',
     category: 'chapters',
     availability: 'Available',
     summary:
-      'Install and launch GameDev AI Workspace, understand Desktop vs Browser Preview runtime modes, register a Unity or Unreal project, and check Gemini CLI & provider readiness.',
+      'Beginner-friendly walkthrough for installing and opening GameDev AI Workspace on Windows 11, understanding Desktop vs Browser Preview modes, registering your first Unity or Unreal project, and connecting Gemini CLI or Orca.',
     body: [
       {
-        heading: '1. Desktop Runtime vs Browser Preview',
+        heading: 'A. What Is This Section & When to Use It?',
         paragraphs: [
-          'GameDev AI Workspace ships in two runtimes: the Electron Desktop application (Windows 11 / macOS / Linux) with real local disk, Git, Git Worktree, and Gemini CLI access; and the Browser Preview mode served by the Express Hub with an interactive virtual project and persistent SQLite team/execution database.',
-          'Check the runtime button in the top-right corner of the Top Bar ("Electron Desktop" or "Browser Preview"). Clicking it opens the Runtime & Setup Guide modal with installation instructions and the Windows 11 desktop package download.',
+          'Start here the very first time you open GameDev AI Workspace. This chapter explains what the app does in plain English: it is a safe game-development workspace where you browse and edit your project files, ask Gemini AI to explain or propose code changes, run Unity builds and tests, and undo mistakes using automatic safety snapshots.',
+          'Nothing in your game project is ever edited, deleted, or uploaded silently. Every risky action pauses and asks for your explicit click first.',
         ],
       },
       {
-        heading: '2. Connecting Local Gemini CLI (Native Agent Bridge)',
+        heading: 'B. Before You Start (Desktop vs Browser Preview)',
+        bullets: [
+          'Electron Desktop (Windows 11 / macOS / Linux — Recommended for real game projects): Runs directly on your computer with real access to your Unity/Unreal folders, local Git, Git Worktrees, local SQLite database (auto-migrated across Migrations 001–012), local Gemini CLI, and local Unity CLI.',
+          'Windows Portable vs Installed Setup: Both builds protect your existing data. The Portable `.exe` isolates its data beside the executable; the Installed Setup `.exe` upgrades earlier versions in place while keeping your projects, chats, snapshots, and Git history intact.',
+          'Browser Preview (No installation required): Runs inside your web browser using a built-in virtual Unity sample project so you can safely explore the interface. Local Windows folders, local Gemini CLI, and local Unity CLI are NOT reachable from Browser Preview.',
+          'Optional External Tools on Desktop: `@google/gemini-cli` (for live AI replies), Git (for version control and worktrees), standalone Unity CLI `unity` (for Chapter N Unity builds/tests), and Orca CLI `>= 0.5.0` (optional hybrid execution provider).',
+        ],
+      },
+      {
+        heading: 'C. Step-by-Step: First Launch & Registering Your Project',
         steps: [
-          'Install the official Google Gemini CLI locally: npm install -g @google/gemini-cli',
-          'Authenticate once in your terminal by running `gemini` and completing Google sign-in. Credentials stay exclusively in your local Gemini CLI session — GameDev AI Workspace never asks for or stores raw API keys in the UI.',
-          'Open the Gemini Agent view from the Top Bar or inspect Execution → Providers & Worktrees to confirm Native Agent Bridge health and active model.',
+          'Look at the top-right corner of the Top Bar to check your runtime button: it displays either "Electron Desktop" (green icon) or "Browser Preview" (amber icon). Click it anytime to open the Runtime & Windows 11 Setup modal.',
+          'Click the blue "Register Project" button in the top-right corner of the Top Bar.',
+          'In Electron Desktop, click "Browse" and pick the root folder of your game project — for Unity, select the folder that directly contains both `Assets/` and `ProjectSettings/` (do NOT select the `Assets/` subfolder itself). For Unreal, select the folder containing your `.uproject` file.',
+          'Enter a clear Project Name (auto-filled from the folder name when browsing), pick Target Engine (`Unity`, `Unreal Engine`, or `Custom`), and click "Register Project".',
+          'Confirm success: your project name appears in Left Sidebar → Projects and the Top Bar breadcrumb, and Right Inspector → Project shows your detected Unity version, render pipeline, script count, and packages.',
         ],
-        warning:
-          'Never launch Gemini with permission-bypass flags such as `--yolo`. GameDev AI Workspace launches Gemini CLI without bypass flags and enforces every file edit through the Local Agent Bridge.',
       },
       {
-        heading: '3. Execution Providers (Native Agent Bridge vs Orca-managed Agent)',
-        paragraphs: [
-          'Hybrid Execution uses one authoritative Deterministic Control Plane with interchangeable execution providers. Open Execution → Providers & Worktrees to inspect live capabilities and Orca Integration Settings & Diagnostics.',
+        heading: 'D. Connecting Local Gemini CLI & Understanding Execution Providers',
+        steps: [
+          'Install the official Gemini CLI in your Windows Terminal or PowerShell: `npm install -g @google/gemini-cli`.',
+          'Run `gemini` once in your terminal and complete Google sign-in. Your login stays inside your local Gemini CLI session — GameDev AI Workspace never asks you to paste raw API keys into the chat UI.',
+          'Open Top Bar → Gemini Agent (or Execution → Providers & Worktrees) to confirm that Native Agent Bridge shows Detected and Authenticated.',
         ],
         bullets: [
-          'Native Agent Bridge (Available): Wraps your local Gemini CLI adapter with FULL approval enforcement and VERIFIED execution trust across Flexible, Controlled, and Strict Deterministic modes.',
-          'Orca-managed Agent (Available with limitations — Requires external configuration or credentials): Inspects your local Orca CLI (>= 0.5.0, or GAMEDEV_ORCA_BIN) via official JSON commands, supports Test Connection, Open Orca, and Recheck Capabilities, and strictly blocks --yolo or any permission-bypass flag.',
-          'Fail-Closed Enforcement: Orca Manual mode alone does not prove end-to-end mutation approval interception. Unless verified interception hooks are reported, Orca remains INSUFFICIENT / UNVERIFIED and blocked from Strict Deterministic completion, with zero silent fallback.',
+          'Native Agent Bridge (`native_gemini` — Available): Runs your local Gemini CLI through the built-in Local Agent Bridge with `FULL` approval enforcement and `VERIFIED` execution trust across Flexible, Controlled, and Strict Deterministic modes.',
+          'Orca-managed Agent (`orca_gemini` — Available with limitations, Requires external configuration or credentials): Inspects an external Orca CLI installation (`>= 0.5.0` or `GAMEDEV_ORCA_BIN`) via official JSON commands, supports Test Connection, Open Orca, and Recheck Capabilities, and strictly blocks `--yolo` or any permission-bypass flag.',
+        ],
+        warning:
+          'Fail-Closed Security Rule: GameDev AI Workspace NEVER launches Gemini with `--yolo`. Orca Manual mode alone does not prove end-to-end mutation approval interception, so unless verified hooks are reported, Orca remains INSUFFICIENT / UNVERIFIED and is blocked from Strict Deterministic completion without silent fallback.',
+      },
+      {
+        heading: 'E. Common Errors & How to Recover',
+        bullets: [
+          '"Gemini CLI Not Connected" in Right Inspector: Check that you are running Electron Desktop (not Browser Preview), run `gemini --version` in a terminal to confirm installation, then restart the app.',
+          '"Invalid project directory" when registering: Make sure the path exists on disk and points to the project root folder (containing `Assets/` and `ProjectSettings/` for Unity).',
+          'Cannot find a workspace tab on a smaller laptop screen: Use the `<` / `>` scroll arrows or the `⋯` ("All workspace views") menu in the Top Bar center switcher.',
         ],
       },
       {
-        heading: '4. Registering a Unity or Unreal Project',
-        steps: [
-          'Click "Register Project" in the top-right corner of the Top Bar.',
-          'In Electron Desktop, click "Browse Folder" to select your local Unity (Assets/ + ProjectSettings/) or Unreal (*.uproject) directory. In Browser Preview, enter a sample project name and virtual path.',
-          'Confirm registration. The workspace automatically scans the project directory, detects the engine version, and checks whether a Git repository is present.',
+        heading: 'F. Limitations & Availability',
+        bullets: [
+          'Workspace registration, Explorer, Editor, Deterministic Execution, Team, Art Direction, and Help: Available.',
+          'Live Gemini CLI responses: Requires external configuration or credentials (`@google/gemini-cli` signed in on Desktop).',
+          'Auto-Updater: Not yet implemented in this QA build; updates are installed manually via the verified Windows package.',
         ],
       },
     ],
@@ -86,35 +122,63 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'chapter-b',
     code: 'Chapter B',
-    title: 'Main Workspace, Project Explorer & File Editor',
+    title: 'Main Workspace, Project Explorer, Code Editor & Safe Saving',
     category: 'chapters',
     availability: 'Available',
     summary:
-      'Navigate the 3-column IDE layout, edit Unity C# / Unreal C++ scripts safely, attach files to Gemini Agent context, and review proposed diffs before any file changes.',
+      'Learn every part of the 3-column IDE layout, how to find and edit C#/C++/JSON files safely with Monaco Editor, how SHA-256 save protection prevents overwrites, and how to attach files to Gemini Agent.',
     body: [
       {
-        heading: '1. Main Workspace Layout',
-        bullets: [
-          'Top Bar: Project breadcrumb, Engine & Git branch indicator, central mode switcher (Editor, Gemini Agent, Execution, Approvals, Team, Help), runtime indicator, and Register Project button.',
-          'Left Sidebar: Switch between Explorer (file tree + code search), Projects (switch/refresh/remove), Git (branch, commit, revert), and Team quick links.',
-          'Center Workbench: Hosts the active view (Code Editor, Gemini Agent Chat, Deterministic Execution Framework, Approval Diff Viewer, Team Collaboration, or Help & Documentation).',
-          'Right Inspector: Live Pending Approvals queue, Gemini CLI status, active file metadata, and Team file claim toggles.',
-          'Bottom Panel: Activity Log, File Recovery Snapshots, Git Checkpoints, Team Activity stream, and System Output.',
-        ],
-      },
-      {
-        heading: '2. Asking the Agent to Analyze Your Project',
-        steps: [
-          'Switch to the "Gemini Agent" view in the Top Bar.',
-          'Attach relevant scripts by clicking the file chips in the Context bar (or click "Attach to Chat" in the Right Inspector while viewing a file in the Editor).',
-          'Type a clear technical prompt (for example: "Review PlayerMovementController.cs for FixedUpdate frame-rate bugs and suggest a deterministic fix").',
-          'Review the structured analysis. Any proposed file changes are staged as Approval Operations — no project file is modified until you explicitly approve it.',
-        ],
-      },
-      {
-        heading: '3. Safe Editing & Approval Boundary',
+        heading: 'A. What Is This Section & When to Use It?',
         paragraphs: [
-          'Direct user edits in the Code Editor save with SHA-256 optimistic concurrency checks so stale tabs never overwrite external edits. Agent-proposed edits appear in the "Approvals" view with side-by-side/unified diffs and require explicit Approve or Reject actions.',
+          'The Editor workspace is your everyday home base for reading and editing game scripts (`.cs`, `.cpp`, `.h`, `.shader`, `.json`, `.md`). Even if you have never used a code editor before, every panel has one clear job.',
+        ],
+      },
+      {
+        heading: 'B. Understanding the 5 Screen Zones',
+        bullets: [
+          'Top Bar: Shows the app title, active project & Git branch, the 9 main view tabs (`Editor`, `Gemini Agent`, `Execution`, `Art Direction`, `Animation Studio`, `Approvals`, `Team`, `Token Benchmark`, `Help`), runtime status, and `Register Project`.',
+          'Left Sidebar: Four quick tabs — `Explorer` (your project files + full-text code search), `Projects` (switch, refresh, or unregister projects), `Git` (branches, commits, safe revert), and `Team` quick view.',
+          'Center Workbench: Displays whichever main view you selected in the Top Bar. In `Editor` mode, this hosts your open file tabs and the Monaco code editor.',
+          'Right Inspector: Three tabs — `Approvals` (Gemini CLI health + pending AI edits), `Project` (Unity/Unreal metadata, script counts, packages), and `File Info` (file size, language, genuine 64-character SHA-256 digest, `Attach File to Agent Context`, and Team file claim toggle).',
+          'Bottom Panel: Five tabs — `Activity Log`, `Team Feed`, `Recovery` (task rollbacks & file snapshots), `Git Status`, and `Output` (runtime messages). Click the chevron on the right to collapse or expand it.',
+        ],
+      },
+      {
+        heading: 'C. Step-by-Step: Opening, Editing & Saving a Script Safely',
+        steps: [
+          'In Left Sidebar → Explorer, click a folder arrow (for example `Assets/Scripts`) to expand it, then click a file such as `PlayerMovementController.cs`.',
+          'The file opens in a tab in the Center Workbench using the `gamedev-dark` Monaco editor.',
+          'Make your edit. An unsaved indicator dot appears on the tab so you know changes are not written to disk yet.',
+          'Press `Ctrl+S` (Windows/Linux) or `Cmd+S` (macOS), or click the Save button in the Editor toolbar. The workspace checks the file\'s SHA-256 digest before writing so you never accidentally overwrite an edit made outside the app (for example, inside Unity or Visual Studio).',
+          'To let Gemini Agent inspect this file, open Right Inspector → File Info and click "Attach File to Agent Context".',
+        ],
+      },
+      {
+        heading: 'D. Key Explorer & Editor Controls Explained',
+        bullets: [
+          'Search box in Explorer: Searches inside text files across your project without touching Unity `Library/` or `.git/` folders.',
+          'New File / New Folder / Rename / Delete buttons: Create, rename, or delete entries strictly inside your project root. Deleting a file ALWAYS opens a confirmation dialog first and records an entry in the Activity Log.',
+          'Unsaved Tab Guard: If you try to close a modified tab or switch away with unsaved edits, the editor warns you instead of silently discarding your work.',
+          'Binary File Protection: Images, audio, prefabs marked binary, and `.dll` files are automatically marked `Binary Protected (Read-only)` so text editing cannot corrupt them.',
+        ],
+      },
+      {
+        heading: 'E. Practical Beginner Example: Asking Gemini About a Script',
+        steps: [
+          'Open `Assets/Scripts/PlayerMovementController.cs` in the Editor.',
+          'Open Right Inspector → File Info and click "Attach File to Agent Context".',
+          'You are switched to `Gemini Agent` with `PlayerMovementController.cs` shown as an attached chip above the prompt box.',
+          'Ask in plain language (English or Persian/RTL): "Explain what FixedUpdate does in this script and point out any bugs."',
+          'Read the explanation. Zero files are modified during analysis.',
+        ],
+      },
+      {
+        heading: 'F. Approvals, Safety & Common Errors',
+        bullets: [
+          'Path Boundary Protection: Attempts to open or write paths like `../outside.txt` or symlinks escaping the project root are always blocked.',
+          '"File changed on disk" save conflict: Another program (like Unity or Git) changed the file while your tab was open. Reload the file or copy your edits before saving so you do not lose external work.',
+          'Agent proposed a change instead of editing directly: This is intentional! Open Top Bar → Approvals (or Right Inspector → Approvals) to inspect the unified Diff before approving.',
         ],
       },
     ],
@@ -122,59 +186,69 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'chapter-c',
     code: 'Chapter C',
-    title: 'Agent Execution & Deterministic Framework',
+    title: 'Gemini Agent, Execution Workspace, Approvals & Recovery',
     category: 'chapters',
     availability: 'Available',
     summary:
-      'Use Execution Modes, Provider Selection, structured Task Contracts, plan-bound approvals, verification gates, Operation Replay, Task Re-execution, safe rollback, and Managed Git Worktrees.',
+      'Understand how Gemini Agent conversations, sessions, Execution Modes, Task Contracts, plan-bound Approvals, Verification, Operation Replay, Safe Rollback, and Managed Git Worktrees protect your game project.',
     body: [
       {
-        heading: '1. Choosing an Execution Mode',
+        heading: 'A. What Is This Section & When to Use It?',
+        paragraphs: [
+          'Use **Gemini Agent** (Top Bar → Gemini Agent) when you want to ask questions, attach files, discuss game architecture, or request proposed code edits and Unity CLI actions. Use **Execution** (Top Bar → Execution) when you want structured, audited, step-by-step task execution with mandatory verification and rollback. Use **Approvals** (Top Bar → Approvals) to inspect exact line-by-line diffs before anything touches your project.',
+        ],
+      },
+      {
+        heading: 'B. Gemini Agent Sessions, Context & Model Controls',
         bullets: [
-          'Flexible Mode: Routine non-destructive file operations may proceed within granted RBAC permissions; destructive or sensitive steps (deletions, shell commands, dependency installs, Git mutations, config changes) still require explicit user approval.',
-          'Controlled Mode (Default): Requires a validated structured Execution Plan and explicit user approval before running steps in sequence.',
-          'Strict Deterministic Mode: Pins Git commit + SHA-256 file fingerprint, records fixed random seed, prompt version, model, dependencies, and runtime, rejects unplanned edits or unapproved tool calls, blocks silent retries, and requires a provider with FULL approval enforcement.',
+          'Conversations / Sessions Sidebar: Keep separate chats for different gameplay features so each topic stays focused and uses fewer tokens. Conversations are strictly private to your local account.',
+          'Context Attachment Chips: Click file chips (or use Right Inspector → Attach File to Agent Context) to send exact file contents. The app also injects project engine info, active team file claims, and pinned Shared Knowledge automatically.',
+          'Model Selector: Lets you inspect or switch the Gemini CLI model used for responses (note: live model execution requires Desktop + authenticated Gemini CLI).',
+          'Unity Context Bar & "Propose Unity Action" Drawer: When a Unity project is active, Gemini Agent shows the detected Unity version, CLI status, and Pipeline status, and lets you stage structured Unity proposals (Diagnostics, Run Edit/Play Tests, Build, Recompile) that ALWAYS require explicit human Approve & Execute.',
+          'Persian / RTL & Mixed-Language Support: Writing prompts in Persian or Arabic automatically aligns paragraphs right-to-left while keeping code snippets, file paths (`Assets/Scripts/Player.cs`), and commands left-to-right so paths never get scrambled.',
+        ],
+      },
+      {
+        heading: 'C. Choosing an Execution Mode (Execution Workspace)',
+        bullets: [
+          'Flexible Mode: Routine non-destructive file steps within your RBAC role may run with full logging, while destructive or sensitive operations (deletions, shell commands, dependency installs, Git mutations, config changes) STILL require explicit approval.',
+          'Controlled Mode (Default — Best for Beginners): Builds a clear, validated Execution Plan showing every target file and step, then pauses in `AWAITING_APPROVAL` until you review and click Approve Plan.',
+          'Strict Deterministic Mode: Pins your Git commit + SHA-256 project fingerprint, fixed seed, prompt version, model, and runtime; blocks unplanned edits or unapproved tools; disallows silent retries; and requires a provider with `FULL` approval enforcement.',
         ],
         warning:
           'Honesty Notice: Strict Deterministic Mode strongly improves execution-layer reproducibility and auditability, but cannot guarantee identical outputs from a probabilistic LLM or nondeterministic external tools.',
       },
       {
-        heading: '2. Execution State Machine Lifecycle',
+        heading: 'D. Execution State Machine, Approvals & Verification',
         paragraphs: [
-          'Every task moves through validated backend transitions persisted in SQLite so interrupted work can recover safely across restarts:',
-          'IDLE → PLANNING → VALIDATION → AWAITING_APPROVAL → EXECUTING → VERIFYING → COMPLETED',
-          'Terminal/exception states include REJECTED, BLOCKED (external project drift, file lock conflict, or unavailable verification tool), VERIFICATION_FAILED, ROLLBACK_REQUIRED, FAILED, and CANCELLED.',
+          'Every structured task follows a backend-validated lifecycle saved in SQLite so interrupted work recovers cleanly across restarts:',
+          '`IDLE → PLANNING → VALIDATION → AWAITING_APPROVAL → EXECUTING → VERIFYING → COMPLETED`',
+          'Safety stop states include `REJECTED`, `BLOCKED` (external file drift, teammate file claim, or unavailable verification tool), `VERIFICATION_FAILED`, `ROLLBACK_REQUIRED`, `FAILED`, and `CANCELLED`.',
         ],
-      },
-      {
-        heading: '3. Plan-Bound Approvals & Tamper Protection',
-        paragraphs: [
-          'When you approve an Execution Plan, the backend computes a SHA-256 hash of the exact steps, target files, and content. If the plan changes after approval, the previous approval is immediately invalidated and the task returns to AWAITING_APPROVAL. If project files change externally after approval, execution pauses into BLOCKED and requires explicit revalidation.',
-        ],
-      },
-      {
-        heading: '4. Verification, Operation Replay & Task Re-execution',
         bullets: [
-          'Mandatory Verification: A task cannot enter COMPLETED unless all required verification checks pass and all required verification tools are available.',
-          'Operation Replay: Reproduces recorded file steps against the pinned baseline fingerprint. If live workspace state differs, replay is blocked. Non-idempotent side effects require explicit renewed authorization.',
-          'Task Re-execution (Gemini): Creates a brand-new attempt with a fresh Execution Plan that ALWAYS stops in AWAITING_APPROVAL for fresh user sign-off.',
-          'Safe Rollback: Restores only files modified by that task and preserves any file modified externally by you or a teammate after the task ran.',
+          'Plan-Bound Approvals: Clicking "Approve Plan" binds a SHA-256 hash to the exact plan steps and target files. If the plan changes or files on disk drift externally, approval is invalidated immediately.',
+          'Approval Queue Synchronization: If you later restore a file snapshot or roll back a task, the Approvals view automatically updates that operation badge from `applied` to `restored` or `reverted` (never falsely marking it `rejected`).',
+          'Mandatory Verification: A task cannot reach `COMPLETED` unless every required check passes (file existence, SHA-256 match, zero unexpected edits).',
         ],
       },
       {
-        heading: '5. Managed Git Worktrees (Desktop Git Repositories)',
-        paragraphs: [
-          'In Execution → Providers & Worktrees, desktop users with a local Git repository can inspect all linked and unmanaged Git worktrees, create isolated per-task branch worktrees, detect conflicting team branches, and safely remove clean worktrees.',
+        heading: 'E. Snapshots, Operation Replay, Safe Rollback & Git Worktrees',
+        bullets: [
+          'Pre-Change File Snapshots (Bottom Panel → Recovery): Captured automatically BEFORE any approved AI edit writes to disk. Click "Restore File" to undo a single file.',
+          'Task Rollback (Execution → Verification & Diffs or Bottom Panel → Recovery): Restores only files changed by that task and automatically preserves any file you edited manually afterward.',
+          'Operation Replay vs Task Re-execution: Operation Replay re-applies recorded file steps against the exact baseline fingerprint (blocked if files drifted); Task Re-execution starts a brand-new attempt that always pauses in `AWAITING_APPROVAL`.',
+          'Managed Git Worktrees (Execution → Providers & Worktrees): On Electron Desktop with Git, create isolated branch directories for parallel tasks. Safe removal NEVER runs `--force` and refuses to delete dirty worktrees.',
+          'Safe Provider Switching: Enforces One Task, One Active Execution Owner. Switching between Native Agent Bridge and Orca stops the current session, reconciles files/Git, increments the attempt number, invalidates prior approvals, and returns to `AWAITING_APPROVAL`.',
         ],
         warning:
-          'Git Worktrees are development isolation mechanisms, NOT security sandboxes. Safe removal NEVER uses `git worktree remove --force` and always refuses to delete a worktree containing uncommitted or untracked changes.',
+          'Git Worktrees isolate files during development, but they are NOT security sandboxes. Always review every plan and diff before approving.',
       },
       {
-        heading: '6. Safe Provider Switching, External Change Detection & Launch Reliability',
+        heading: 'F. Common Errors & Recovery',
         bullets: [
-          'One Task, One Active Execution Owner: A task cannot execute simultaneously on Native Agent Bridge and Orca. Active provider sessions and launch operation IDs are persisted in SQLite (`provider_sessions`) to prevent duplicate launches after interrupted responses.',
-          'External Change Detection: Click "Check External Changes" on any active task to compare live files and Git status against the pinned baseline fingerprint. External changes never inherit existing approvals.',
-          'Safe Reconciled Provider Switching: Switching providers pauses and inspects the active session (blocking if state is UNKNOWN or unconfirmed), stops the prior agent, captures current filesystem/Git state, increments attemptNumber, invalidates prior approvals, records `provider_switch_audit`, and returns the task to AWAITING_APPROVAL.',
+          'Task enters `BLOCKED`: Look at the reason banner — usually another teammate claimed the file, or the file changed on disk after you approved the plan. Click "Check External Changes" and either "Revalidate & Rebaseline" or "Cancel".',
+          'Cannot click "Approve Plan": Check your active team role in Top Bar → Team. `Reviewer` accounts are read-only; switch to `Developer`, `Lead`, or `Owner`.',
+          'Want to undo an approved change immediately: Open Bottom Panel → Recovery and click "Restore File" or "Rollback Task", then confirm in the safety dialog.',
         ],
       },
     ],
@@ -186,27 +260,43 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'chapters',
     availability: 'Available',
     summary:
-      'Coordinate multi-developer teams with RBAC roles, centralized Git hosting, shared project knowledge, file claims, conflict detection, and strict personal privacy boundaries.',
+      'Coordinate multiple developers and AI agents safely with backend-enforced RBAC roles, centralized Git hosting, shared project knowledge, active file claims, and strict personal privacy boundaries.',
     body: [
       {
-        heading: '1. Centralized Project Authority & Personal Privacy',
-        bullets: [
-          'Shared across the team: Central Git repository, project-scoped tasks, shared project knowledge entries, active file claims, and authorized team activity events.',
-          'Strictly private to each developer: Local Gemini CLI credentials, private chat conversations, personal agent context, and local uncommitted experiments.',
-        ],
-      },
-      {
-        heading: '2. Team Roles (Backend-Enforced RBAC)',
-        bullets: [
-          'Owner & Lead: Full permissions including team membership management, hosting configuration, dependency changes, Git reverts, and plan approvals.',
-          'Developer: Can edit files, claim files, stage/approve routine plans, create worktrees, and publish shared knowledge. Cannot install dependencies or revert Git commits without Lead/Owner privileges.',
-          'Reviewer (Read-Only): Can inspect code, plans, diffs, and history, but is blocked by the backend from approving mutating plans or creating/removing worktrees.',
-        ],
-      },
-      {
-        heading: '3. Preventing Multi-Agent File Conflicts',
+        heading: 'A. What Is This Section & When to Use It?',
         paragraphs: [
-          'Before modifying shared files, claim them from the Right Inspector or Team → Overview. The Deterministic Execution Controller automatically checks both active execution file locks and teammate file claims, blocking overlapping tasks before any overwrite can happen.',
+          'Open **Top Bar → Team** whenever two or more people (or multiple AI agents) work on the same game project. Even solo developers benefit from pinning architectural rules in Shared Knowledge so Gemini Agent remembers your project conventions.',
+        ],
+      },
+      {
+        heading: 'B. Centralized Project Authority vs Personal Privacy',
+        bullets: [
+          'Shared with the Team: Central Git repository metadata, project tasks, pinned Shared Project Knowledge, active file claims, and shared Team Activity events.',
+          'Strictly Private to You: Your local Gemini CLI login/credentials, your private chat conversations, your personal agent memory, and uncommitted local experiments are NEVER shared with teammates.',
+        ],
+      },
+      {
+        heading: 'C. Team Roles (Backend-Enforced RBAC)',
+        bullets: [
+          'Owner & Lead: Full project permissions — manage team members, configure Git hosting, approve plans, install dependencies/packages, and run Git safe reverts.',
+          'Developer: Edit files, claim files, stage and approve routine code/art/execution plans, create worktrees, and publish Shared Knowledge. Cannot install dependencies or revert Git commits without Lead/Owner authority.',
+          'Reviewer (Read-Only): Inspect files, execution plans, diffs, validation reports, and history, but blocked by the backend from approving mutating plans, writing files, or modifying Git/worktrees.',
+        ],
+      },
+      {
+        heading: 'D. Step-by-Step: Claiming Files & Pinning Shared Knowledge',
+        steps: [
+          'Open Top Bar → Team → Members to verify your active member profile and RBAC role.',
+          'Open Team → Shared Knowledge, write a rule (e.g., "All character controllers use FixedUpdate at 60Hz"), optionally link related files, and click Pin so Gemini Agent includes it in team sessions.',
+          'Before editing a busy script (such as `PlayerMovementController.cs`), open it in Editor → Right Inspector → File Info and click "Claim File for Active Agent".',
+          'When finished committing your changes, click "Release File Claim" so teammates can edit that file without triggering conflict blocks.',
+        ],
+      },
+      {
+        heading: 'E. Common Errors & Limitations',
+        bullets: [
+          'Execution task blocked by file claim: Check Team → Overview or Right Inspector → File Info to see which teammate claimed the file and coordinate before overriding.',
+          'Shared Knowledge sync vs Git sync: Shared Knowledge lives in the workspace SQLite hub separately from Git commits so team notes do not pollute your Git history.',
         ],
       },
     ],
@@ -218,22 +308,46 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'chapters',
     availability: 'Available with limitations',
     summary:
-      'Initialize repositories, create and switch branches, inspect diffs, commit changes, run safe inverse reverts, and understand the difference between Git Checkpoints and File Snapshots.',
+      'Use the built-in Git sidebar and Bottom Panel to initialize repositories, create branches, inspect changed files, write validated commits, run non-destructive Safe Reverts, and understand Git Checkpoints vs File Snapshots.',
     body: [
       {
-        heading: '1. Git Operations in the Left Sidebar',
-        steps: [
-          'Open the "Git" tab in the Left Sidebar to inspect the current branch, modified files, and recent commit log.',
-          'Use "Create Branch" to isolate features, enter a commit message and click "Commit Changes", or click "Safe Revert" on a commit to create a non-destructive inverse commit.',
+        heading: 'A. What Is This Section & When to Use It?',
+        paragraphs: [
+          'Git is your game project\'s permanent time machine. Open **Left Sidebar → Git** whenever you want to save a milestone commit, start a safe side branch for a new feature, or undo an earlier commit cleanly without losing history.',
         ],
-        warning:
-          'GameDev AI Workspace never performs automatic `git reset --hard` or `git push --force`. Remote push/pull authentication relies on your local Git credentials configured on your workstation (Requires external configuration or credentials).',
       },
       {
-        heading: '2. Git Checkpoints vs File Recovery Snapshots',
+        heading: 'B. Before You Start',
         bullets: [
-          'Non-Destructive Git Checkpoints: Pinned under `refs/gamedev-ai/checkpoints/<taskId>` using `git stash create` + `git update-ref` without touching your working tree or staging area.',
-          'File Recovery Snapshots: Exact before/after content + SHA-256 hashes stored in SQLite for every file mutated by an approved task, enabling single-file or task-level rollback while preserving unrelated external edits.',
+          'Electron Desktop requires Git installed on your workstation (`git --version`).',
+          'Browser Preview includes a simulated Git state for exploring branches and commits safely.',
+          'Pushing or pulling to remote hosts (GitHub, GitLab, Bitbucket) uses your workstation\'s existing SSH keys or Git Credential Manager (`Requires external configuration or credentials`).',
+        ],
+      },
+      {
+        heading: 'C. Step-by-Step: Branching, Committing & Safe Reverting',
+        steps: [
+          'Click the "Git" tab in the Left Sidebar. If your folder is not a Git repository yet, click "Initialize Git Repository".',
+          'To test an idea safely without affecting `main`, click "Create Branch" and give it a clear name (for example `feature/dash-physics`).',
+          'Review modified files (`M` modified, `A` added, `D` deleted, `?` untracked) in the Changed Files list.',
+          'Type a clear commit message (blank or whitespace-only messages are intentionally disabled to prevent empty commits) and click "Commit Changes".',
+          'To undo an older commit safely, click "Safe Revert" next to that commit and confirm in the Destructive Action modal. This creates a clean inverse commit (`git revert --no-edit`) rather than erasing history.',
+        ],
+        warning:
+          'GameDev AI Workspace NEVER runs automatic `git reset --hard`, `git clean -fd`, or `git push --force`. Your uncommitted edits and shared history are protected.',
+      },
+      {
+        heading: 'D. Git Checkpoints vs File Recovery Snapshots',
+        bullets: [
+          'Non-Destructive Git Checkpoints: Stored under `refs/gamedev-ai/checkpoints/<taskId>` using `git stash create` + `git update-ref` without touching your working tree or staging area.',
+          'Pre-Change File Snapshots: Exact before/after file contents + SHA-256 hashes stored in SQLite for every file edited by an approved AI task or Unity package install — works even in projects without Git initialized.',
+        ],
+      },
+      {
+        heading: 'E. Common Errors & Limitations',
+        bullets: [
+          '"Commit Changes" button is disabled: Either there are zero changed files, your commit message is blank/whitespace, or Git is not initialized yet.',
+          'Merge conflict alert in Bottom Panel → Git Status: Resolve conflicted files carefully in the Editor before committing; the app never silently auto-merges conflicts.',
         ],
       },
     ],
@@ -248,32 +362,90 @@ const GUIDE_SECTIONS: GuideSection[] = [
       'Define and enforce one centralized, versioned Project Art Bible, Reference Asset Library with explicit roles & SHA-256 hashes, Persistent Character Identity, 8-category Production Profiles, deterministic Art Direction Compiler, Asset Production Contracts, and Change Impact Analysis.',
     body: [
       {
-        heading: '1. Structured Project Art Bible & Mandatory Rules',
+        heading: 'A. What Is This Section & When to Use It?',
         paragraphs: [
-          'Open Top Bar → Art Direction → Art Bible to author structured rules across all 7 required categories: Global Art Direction, Color & Lighting, Character Design, Environment & Props, Animation Direction, VFX Direction, and Technical Standards.',
-          'Each rule is classified as Mandatory Constraint, Preferred Characteristic, Optional Stylistic Guidance, Category-Specific Constraint, or Technical Requirement. Mandatory constraints are enforced in the backend and cannot be silently overridden by an Agent, Recipe, or Production Profile.',
+          'Open **Top Bar → Art Direction** before generating or authoring any game art or animations. It acts as your studio\'s single source of truth so every sprite, rig, prop, and animation follows the exact same colors, proportions, and technical standards.',
+        ],
+      },
+      {
+        heading: 'B. Structured Project Art Bible & Mandatory Rules',
+        paragraphs: [
+          'Open **Art Direction → Art Bible** to author structured rules across all 7 required categories: Global Art Direction, Color & Lighting, Character Design, Environment & Props, Animation Direction, VFX Direction, and Technical Standards.',
+          'Each rule has a priority tier: `Mandatory Constraint`, `Preferred Characteristic`, `Optional Stylistic Guidance`, `Category-Specific Constraint`, or `Technical Requirement`. Mandatory constraints are enforced in the backend and cannot be silently overridden by an Agent, Recipe, or Production Profile.',
         ],
         warning:
           'Approving a new Art Bible version supersedes the previous version, persists a Change Impact Report under Impact & Versions, and marks older contracts as invalidated — without ever silently regenerating or overwriting existing assets.',
       },
       {
-        heading: '2. Reference Asset Library & Persistent Character Identity',
+        heading: 'C. Reference Asset Library & Persistent Character Identity',
         bullets: [
-          'Every reference in Art Direction → Reference Library carries an explicit role (Character Identity, Art Style, Color, Composition, Motion, Material, Environment, or Shape & Silhouette) and a deterministic SHA-256 hash.',
-          'Reference paths are strictly confined inside the project directory (blocking ../ traversal, absolute paths, .git/, and Library/). Preview uploads validate PNG/JPEG/WebP data URLs up to 1.5 MB.',
-          'In Art Direction → Characters, bind approved front/side/back references, palette, proportions, clothing, and distinctive features to a Persistent Character Identity so Idle, Walk, Run, Attack, Jump, and Death contracts reuse the exact same approved character identity.',
+          'Every reference in **Art Direction → Reference Library** carries an explicit role (`Character Identity`, `Art Style`, `Color`, `Composition`, `Motion`, `Material`, `Environment`, or `Shape & Silhouette`) and a deterministic SHA-256 hash.',
+          'Reference paths are strictly confined inside the project directory (blocking `../` traversal, absolute paths, `.git/`, and `Library/`). Preview uploads validate PNG/JPEG/WebP data URLs up to 1.5 MB.',
+          'In **Art Direction → Characters**, bind approved front/side/back references, palette, proportions, clothing, and distinctive features to a Persistent Character Identity so Idle, Walk, Run, Attack, Jump, and Death contracts reuse the exact same approved character.',
         ],
       },
       {
-        heading: '3. Production Profiles, Compiler & Asset Production Contracts',
+        heading: 'D. Step-by-Step: Production Profiles, Compiler & Asset Production Contracts',
         steps: [
-          'Configure category rules in Art Direction → Production Profiles (all 8 categories supported: Character, Environment, Prop, 2D Animation, 2D Skeletal, 3D Animation, VFX, UI Art). Attempts to override mandatory Art Bible rules are rejected by the backend.',
-          'Open Art Direction → Compiler & Contracts, select an Asset Category, Production Profile, optional Character Identity, optional Recipe, approved References, and Target Provider Capability Spec, then click Compile Production Contract.',
+          'Configure category standards in **Art Direction → Production Profiles** (all 8 categories supported: Character, Environment, Prop, 2D Animation, 2D Skeletal, 3D Animation, VFX, UI Art). Attempts to override mandatory Art Bible rules are rejected by the backend.',
+          'Open **Art Direction → Compiler & Contracts**, select an Asset Category, Production Profile, optional Character Identity, optional Recipe, approved References, and Target Provider Capability Spec, then click **Compile Production Contract**.',
           'Inspect the compiled instruction package: Art Bible version, mandatory constraints, reference IDs and SHA-256 hashes, prompt instructions, validation criteria, and any unsupported requirements.',
-          'Click Approve Contract as an authorized human (Owner, Lead, or Developer). Agents are blocked from self-approving contracts, references, or Art Bible versions.',
+          'Click **Approve Contract** as an authorized human (Owner, Lead, or Developer). Agents and Reviewers are blocked from approving contracts, references, or Art Bible versions.',
         ],
         warning:
-          'If a target provider spec lacks a mandatory Art Bible capability, the compiler marks the contract BLOCKED. Standard approval is rejected unless an authorized human records an explicit Authorized Alternative note. Target provider specs remain honestly labeled UNCONFIGURED_CLOUD_SPEC with unavailable cost estimates until Global Phase 4+.',
+          'If a target provider spec lacks a mandatory Art Bible capability, the compiler marks the contract BLOCKED. Standard approval is rejected unless an authorized human records an explicit Authorized Alternative note. Check the Top Bar Art Direction status badge for active Animation Studio modules (`2D Frame`, `2D Skeletal`, `3D Character`, `VFX & Environment Planned`, `Cloud Needs Key`).',
+      },
+    ],
+  },
+  {
+    id: 'chapter-g',
+    code: 'Chapter G',
+    title: 'Animation Art Studio (2D Frame, 2D Skeletal & 3D Character Active)',
+    category: 'chapters',
+    availability: 'Available with limitations',
+    summary:
+      'Create contract-bound 2D Frame-by-Frame, 2D Skeletal, and 3D Character animations with explicit human job approval, deterministic local processing/rig authoring, interactive 2D/3D Canvas viewports, immutable keyframe & root-motion revisions, explicit 3D retargeting checks, and zero-cost Operation Replay. VFX & Environment remains Planned / Not yet implemented.',
+    body: [
+      {
+        heading: 'A. Four Animation Categories & Real Availability',
+        bullets: [
+          '2D Frame-by-Frame (`Available with limitations`): Active end-to-end with presets (`idle`, `walk`, `run`, `attack`, `jump`, `fall`, `hit`, `death`, `interaction`, `custom`), local RGBA PNG processing, spritesheet packing, metadata JSON, timeline review, frame revision, and operation replay.',
+          '2D Skeletal Animation (`Available with limitations`): Active end-to-end with layered RGBA PNG character parts, acyclic bone hierarchy, joint rotation limits, interactive 2D Canvas bone-overlay player, immutable keyframe & layer motion editor, and `local_skeletal_2d_authoring`. Raster-only cloud providers (`gemini_cloud_image`) are truthfully blocked from producing skeletal rig data.',
+          '3D Character Animation (`Available with limitations`): Active end-to-end with deterministic Text-to-Motion presets, Unity Humanoid (15 required Mecanim bones) and Generic (quadruped) skeletons, Root Motion modes (`in_place`, `apply_root_motion`, `bake_into_pose`), interactive Canvas 3D forward-kinematics orbit viewport, immutable 3D keyframe & root-motion revisions, and explicit skeleton retargeting checks via `local_motion_3d_authoring` ($0 cloud cost). Reference-Video-to-Motion and cloud 3D motion remain blocked until a verified external 3D API & credentials are configured; native binary `.fbx` is NEVER fabricated.',
+          'VFX & Environment Animation (`Planned / Not yet implemented` — Global Phase 7): Represented in UI/API; backend returns `501 ANIMATION_TYPE_NOT_IMPLEMENTED`.',
+        ],
+      },
+      {
+        heading: 'B. 2D Frame-by-Frame Review, Revision & Operation Replay',
+        bullets: [
+          'Interactive Timeline Player: Play/Pause, Prev/Next frame, Loop toggle, Zoom (1x–4x), Alpha Checkerboard grid, and a Preview-only FPS slider that never mutates source files.',
+          'Side-by-Side Comparison: Compare any two revisions with dimensions, FPS, Art Bible version, and Spritesheet SHA-256.',
+          'Frame-Level Revision: Nudges or tints a single frame into a new immutable revision while preserving previous revisions and immutable raw provider outputs.',
+          'Operation Replay: Re-runs deterministic local PNG resizing, chroma-key alpha cleanup, and spritesheet packing directly from preserved raw outputs with $0 cloud cost.',
+        ],
+      },
+      {
+        heading: 'C. 2D Skeletal Canvas Player, Bone Hierarchy & Keyframe Motion Editor',
+        bullets: [
+          'Interactive 2D Skeletal Canvas Player: Evaluates forward kinematics across layered character part PNGs with Play/Pause, Loop toggle, Zoom (1x–4x), Alpha Grid, continuous time scrubber, and toggleable Bone & Joint Overlay.',
+          'Bone Hierarchy & Layer Inspectors: Inspect parent-child bones, bone lengths, joint rotation constraints, and per-layer bone bindings, Z-order, and visibility.',
+          'Immutable Keyframe Motion Editor: Edit bone rotation/offset keyframes or layer Z-order/visibility and save into a new immutable revision (rev 2, rev 3, ...) with automatic re-validation while preserving earlier revisions.',
+        ],
+      },
+      {
+        heading: 'D. 3D Character Orbit Viewport, Keyframe Revision & Explicit Retargeting',
+        bullets: [
+          'Interactive 3D Orbit Viewport: Evaluates Unity intrinsic Z-X-Y forward kinematics on Canvas with mouse-drag Yaw/Pitch orbit, wheel/slider Zoom, Reset View, Y=0 ground grid, root-motion XZ trail, clickable 3D joints, and live world coordinates. Preview camera controls never mutate source assets.',
+          'Immutable 3D Keyframe & Root-Motion Editor: Edit FPS, Loop, Root Motion mode, bone Euler rotations (`rotX`/`rotY`/`rotZ`), or root position offsets into a brand-new immutable revision while preserving earlier revisions.',
+          'Explicit Retargeting Compatibility Check: Never assumes arbitrary motion fits every skeleton; tests compatibility against Humanoid or Generic target rigs, records mapped/unmapped bones in `retargetingReport`, and re-runs all 7 `char3d_*` checks.',
+        ],
+      },
+      {
+        heading: 'E. Common Errors & Safety',
+        bullets: [
+          'No contracts listed in Create & Jobs: Go to Top Bar → Art Direction → Compiler & Contracts and approve a contract first.',
+          'Cloud image job reports `BLOCKED`: Server-side `GEMINI_API_KEY` is not set; either configure it in the server environment or use the clearly badged `local_test_fixture_2d` / local authoring adapters for offline verification.',
+        ],
       },
     ],
   },
@@ -287,7 +459,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
       'Create, version, save, and reuse repeatable Asset Production Recipes linked to an Art Bible and Production Profile while keeping approvals and historical contracts isolated.',
     body: [
       {
-        heading: '1. Separation of Responsibilities',
+        heading: 'A. Separation of Responsibilities (Plain English)',
         bullets: [
           'Project Art Bible defines HOW THE PROJECT SHOULD LOOK.',
           'Asset Production Recipe defines HOW A CATEGORY OF ASSET IS PRODUCED (prompt templates, required reference roles, generation settings, processing pipeline, validation criteria, export settings).',
@@ -295,10 +467,10 @@ const GUIDE_SECTIONS: GuideSection[] = [
         ],
       },
       {
-        heading: '2. Versioning & Safe Reuse',
+        heading: 'B. Step-by-Step: Creating, Versioning & Reusing a Recipe',
         steps: [
           'Open Top Bar → Art Direction → Recipes to create a new Recipe (v1) or update an existing Recipe (creates v2, v3, etc.).',
-          'Click Use in Compiler on any Recipe card (or pick it in Compiler & Contracts) to apply its templates and settings to a new Asset Production Contract.',
+          'Click "Use in Compiler" on any Recipe card (or pick it in Compiler & Contracts) to apply its templates and settings to a new Asset Production Contract.',
           'Review the compiled package and approve the new contract explicitly.',
         ],
         warning:
@@ -306,6 +478,313 @@ const GUIDE_SECTIONS: GuideSection[] = [
       },
     ],
   },
+  {
+    id: 'chapter-i',
+    code: 'Chapter I',
+    title: 'Visual Consistency Validator',
+    category: 'chapters',
+    availability: 'Available',
+    summary:
+      'Evaluate real PNG files, structured 2D skeletal rigs, and structured 3D character skeletons/clips on disk against the approved Art Bible, technical standards, reference silhouette IoU, skeletal topology, Unity Humanoid mapping, retargeting compatibility, and root motion consistency.',
+    body: [
+      {
+        heading: 'A. Evidence-Backed Technical, Visual, Animation, 2D Skeletal & 3D Character Checks',
+        bullets: [
+          'Technical Checks: File integrity, resolution, alpha transparency, frame count, spritesheet integrity, FPS metadata, and naming convention.',
+          'Visual Checks: RGB palette distance vs Art Bible hex colors, silhouette IoU vs approved Reference PNG, plus subjective lighting/style criteria.',
+          'Animation Checks: Cross-frame ground baseline alignment, bounding-box scale stability, corrupted/duplicate frame detection, and loop continuity.',
+          '2D Skeletal Checks: Structured rig/clip presence (never raster-only), acyclic bone topology (catches cycles/orphans), layer-to-bone PNG integrity, keyframe bone/joint constraint validation, Unity `com.unity.2d.animation` metadata, and subjective motion naturalness (`skel_motion_naturalness_subjective`).',
+          '3D Character Checks (7 `char3d_*` criteria): `char3d_structured_data_present`, `char3d_skeleton_topology_acyclic`, `char3d_unity_rig_and_humanoid_mapping` (15 required Unity Humanoid bones), `char3d_retargeting_compatibility`, `char3d_root_motion_consistency`, `char3d_export_format_truthfulness` (`nativeFbxFabricated === false`), and `char3d_motion_naturalness_subjective` (always `UNVERIFIED`).',
+        ],
+      },
+      {
+        heading: 'B. Truthful Statuses & Hard Approval Blocking',
+        bullets: [
+          '`PASS` / `WARNING` / `FAIL` / `NOT_APPLICABLE` / `UNVERIFIED` are explicitly distinguished.',
+          'Critical `FAIL` checks (including bone cycles, missing Humanoid bones, retargeting mismatches, or root-motion drift) set `canApprove = false` and block human approval on the backend (`VALIDATION_REQUIRED_OR_BLOCKED`).',
+          'Subjective checks (lighting mood, stylistic nuance, 2D/3D motion naturalness) are always marked `UNVERIFIED` with `requiresHumanReview = true` — never fabricated as `PASS`.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'chapter-j',
+    code: 'Chapter J',
+    title: 'Complete Asset Lineage & Version History',
+    category: 'chapters',
+    availability: 'Available',
+    summary:
+      'Inspect and export immutable production lineage (schema 1.2.0-phase6) from Art Bible, References, Profile, Recipe, and Contract through Generation Job, Processing Operations, 2D Skeletal & 3D Character Motion Metadata, Validation Runs, Human Review, Unity Imports, and Git Checkpoints.',
+    body: [
+      {
+        heading: 'A. Immutable Lineage Chain & Privacy Redaction',
+        bullets: [
+          'Every revision retains its Art Bible version, Reference SHA-256 hashes, Profile/Recipe/Contract versions, Provider/Model metadata, Provenance source, Processing Operation hashes (including `replayedFromOperationId`), 2D Skeletal `rigHash`/`clipHash`, 3D Character `motion3dData` (`skeletonHash`, `clipHash`, `rigType`, `rootMotionMode`, `retargetingCompatible`, `nativeFbxFabricated: false`), Validation Runs, Review/Approval, Unity Imports, and Git checkpoint ref/hash.',
+          'Creating a new frame revision, skeletal motion revision, 3D keyframe/retarget revision, or replayed revision never erases the prior revision lineage.',
+          'Click "Export Manifest (.json)" to download a complete JSON record with private prompts, credentials, and personal agent context redacted.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'chapter-k',
+    code: 'Chapter K',
+    title: 'Unity Asset Importer (2D Frame, 2D Skeletal & 3D Character Active)',
+    category: 'chapters',
+    availability: 'Available with limitations',
+    summary:
+      'Stage, approve, validate, and selectively roll back 2D sprite, 2D skeletal, and 3D Humanoid/Generic character imports into Unity with pre-import binary backups, Git checkpoints, bone-curve AnimationClip YAML, Avatar setup metadata, and zero fabricated .fbx files. (For standalone Unity CLI builds, tests & Unity Pipeline, see Chapter N.)',
+    body: [
+      {
+        heading: 'A. Safe Unity 2D, 2D Skeletal & 3D Character Import Workflow',
+        steps: [
+          'Only human-approved revisions passing mandatory Visual Consistency Validation can be planned.',
+          'Open Animation Studio → Unity Export and click "Plan Unity Import" to inspect every target file (create vs overwrite), import configuration, required Unity packages, and — for 3D Character — Humanoid (`animationType=3`) vs Generic (`animationType=2`) Avatar settings and explicit FBX non-fabrication disclosure without writing to disk.',
+          'Click "Approve & Execute Import". The backend enforces explicit overwrite confirmation when existing files would be replaced, writes binary pre-import backups and a non-destructive Git checkpoint, writes verified artifacts (for 3D Character: `_Skeleton3D.json`, `_MotionClip3D.json`, `_Motion3D.anim` Unity YAML 3D bone curves, `_Unity3DAvatarSetup.json`, and optional `_preview_turntable.png`), and runs 4 post-import disk checks (explicitly verifying zero `.fbx` files were fabricated).',
+          'Use "Selective Rollback" anytime to restore overwritten originals, remove untouched new files, and preserve any post-import external edits.',
+        ],
+        warning:
+          '2D Skeletal export targets Unity official `com.unity.2d.animation` only. 3D Character export outputs verified Unity YAML `.anim` + Avatar setup JSON and NEVER fabricates binary `.fbx` files. VFX & Environment Unity importer is Planned / Not yet implemented (Global Phase 7).',
+      },
+    ],
+  },
+  {
+    id: 'chapter-l',
+    code: 'Chapter L',
+    title: 'Cloud Providers, Costs & Security',
+    category: 'chapters',
+    availability: 'Requires external configuration or credentials',
+    summary:
+      'Manage cloud generation provider availability, server-side GEMINI_API_KEY configuration, truthful capability gating (raster vs 2D rig vs 3D motion vs Reference-Video-to-Motion), per-job/project/user cost limits, idempotency deduplication, cancellation semantics, and RBAC approval gates.',
+    body: [
+      {
+        heading: 'A. Provider Registry & Credential Security',
+        bullets: [
+          'Gemini Cloud Image (`gemini_cloud_image`): Reads `GEMINI_API_KEY` exclusively on the server process. Reports `BLOCKED_BY_MISSING_CREDENTIALS` if unset. Explicitly declares `supportsStructuredSkeletalRig: false`, `supportsStructured3DMotion: false`, and `supportsReferenceVideoToMotion: false`.',
+          'Local Deterministic 2D Skeletal & 3D Motion Authoring (`local_skeletal_2d_authoring`, `local_motion_3d_authoring`): Local structured authoring providers ($0 cloud cost; native binary `.fbx` export and Reference-Video-to-Motion remain false and honestly disclosed).',
+          'Local Test Fixtures (`local_test_fixture_2d`, `local_test_fixture_3d`): Clearly labeled `NON_PRODUCTION_TEST_FIXTURE` for deterministic 2D and 3D defect testing; never presented as real cloud generation.',
+          'Planned Cloud 3D Motion Provider (`planned_3d_motion_cloud`): Honestly marked `BLOCKED_BY_MISSING_CREDENTIALS` until a verified external 3D motion API and credentials are configured.',
+          'Cost Limits, Deduplication & Cancellation: Per-job limit, project budget limit, and optional user quota block over-budget jobs with `COST_LIMIT_REACHED` before submission; duplicate idempotency keys deduplicate; cancellation distinguishes `local_cancelled` vs `confirmed_remote_cancelled`.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'chapter-m',
+    code: 'Chapter M',
+    title: 'Token Benchmark & Context Engineering Lab',
+    category: 'chapters',
+    availability: 'Available with limitations',
+    summary:
+      'Measure, compare, and optimize context-window efficiency across game-development scenarios with honest telemetry provenance, deterministic Context Engineering Lab experiments, and per-project token budgets.',
+    body: [
+      {
+        heading: 'A. Purpose & Three Workspace Views',
+        paragraphs: [
+          'Open **Top Bar → Token Benchmark** to see how much prompt text, shared knowledge, and code are sent to AI workflows, compare Baseline vs Optimized runs, and set token budgets without fabricating provider billing numbers.',
+        ],
+        bullets: [
+          'Benchmark Suite: Runs reproducible suites (Suites A through H covering Unity C#, Unreal C++, Art Direction, Animation, Team Knowledge, and Multi-File tasks). Suite D (Blender) is explicitly labeled Deferred until a real Blender integration exists.',
+          'Context Engineering Lab: Compares context-shaping strategies (file slicing, pinned knowledge budgets, diff-only context, and summary compression) side by side and exports JSON or Markdown benchmark reports.',
+          'Governance & Budgets: Configures per-task and per-project token warning/hard-cap thresholds, inspects budget compliance history, and prevents runaway context inflation.',
+        ],
+      },
+      {
+        heading: 'B. Telemetry Provenance (Never Fabricated)',
+        bullets: [
+          'Provider-Reported: Real usage counts returned directly by an authenticated provider/CLI response.',
+          'Locally Estimated: Deterministic local token estimation computed from exact prompt/file payloads when a live provider response is unavailable (for example, in offline runs or Browser Preview).',
+          'Workflow Proxy: Structural or step-level measurement derived from local workspace artifacts when provider billing telemetry does not apply.',
+        ],
+        warning:
+          'Always check the provenance badge before comparing runs. Locally Estimated and Workflow Proxy numbers are deterministic engineering baselines, not billed provider invoices.',
+      },
+      {
+        heading: 'C. Practical Tips & Limitations',
+        bullets: [
+          'Browser Preview and offline desktop runs operate deterministically using Locally Estimated / Workflow Proxy provenance unless a live authenticated Gemini CLI session reports real provider token counts.',
+          'Use "Export JSON" or "Export Markdown" in the Token Benchmark toolbar to archive baseline measurements before and after changing Shared Knowledge pins.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'chapter-n',
+    code: 'Chapter N',
+    title: 'Native Unity CLI & Optional Unity Pipeline',
+    category: 'chapters',
+    availability: 'Available with limitations',
+    summary:
+      'Complete beginner guide to the official standalone Unity CLI (`unity`), checking installed Unity Editors and project version compatibility, creating local-only projects (`--no-cloud`), running safe collision-checked Builds and Edit/Play Mode NUnit Tests, setting up Optional Unity Pipeline (`com.unity.pipeline`) on Unity 6.0+, and approving Gemini Agent Unity proposals.',
+    body: [
+      {
+        heading: 'A. What Is Unity CLI? (Unity CLI vs Unity Hub vs Unity Editor)',
+        paragraphs: [
+          'If you are new to Unity development, it is easy to confuse three different Unity programs. GameDev AI Workspace integrates with the official standalone **Unity CLI** (`unity`) — NOT the legacy deprecated Unity Hub CLI:',
+        ],
+        bullets: [
+          'Unity Editor: The full visual 3D/2D game engine window where you build scenes, inspect objects, and press Play.',
+          'Unity Hub: The launcher app used to install Editor versions, modules (Windows/Android/WebGL), and manage licenses.',
+          'Official Standalone Unity CLI (`unity` — Experimental): Unity\'s official modern command-line tool that lets GameDev AI Workspace inspect installed Editors, check your project version, run builds and tests, and — optionally — send structured commands to a running Unity 6.0+ Editor.',
+          'Legacy Unity Hub CLI (`Unity Hub.exe -- --headless`): An older, deprecated interface. GameDev AI Workspace does NOT build new features around the legacy Hub CLI.',
+        ],
+        warning:
+          'Experimental Status Notice: Unity\'s official standalone `unity` CLI is marked experimental by Unity. GameDev AI Workspace queries `unity --help` dynamically at runtime so it only uses commands actually supported by the CLI version installed on your PC.',
+      },
+      {
+        heading: 'B. Before You Start (Installing & Checking Unity CLI on Windows 11)',
+        paragraphs: [
+          'GameDev AI Workspace NEVER installs or updates Unity CLI automatically. To use real Unity CLI features on Windows 11 Desktop, install the official Unity CLI (standalone or Hub-managed) and verify it in Windows Terminal or PowerShell:',
+        ],
+        commands: [
+          {
+            command: 'unity --version',
+            explanation: 'Prints the installed standalone Unity CLI version. If Windows says "not recognized", add Unity CLI to your PATH or set the GAMEDEV_UNITY_CLI_BIN environment variable.',
+          },
+          {
+            command: 'unity --help',
+            explanation: 'Lists the exact subcommands supported by your installed CLI version. GameDev AI Workspace inspects this automatically during diagnostics.',
+          },
+          {
+            command: 'unity editor list --format json',
+            explanation: 'Lists Unity Editor installations and versions detected on your machine without opening the Editor window.',
+          },
+        ],
+        bullets: [
+          'In Browser Preview: Unity CLI is honestly reported as "Not Detected" because web browsers cannot run local Windows executables. You can still inspect virtual `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json` files.',
+          'Authentication & Licensing: Sign in to Unity Hub / Unity CLI on your PC outside the app. GameDev AI Workspace shows only safe summary statuses (e.g., Authenticated / License Active) and NEVER displays or logs tokens, passwords, or license serials.',
+        ],
+      },
+      {
+        heading: 'C. Step-by-Step: Using Execution → Unity CLI',
+        steps: [
+          'Open **Top Bar → Execution** and click the **Unity CLI** tab.',
+          'Click **Refresh Diagnostics** to inspect: Unity CLI detection (`Detected` / `Not Detected`), version, resolved executable path, Unity Hub status, installed Editor versions and modules, active project `ProjectSettings/ProjectVersion.txt` compatibility, and safe Auth/License summaries.',
+          'Check the **Project Compatibility** badge: Green (`Compatible`) means an installed Editor matches your project\'s required version; Amber (`Mismatch` or `Missing Editor`) warns you BEFORE opening so Unity never silently upgrades your project to a different version.',
+          'To open your project safely in its matching Editor, click **Open in Matching Editor**.',
+          'To create a brand-new Unity project locally without linking Unity Cloud, use **Create Local Unity Project** — `--no-cloud` is enabled by default so no cloud project is created or uploaded unless you explicitly opt in.',
+          'To run a **Unity Build**: choose a Build Target (e.g., `StandaloneWindows64`), enter an explicit Output Path inside your workspace, check for missing target modules, review the exact command preview, confirm overwrite if the output folder already contains a previous build, and click **Run Approved Build**.',
+          'To run **Unity Tests**: pick **Edit Mode** (fast script/logic tests without entering Play Mode) or **Play Mode** (in-scene runtime tests), click **Run Tests**, and inspect the parsed NUnit Passed / Failed / Skipped / Inconclusive counts plus clickable source error paths and preserved raw logs.',
+        ],
+        warning:
+          'Never Fake Passing Tests: If Unity Editor crashes, times out, or is cancelled before finishing NUnit execution, GameDev AI Workspace marks the run as Failed/Incomplete — NEVER Passed. Overwriting an existing build output ALWAYS requires explicit overwrite confirmation.',
+      },
+      {
+        heading: 'D. Key Unity CLI Controls & Badges Explained',
+        bullets: [
+          'Refresh Diagnostics: Re-runs non-destructive discovery (`unity --version`, `unity --help`, installed Editors, project version check, running Editor instances) without modifying any files.',
+          'Local-Only Default (`--no-cloud`): Keeps new Unity projects 100% local on your hard drive. Unity Cloud sync/linking is blocked unless explicitly authorized by you.',
+          'Cancel Active Job: Safely terminates an in-progress Unity build or test process and cleans up child processes without leaving orphan Editor locks.',
+          'Build Overwrite Guard: Checks whether files already exist at your target output path before running a build; blocks accidental overwrites until you explicitly confirm.',
+          'C# Compiler Diagnostics Panel: Parses Unity compiler errors and warnings (`Assets/Scripts/...(line,col): error CS...`) separately from general log noise and preserves the full raw log.',
+        ],
+      },
+      {
+        heading: 'E. Optional Unity Pipeline (`com.unity.pipeline`) — Controlling a Running Unity 6.0+ Editor',
+        paragraphs: [
+          'Unity Pipeline (`com.unity.pipeline`) is an **optional** advanced package that lets the Unity CLI talk to an already-open Unity Editor (for example, to recompile scripts or run structured Editor commands). You do NOT need Unity Pipeline for basic Unity CLI diagnostics, builds, or batch tests.',
+        ],
+        bullets: [
+          'Strict Requirement: Requires **Unity Editor 6.0 or later (`6000.0+`)**, standalone Unity CLI, and a compatible `com.unity.pipeline` package.',
+          'Safe Opt-In Installation: GameDev AI Workspace NEVER installs `com.unity.pipeline` automatically. When you click **Install Unity Pipeline**, the app checks Unity 6.0+ compatibility, explains that `Packages/manifest.json` will be modified, automatically captures a **pre-change Recovery Snapshot** of `Packages/manifest.json`, asks for your explicit approval, and records the install in Activity Log.',
+          'Localhost-Only Security (`127.0.0.1`): Pipeline commands run with your OS user permissions. GameDev AI Workspace ONLY permits localhost (`127.0.0.1` / `localhost`) endpoints, rejects LAN or external network exposure, never reads or logs Pipeline authentication tokens, and never exposes tokens to the UI renderer.',
+          'Production Build Rule: NEVER enable the Unity Pipeline runtime server in production Player builds — Pipeline is strictly for local Editor tooling.',
+          'No Arbitrary C# Eval by Default: `unity command script eval` is **BLOCKED by default** for Gemini Agent. Always prefer predefined, inspectable structured commands discovered from `unity command list`.',
+        ],
+        commands: [
+          {
+            command: 'unity project create --path C:\\Dev\\MyGame --no-cloud',
+            explanation: 'Creates a local-only Unity project without creating or linking a Unity Cloud project.',
+          },
+          {
+            command: 'unity test run --project-path . --test-platform editmode --format json',
+            explanation: 'Runs Unity Edit Mode tests and outputs structured results for NUnit parsing.',
+          },
+          {
+            command: 'unity command list --format json',
+            explanation: 'Lists structured Editor commands exposed by a compatible running Unity 6.0+ Editor with com.unity.pipeline installed.',
+          },
+        ],
+      },
+      {
+        heading: 'F. How Gemini Agent Uses Unity CLI Safely',
+        steps: [
+          'Open **Top Bar → Gemini Agent** with a Unity project active. The compact **Unity Context Bar** above the chat displays your project\'s required Unity version, CLI detection status, and Pipeline status.',
+          'Click **Propose Unity Action** to stage a structured Unity tool proposal (Environment Diagnostics, Run Edit Mode Tests, Run Play Mode Tests, Build Project, Recompile Running Editor, or Run Structured Pipeline Command).',
+          'Inspect the staged **Unity Proposal Card**: it clearly displays the Permission Category (Read-Only, Build, Test, Dependency Edit, Editor Command), exact command arguments preview, rollback limitation disclosure, and security warnings.',
+          'Click **Approve & Execute** to run the action through the unified backend, or click **Reject** to discard it. Gemini Agent can NEVER approve or execute its own Unity proposals.',
+        ],
+      },
+      {
+        heading: 'G. Common Unity CLI Errors & How to Recover',
+        bullets: [
+          '"Unity CLI Not Detected": Install the official standalone `unity` CLI on Windows 11, verify `unity --version` in PowerShell, or set `GAMEDEV_UNITY_CLI_BIN` to the full path of `unity.exe`, then click Refresh Diagnostics.',
+          '"Editor Version Mismatch": Your project\'s `ProjectSettings/ProjectVersion.txt` requests an Editor version not currently installed. Install that matching Editor via Unity Hub rather than silently forcing a version upgrade.',
+          '"Missing Build Target Module": For example, building for Android or WebGL without that module installed in Unity Hub. Install the required module via Unity Hub (with explicit approval) before retrying the build.',
+          '"Unity Pipeline Requires Unity 6.0+": Your project uses Unity 2022.3 LTS or earlier. Use standard Unity CLI Builds and Tests (which do not require Pipeline) or upgrade a separate branch to Unity 6.0+.',
+          '"Need to Undo Pipeline Package Install": Open Bottom Panel → Recovery → Pre-Change File Snapshots and click "Restore File" on `Packages/manifest.json`.',
+        ],
+      },
+      {
+        heading: 'H. Honest Limitations & Availability',
+        bullets: [
+          'Unity CLI Detection, Diagnostics, Builds, Edit/Play Tests, Optional Pipeline Bridge, and Gemini Agent Unity Proposals: `Available with limitations` (requires real Windows 11 Desktop + user-installed standalone `unity` CLI + Unity Editor; Browser Preview inspects virtual files only).',
+          'Rollback Scope Honesty: File mutations like `Packages/manifest.json` have pre-change snapshots, but external Unity Editor/module installations and external build artifacts cannot be automatically rolled back by file snapshots — this limitation is always disclosed before approval.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'chapter-o',
+    code: 'Chapter O',
+    title: 'Help, Settings, Modals, Utilities & Status Indicators',
+    category: 'chapters',
+    availability: 'Available',
+    summary:
+      'Complete plain-English reference for the Help & Documentation workspace, every dialog modal, every Top Bar / Inspector / Bottom Panel status badge, keyboard shortcuts, and Contextual Help tooltips.',
+    body: [
+      {
+        heading: 'A. Using the Help & Documentation Workspace',
+        bullets: [
+          'Search Bar: Type any word (for example `unity pipeline`, `rollback`, `SHA-256`, `Art Bible`, or `Ctrl+S`) to filter chapters, tutorials, glossary terms, and troubleshooting tips instantly.',
+          'Category Filter Tabs: Quickly switch between All sections, Operational Chapters (A–O), Practical Tutorials (1–14), Beginner Glossary & Troubleshooting, and Planned Roadmap.',
+          'Contextual Help (`?`) Buttons: Found inside Execution, Unity CLI, Art Direction, and Animation Studio. Clicking a `?` tooltip gives a quick explanation and a direct link to open the matching Help chapter.',
+          'Export `.md` & Print / PDF: Export the entire synchronized guide (`v1.2.0`) as a Markdown file or print/save it as a PDF for offline reading. The standalone file in the repository is `docs/USER_GUIDE.md`.',
+        ],
+      },
+      {
+        heading: 'B. Every Application Modal Explained',
+        bullets: [
+          'Register Local Game Project Modal (Top Bar → Register Project): Lets you pick a local folder (Desktop) or virtual path (Browser Preview), name the project, and choose Unity, Unreal, or Custom engine.',
+          'Text Prompt Modal: Used when creating a new file, creating a new folder, renaming an entry, or creating a new Git branch. Press `Escape` or click Cancel to abort safely.',
+          'Confirm File Deletion Modal: Appears before deleting any file from the Project Explorer, showing the exact path and logging the deletion in Activity Log.',
+          'Confirm Destructive Action Modal: Appears before high-impact actions such as Snapshot Restore, Task Rollback, or Git Safe Revert. For your safety, **Cancel is focused by default**, pressing `Escape` or clicking outside cancels safely, affected files and warnings are listed clearly, and a single-execution lock prevents accidental double-clicks.',
+          'Desktop Runtime & Windows 11 Download Modal (Top Bar → Desktop/Preview button): Shows your current runtime (`Electron Desktop` vs `Browser Preview`), explains SQLite automatic upgrade migrations (`Migrations 001–012, 12 migrations`), and offers the Windows 11 package download in Browser Preview.',
+        ],
+      },
+      {
+        heading: 'C. Understanding Badges & Status Indicators',
+        bullets: [
+          'Top Bar Numeric Counters: Blue `(N)` on `Execution` = active tasks; Amber `(N)` on `Approvals` = pending AI operations awaiting your review; Amber `(N)` on `Team` = active conflict alerts.',
+          'Availability Badges in Help: Green `Available` = ready to use now; Amber `Available with limitations` = working with noted runtime/environment caveats; Blue `Requires external configuration or credentials` = needs external CLI/key setup; Slate `Planned / Not yet implemented` = future roadmap only.',
+          'Approval Operation Statuses: `pending` (waiting for you), `applied` (written to disk), `rejected` (discarded), `restored` (single file restored via snapshot), `reverted` (undone via task rollback).',
+          'Right Inspector SHA-256 Digest: Genuine 64-character cryptographic fingerprint computed with Node crypto on Desktop and Web Crypto API in Browser Preview (or honestly reports unavailable if Web Crypto is missing).',
+        ],
+      },
+      {
+        heading: 'D. Keyboard Shortcuts & Accessibility',
+        bullets: [
+          '`Ctrl+S` (Windows/Linux) or `Cmd+S` (macOS): Save the active file in the Monaco Code Editor with SHA-256 conflict protection.',
+          '`Escape`: Safely closes open modals and menus without triggering destructive actions.',
+          'Persian / RTL & Mixed Language: Supported automatically in Gemini Agent prose while isolating code, commands, and file paths in left-to-right spans.',
+        ],
+      },
+    ],
+  },
+
+  // =========================================================================
+  // PRACTICAL TUTORIALS (1 – 14)
+  // =========================================================================
   {
     id: 'tutorial-1',
     code: 'Tutorial 1',
@@ -327,7 +806,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
           'Click "Register Project" in the Top Bar. Select your Unity project folder (containing Assets/ and ProjectSettings/) or register a sample project, then confirm.',
           'Verify the Top Bar breadcrumb now displays your project name, Unity version, and Git branch.',
           'In the Left Sidebar (Explorer tab), expand Assets/Scripts and click a C# script (e.g. PlayerMovementController.cs) to open it in the Editor.',
-          'In the Right Inspector, click "Attach to Chat" to bind the active script to your agent context and switch automatically to the Gemini Agent view.',
+          'In the Right Inspector (File Info tab), click "Attach File to Agent Context" to bind the active script to your agent context and switch automatically to the Gemini Agent view.',
           'In the Gemini Agent prompt box, type: "Analyze this script for physics determinism issues and explain any risks before proposing changes." Press Send.',
         ],
       },
@@ -439,7 +918,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
         checklist: [
           'Confirmed target file paths stay inside project root.',
           'Checked sensitive-operation warnings explicitly.',
-          'Verified decision is recorded in Execution History and Bottom Panel → Activity.',
+          'Verified decision is recorded in Execution History and Bottom Panel → Activity Log.',
         ],
       },
     ],
@@ -463,9 +942,9 @@ const GUIDE_SECTIONS: GuideSection[] = [
         steps: [
           'Open Top Bar → Execution and select the task from Execution History (or inspect the active task in `ROLLBACK_REQUIRED`, `VERIFICATION_FAILED`, or `COMPLETED`).',
           'Switch to "Verification & Diffs" to confirm which files the task created or modified.',
-          'Click "Rollback Task". The backend compares each modified file\'s current SHA-256 against the task\'s post-execution SHA-256.',
+          'Click "Rollback Task" and review the Destructive Action confirmation dialog.',
           'Files untouched since the task ran are cleanly restored (or deleted if newly created by the task). Any file you edited afterward is automatically preserved and listed in the rollback summary.',
-          'For single-file recovery outside the Execution view, open Bottom Panel → Recovery and click "Restore" on any individual file snapshot.',
+          'For single-file recovery outside the Execution view, open Bottom Panel → Recovery and click "Restore File" on any individual file snapshot.',
         ],
       },
       {
@@ -479,7 +958,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
         checklist: [
           'Target agent changes reverted cleanly.',
           'Unrelated user edits remained intact.',
-          'Rollback action logged in Activity & Provider Events.',
+          'Approval Queue badge updated honestly to `restored` or `reverted`.',
         ],
       },
     ],
@@ -494,9 +973,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     body: [
       {
         heading: 'Prerequisites',
-        bullets: [
-          'An active project is open in GameDev AI Workspace.',
-        ],
+        bullets: ['An active project is open in GameDev AI Workspace.'],
       },
       {
         heading: 'Step-by-Step Instructions',
@@ -504,7 +981,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
           'Click "Team" in the Top Bar to open the Team Workspace.',
           'In Team → Members, add a teammate with their role (Owner, Lead, Developer, or Reviewer) and personal agent name.',
           'Switch to Team → Shared Knowledge and add an architectural decision (e.g., "Movement uses fixed-step 60Hz accumulation") and click Pin so team Gemini CLI sessions receive it as shared context.',
-          'Open a shared script in the Editor and toggle "Claim File" in the Right Inspector. Your claim is immediately visible across the team.',
+          'Open a shared script in the Editor and click "Claim File for Active Agent" in Right Inspector → File Info. Your claim is immediately visible across the team.',
           'If a second member/agent attempts to stage an Execution task modifying that claimed file, the backend detects the overlap and blocks the task automatically with a clear conflict explanation.',
           'On Electron Desktop with Git, open Execution → Providers & Worktrees to create separate Git Worktrees per concurrent branch so teammates and agents do not clobber the main working tree.',
         ],
@@ -571,187 +1048,6 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
   },
   {
-    id: 'tutorial-11',
-    code: 'Tutorial 11',
-    title: 'Reuse an Existing Recipe for a New Asset',
-    category: 'tutorials',
-    availability: 'Available',
-    summary:
-      'Create a versioned Asset Production Recipe, compile and approve a contract from v1, update the Recipe to v2, and confirm prior contracts stay immutable while new contracts require fresh approval.',
-    body: [
-      {
-        heading: 'Prerequisites',
-        bullets: [
-          'An approved Project Art Bible exists (see Tutorial 6).',
-          'At least one Production Profile and approved Reference Asset exist.',
-        ],
-      },
-      {
-        heading: 'Step-by-Step Instructions',
-        steps: [
-          'Open Top Bar → Art Direction → Recipes and save a new Recipe (v1) bound to your 2D Animation Production profile.',
-          'Click "Use in Compiler" on the Recipe card to load it into Compiler & Contracts.',
-          'Select your Character Identity profile, choose Target Provider Spec "Standard 2D Cloud Image/Sprite Spec (Unconfigured)", and click "Compile Production Contract".',
-          'Inspect the compiled package (Art Bible version, Recipe version, mandatory constraints, reference SHA-256 hashes, unavailable cost notice) and click "Approve Contract".',
-          'Return to Recipes, modify FPS or settings, save as v2, and compile a second asset using Recipe v2.',
-        ],
-      },
-      {
-        heading: 'Warnings & Common Mistakes',
-        warning:
-          'Selecting a provider spec missing a mandatory constraint marks the contract BLOCKED and requires an explicit Authorized Alternative note before approval. No paid cloud jobs are submitted in Phase 3.',
-        bullets: [
-          'Expecting Recipe v2 to auto-update earlier assets: Previously approved contracts stay pinned to Recipe v1 for lineage integrity.',
-          'Attempting to override a mandatory Art Bible rule: Backend rejects overrides; approve a new Art Bible version instead.',
-        ],
-      },
-      {
-        heading: 'Success Checklist',
-        checklist: [
-          'Recipe v1 created and compiled into an approved Asset Production Contract.',
-          'Recipe updated to v2 without modifying the v1 contract.',
-          'Second contract compiled from Recipe v2 entered awaiting_approval requiring fresh sign-off.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'chapter-g',
-    code: 'Chapter G',
-    title: 'Animation Art Studio (2D Frame, 2D Skeletal & 3D Character Active)',
-    category: 'chapters',
-    availability: 'Available with limitations',
-    summary:
-      'Create contract-bound 2D Frame-by-Frame, 2D Skeletal, and 3D Character animations with explicit human job approval, deterministic local processing/rig authoring, interactive 2D/3D Canvas viewports, immutable keyframe & root-motion revisions, explicit 3D retargeting checks, and zero-cost Operation Replay. VFX & Environment remains Planned / Not yet implemented.',
-    body: [
-      {
-        heading: '1. Four Animation Categories & Real Availability',
-        bullets: [
-          '2D Frame-by-Frame (Available with limitations): Active end-to-end with presets (idle, walk, run, attack, jump, fall, hit, death, interaction, custom), local RGBA PNG processing, spritesheet packing, metadata JSON, timeline review, frame revision, and operation replay.',
-          '2D Skeletal Animation (Available with limitations): Active end-to-end with layered RGBA PNG character parts, acyclic bone hierarchy, joint rotation limits, interactive 2D Canvas bone-overlay player, immutable keyframe & layer motion editor, and local_skeletal_2d_authoring. Raster-only cloud providers (gemini_cloud_image) are truthfully blocked from producing skeletal rig data.',
-          '3D Character Animation (Available with limitations): Active end-to-end with deterministic Text-to-Motion presets, Unity Humanoid (15 required Mecanim bones) and Generic (quadruped) skeletons, Root Motion modes (in_place, apply_root_motion, bake_into_pose), interactive Canvas 3D forward-kinematics orbit viewport, immutable 3D keyframe & root-motion revisions, and explicit skeleton retargeting checks via local_motion_3d_authoring ($0 cloud cost). Reference-Video-to-Motion and cloud 3D motion remain blocked until a verified external 3D API & credentials are configured; native binary .fbx is NEVER fabricated.',
-          'VFX & Environment Animation (Planned / Not yet implemented — Global Phase 7): Represented in UI/API; backend returns 501 ANIMATION_TYPE_NOT_IMPLEMENTED.',
-        ],
-      },
-      {
-        heading: '2. 2D Frame-by-Frame Review, Revision & Operation Replay',
-        bullets: [
-          'Interactive Timeline Player: Play/Pause, Prev/Next frame, Loop toggle, Zoom (1x–4x), Alpha Checkerboard grid, and a Preview-only FPS slider that never mutates source files.',
-          'Side-by-Side Comparison: Compare any two revisions with dimensions, FPS, Art Bible version, and Spritesheet SHA-256.',
-          'Frame-Level Revision: Nudges or tints a single frame into a new immutable revision while preserving previous revisions and immutable raw provider outputs.',
-          'Operation Replay: Re-runs deterministic local PNG resizing, chroma-key alpha cleanup, and spritesheet packing directly from preserved raw outputs with $0 cloud cost.',
-        ],
-      },
-      {
-        heading: '3. 2D Skeletal Canvas Player, Bone Hierarchy & Keyframe Motion Editor',
-        bullets: [
-          'Interactive 2D Skeletal Canvas Player: Evaluates forward kinematics across layered character part PNGs with Play/Pause, Loop toggle, Zoom (1x–4x), Alpha Grid, continuous time scrubber, and toggleable Bone & Joint Overlay.',
-          'Bone Hierarchy & Layer Inspectors: Inspect parent-child bones, bone lengths, joint rotation constraints, and per-layer bone bindings, Z-order, and visibility.',
-          'Immutable Keyframe Motion Editor: Edit bone rotation/offset keyframes or layer Z-order/visibility and save into a new immutable revision (rev 2, rev 3, ...) with automatic re-validation while preserving earlier revisions.',
-        ],
-      },
-      {
-        heading: '4. 3D Character Orbit Viewport, Keyframe Revision & Explicit Retargeting',
-        bullets: [
-          'Interactive 3D Orbit Viewport: Evaluates Unity intrinsic Z-X-Y forward kinematics on Canvas with mouse-drag Yaw/Pitch orbit, wheel/slider Zoom, Reset View, Y=0 ground grid, root-motion XZ trail, clickable 3D joints, and live world coordinates. Preview camera controls never mutate source assets.',
-          'Immutable 3D Keyframe & Root-Motion Editor: Edit FPS, Loop, Root Motion mode, bone Euler rotations (rotX/rotY/rotZ), or root position offsets into a brand-new immutable revision while preserving earlier revisions.',
-          'Explicit Retargeting Compatibility Check: Never assumes arbitrary motion fits every skeleton; tests compatibility against Humanoid or Generic target rigs, records mapped/unmapped bones in retargetingReport, and re-runs all 7 char3d_* checks.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'chapter-i',
-    code: 'Chapter I',
-    title: 'Visual Consistency Validator',
-    category: 'chapters',
-    availability: 'Available',
-    summary:
-      'Evaluate real PNG files, structured 2D skeletal rigs, and structured 3D character skeletons/clips on disk against the approved Art Bible, technical standards, reference silhouette IoU, skeletal topology, Unity Humanoid mapping, retargeting compatibility, and root motion consistency.',
-    body: [
-      {
-        heading: '1. Evidence-Backed Technical, Visual, Animation, 2D Skeletal & 3D Character Checks',
-        bullets: [
-          'Technical Checks: File integrity, resolution, alpha transparency, frame count, spritesheet integrity, FPS metadata, and naming convention.',
-          'Visual Checks: RGB palette distance vs Art Bible hex colors, silhouette IoU vs approved Reference PNG, plus subjective lighting/style criteria.',
-          'Animation Checks: Cross-frame ground baseline alignment, bounding-box scale stability, corrupted/duplicate frame detection, and loop continuity.',
-          '2D Skeletal Checks: Structured rig/clip presence (never raster-only), acyclic bone topology (catches cycles/orphans), layer-to-bone PNG integrity, keyframe bone/joint constraint validation, Unity com.unity.2d.animation metadata, and subjective motion naturalness.',
-          '3D Character Checks (7 char3d_* criteria): char3d_structured_data_present, char3d_skeleton_topology_acyclic, char3d_unity_rig_and_humanoid_mapping (15 required Unity Humanoid bones), char3d_retargeting_compatibility, char3d_root_motion_consistency, char3d_export_format_truthfulness (nativeFbxFabricated === false), and char3d_motion_naturalness_subjective (always UNVERIFIED).',
-        ],
-      },
-      {
-        heading: '2. Truthful Statuses & Hard Approval Blocking',
-        bullets: [
-          'PASS / WARNING / FAIL / NOT_APPLICABLE / UNVERIFIED are explicitly distinguished.',
-          'Critical FAIL checks (including bone cycles, missing Humanoid bones, retargeting mismatches, or root-motion drift) set canApprove = false and block human approval on the backend (VALIDATION_REQUIRED_OR_BLOCKED).',
-          'Subjective checks (lighting mood, stylistic nuance, 2D/3D motion naturalness) are always marked UNVERIFIED with requiresHumanReview = true — never fabricated as PASS.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'chapter-j',
-    code: 'Chapter J',
-    title: 'Complete Asset Lineage & Version History',
-    category: 'chapters',
-    availability: 'Available',
-    summary:
-      'Inspect and export immutable production lineage (schema 1.2.0-phase6) from Art Bible, References, Profile, Recipe, and Contract through Generation Job, Processing Operations, 2D Skeletal & 3D Character Motion Metadata, Validation Runs, Human Review, Unity Imports, and Git Checkpoints.',
-    body: [
-      {
-        heading: '1. Immutable Lineage Chain & Privacy Redaction',
-        bullets: [
-          'Every revision retains its Art Bible version, Reference SHA-256 hashes, Profile/Recipe/Contract versions, Provider/Model metadata, Provenance source, Processing Operation hashes (including replayedFromOperationId), 2D Skeletal rigHash/clipHash, 3D Character motion3dData (skeletonHash, clipHash, rigType, rootMotionMode, retargetingCompatible, nativeFbxFabricated: false), Validation Runs, Review/Approval, Unity Imports, and Git checkpoint ref/hash.',
-          'Creating a new frame revision, skeletal motion revision, 3D keyframe/retarget revision, or replayed revision never erases the prior revision lineage.',
-          'Export Manifest (.json) downloads a complete JSON record with private prompts, credentials, and personal agent context redacted.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'chapter-k',
-    code: 'Chapter K',
-    title: 'Unity Integration (2D Frame, 2D Skeletal & 3D Character Active)',
-    category: 'chapters',
-    availability: 'Available with limitations',
-    summary:
-      'Stage, approve, validate, and selectively roll back 2D sprite, 2D skeletal, and 3D Humanoid/Generic character imports into Unity with pre-import binary backups, Git checkpoints, bone-curve AnimationClip YAML, Avatar setup metadata, and zero fabricated .fbx files.',
-    body: [
-      {
-        heading: '1. Safe Unity 2D, 2D Skeletal & 3D Character Import Workflow',
-        steps: [
-          'Only human-approved revisions passing mandatory Visual Consistency Validation can be planned.',
-          'Plan Unity Import inspects every target file (create vs overwrite), import configuration, required Unity packages, and — for 3D Character — Humanoid (animationType=3) vs Generic (animationType=2) Avatar settings and explicit FBX non-fabrication disclosure without writing to disk.',
-          'Approve & Execute Import enforces explicit overwrite confirmation when existing files would be replaced, writes binary pre-import backups and a non-destructive Git checkpoint, writes verified artifacts (for 3D Character: _Skeleton3D.json, _MotionClip3D.json, _Motion3D.anim Unity YAML 3D bone curves, _Unity3DAvatarSetup.json, and optional _preview_turntable.png), and runs 4 post-import disk checks (explicitly verifying zero .fbx files were fabricated).',
-          'Selective Rollback restores overwritten originals, removes untouched new files, and preserves any post-import external edits.',
-        ],
-        warning:
-          '2D Skeletal export targets Unity official com.unity.2d.animation only. 3D Character export outputs verified Unity YAML .anim + Avatar setup JSON and NEVER fabricates binary .fbx files. VFX & Environment Unity importer is Planned / Not yet implemented (Global Phase 7).',
-      },
-    ],
-  },
-  {
-    id: 'chapter-l',
-    code: 'Chapter L',
-    title: 'Cloud Providers, Costs & Security',
-    category: 'chapters',
-    availability: 'Requires external configuration or credentials',
-    summary:
-      'Manage cloud generation provider availability, server-side GEMINI_API_KEY configuration, truthful capability gating (raster vs 2D rig vs 3D motion vs Reference-Video-to-Motion), per-job/project/user cost limits, idempotency deduplication, cancellation semantics, and RBAC approval gates.',
-    body: [
-      {
-        heading: '1. Provider Registry & Credential Security',
-        bullets: [
-          'Gemini Cloud Image (gemini_cloud_image): Reads GEMINI_API_KEY exclusively on the server process. Reports BLOCKED_BY_MISSING_CREDENTIALS if unset. Explicitly declares supportsStructuredSkeletalRig: false, supportsStructured3DMotion: false, and supportsReferenceVideoToMotion: false.',
-          'Local Deterministic 2D Skeletal & 3D Motion Authoring (local_skeletal_2d_authoring, local_motion_3d_authoring): Local structured authoring providers ($0 cloud cost; native binary .fbx export and Reference-Video-to-Motion remain false and honestly disclosed).',
-          'Local Test Fixtures (local_test_fixture_2d, local_test_fixture_3d): Clearly labeled NON_PRODUCTION_TEST_FIXTURE for deterministic 2D and 3D defect testing; never presented as real cloud generation.',
-          'Planned Cloud 3D Motion Provider (planned_3d_motion_cloud): Honestly marked BLOCKED_BY_MISSING_CREDENTIALS until a verified external 3D motion API and credentials are configured.',
-          'Cost Limits, Deduplication & Cancellation: Per-job limit, project budget limit, and optional user quota block over-budget jobs with COST_LIMIT_REACHED before submission; duplicate idempotency keys deduplicate; cancellation distinguishes local_cancelled vs confirmed_remote_cancelled.',
-        ],
-      },
-    ],
-  },
-  {
     id: 'tutorial-7',
     code: 'Tutorial 7',
     title: 'Generate a Consistent 2D Character Animation Using Art Direction',
@@ -765,7 +1061,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
         steps: [
           'Open Top Bar → Animation Studio → Dashboard and create an Animation Project linked to Assets/Art/Animations/Hero.',
           'Switch to Create & Jobs, select your Animation Project and an Approved Art Direction Contract.',
-          'Choose 2D Frame-by-Frame, Preset WALK, 6 frames, 12 FPS, 64x64, Loop enabled, and select either gemini_cloud_image (requires server GEMINI_API_KEY) or the clearly badged local_test_fixture_2d adapter.',
+          'Choose 2D Frame-by-Frame, Preset WALK, 6 frames, 12 FPS, 64x64, Loop enabled, and select either `gemini_cloud_image` (requires server `GEMINI_API_KEY`) or the clearly badged `local_test_fixture_2d` adapter.',
           'Click Stage Animation Task, review the job in AWAITING_APPROVAL, and click Approve & Execute.',
         ],
         checklist: [
@@ -790,7 +1086,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
           'Open Animation Studio → Consistency Validation, select Revision 1, and click Run Visual Consistency Validation.',
           'Switch to Review & Timeline, scrub frames with Play/Pause, Zoom, and Alpha Grid.',
           'Select a frame needing adjustment, apply a Frame-Level Revision (e.g., Offset Y = -2) to create Revision 2 without altering Revision 1.',
-          'Use Compare With to inspect Revision 2 alongside Revision 1, verify canApprove = true, and click Approve Version.',
+          'Use Compare With to inspect Revision 2 alongside Revision 1, verify `canApprove = true`, and click Approve Version.',
         ],
         checklist: [
           'Subjective checks recognized as UNVERIFIED requiring human sign-off.',
@@ -811,7 +1107,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
       {
         heading: 'Step-by-Step Instructions',
         steps: [
-          'Open Animation Studio → Unity 2D Export, select your human-approved revision, configure destination folder, PPU, FilterMode, FPS, and click Plan Unity 2D Import.',
+          'Open Animation Studio → Unity Export, select your human-approved revision, configure destination folder, PPU, FilterMode, FPS, and click Plan Unity Import.',
           'Inspect proposed files and sprite slices; check overwrite confirmation if existing Unity files would be replaced.',
           'Click Approve & Execute Import and verify all 4 Post-Import Validation checks pass.',
           'Optionally click Selective Rollback Import to verify original files restore cleanly while external edits remain untouched.',
@@ -847,6 +1143,51 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
   },
   {
+    id: 'tutorial-11',
+    code: 'Tutorial 11',
+    title: 'Reuse an Existing Recipe for a New Asset',
+    category: 'tutorials',
+    availability: 'Available',
+    summary:
+      'Create a versioned Asset Production Recipe, compile and approve a contract from v1, update the Recipe to v2, and confirm prior contracts stay immutable while new contracts require fresh approval.',
+    body: [
+      {
+        heading: 'Prerequisites',
+        bullets: [
+          'An approved Project Art Bible exists (see Tutorial 6).',
+          'At least one Production Profile and approved Reference Asset exist.',
+        ],
+      },
+      {
+        heading: 'Step-by-Step Instructions',
+        steps: [
+          'Open Top Bar → Art Direction → Recipes and save a new Recipe (v1) bound to your 2D Animation Production profile.',
+          'Click "Use in Compiler" on the Recipe card to load it into Compiler & Contracts.',
+          'Select your Character Identity profile, choose Target Provider Spec "Standard 2D Cloud Image/Sprite Spec (Unconfigured)", and click "Compile Production Contract".',
+          'Inspect the compiled package (Art Bible version, Recipe version, mandatory constraints, reference SHA-256 hashes, unavailable cost notice) and click "Approve Contract".',
+          'Return to Recipes, modify FPS or settings, save as v2, and compile a second asset using Recipe v2.',
+        ],
+      },
+      {
+        heading: 'Warnings & Common Mistakes',
+        warning:
+          'Selecting a provider spec missing a mandatory constraint marks the contract BLOCKED and requires an explicit Authorized Alternative note before approval. Paid cloud generation requires configured provider credentials and explicit job approval.',
+        bullets: [
+          'Expecting Recipe v2 to auto-update earlier assets: Previously approved contracts stay pinned to Recipe v1 for lineage integrity.',
+          'Attempting to override a mandatory Art Bible rule: Backend rejects overrides; approve a new Art Bible version instead.',
+        ],
+      },
+      {
+        heading: 'Success Checklist',
+        checklist: [
+          'Recipe v1 created and compiled into an approved Asset Production Contract.',
+          'Recipe updated to v2 without modifying the v1 contract.',
+          'Second contract compiled from Recipe v2 entered awaiting_approval requiring fresh sign-off.',
+        ],
+      },
+    ],
+  },
+  {
     id: 'tutorial-12',
     code: 'Tutorial 12',
     title: 'Replay Local Processing Without Repeating Cloud Generation',
@@ -860,7 +1201,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
         steps: [
           'Open Animation Studio → Review & Timeline and select any processed revision.',
           'In Operation Replay (No Cloud Re-Generation), set new target dimensions/FPS (e.g., 96x96 @ 15 FPS) and click Replay Local Processing Pipeline.',
-          'Verify in Lineage & History that the new revision links replayedFromOperationId while Generation Job count stays unchanged.',
+          'Verify in Lineage & History that the new revision links `replayedFromOperationId` while Generation Job count stays unchanged.',
         ],
         checklist: [
           'New revision generated locally with $0 additional cloud cost.',
@@ -870,24 +1211,222 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
   },
   {
+    id: 'tutorial-13',
+    code: 'Tutorial 13',
+    title: 'Check Unity CLI Diagnostics, Run Edit Mode Tests & Safely Build a Unity Project',
+    category: 'tutorials',
+    availability: 'Available with limitations',
+    summary:
+      'Beginner end-to-end walkthrough for inspecting Unity CLI readiness, checking ProjectVersion.txt compatibility, running Edit Mode NUnit tests, running a collision-checked Unity Build, and approving a Gemini Agent Unity proposal.',
+    body: [
+      {
+        heading: 'Prerequisites',
+        bullets: [
+          'A Unity project is registered and selected (containing `Assets/` and `ProjectSettings/ProjectVersion.txt`).',
+          'For real local builds/tests: Windows 11 Electron Desktop with standalone `unity` CLI and a matching Unity Editor installed. (In Browser Preview, diagnostics honestly show `Not Detected` while letting you inspect project version metadata.)',
+        ],
+      },
+      {
+        heading: 'Step-by-Step Instructions',
+        steps: [
+          'Open **Top Bar → Execution** and switch to the **Unity CLI** tab.',
+          'Click **Refresh Diagnostics** and review four key items: CLI status (`Detected` + version), Installed Editors, Project Compatibility (`ProjectVersion.txt`), and Safe Auth/License Summary.',
+          'Scroll to **Unity Test Runner**, choose **Edit Mode**, and click **Run Tests** (confirming approval when prompted). Inspect the NUnit Passed / Failed / Skipped / Inconclusive summary and any source-file error links.',
+          'Scroll to **Unity Build Workflow**, select your target (e.g., `StandaloneWindows64`), enter a clean Output Path (e.g., `Builds/Windows64/Game.exe`), confirm overwrite protection if files already exist there, and click **Run Build**.',
+          'Switch to **Top Bar → Gemini Agent**, check the **Unity Context Bar**, click **Propose Unity Action**, stage a **Run Edit Mode Tests** proposal, inspect its permission badge and exact command preview, and click **Approve & Execute** (or **Reject** to cancel).',
+        ],
+        warning:
+          'Never skip checking Editor version compatibility or overwrite warnings. If you also want to control a running Unity 6.0+ Editor via Optional Unity Pipeline (`com.unity.pipeline`), install it only after reviewing the automatic pre-change `Packages/manifest.json` snapshot and verifying localhost (`127.0.0.1`) binding.',
+      },
+      {
+        heading: 'Success Checklist',
+        checklist: [
+          'Unity CLI version, installed Editors, and `ProjectVersion.txt` compatibility verified.',
+          'Edit Mode tests completed with honest NUnit counts (incomplete/crashed runs never marked passed).',
+          'Build output written to chosen path without silently overwriting earlier builds.',
+          'Gemini Agent Unity proposal reviewed and explicitly approved or rejected by a human.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'tutorial-14',
+    code: 'Tutorial 14',
+    title: 'Complete Beginner Quickstart: First Launch to Safe Edit & Snapshot Recovery',
+    category: 'tutorials',
+    availability: 'Available',
+    summary:
+      'Zero-experience 5-minute walkthrough: inspect your project, edit and save a script with Ctrl+S, approve a sample change, and undo it safely with Recovery Snapshots.',
+    body: [
+      {
+        heading: 'Step-by-Step Beginner Walkthrough',
+        steps: [
+          'Check the Top Bar runtime button (`Electron Desktop` or `Browser Preview`) so you know whether you are working on your real disk or the safe preview sandbox.',
+          'In **Left Sidebar → Explorer**, open `Assets/Scripts/PlayerMovementController.cs`. Notice Right Inspector → File Info displays its language, size, and 64-character SHA-256 fingerprint.',
+          'Add a harmless comment line (e.g., `// Checked in Beginner Quickstart`) and press `Ctrl+S` (or `Cmd+S` on macOS). Confirm the unsaved dot clears.',
+          'Open **Top Bar → Approvals** (or Right Inspector → Approvals), click **Diff** on a pending proposal to inspect green added lines and red removed lines, then click **Approve**.',
+          'Open **Bottom Panel → Recovery** to see the pre-change snapshot that was saved automatically right before the edit applied.',
+          'Click **Restore File** on that snapshot, read the Destructive Action confirmation dialog (notice **Cancel** is safely focused by default), and click the confirm button. Check **Top Bar → Approvals** to see the operation badge updated honestly to `restored`.',
+        ],
+        checklist: [
+          'Opened and saved a script using Ctrl+S / Cmd+S.',
+          'Reviewed a Diff before clicking Approve.',
+          'Restored a file safely from Bottom Panel → Recovery and verified synchronized status.',
+        ],
+      },
+    ],
+  },
+
+  // =========================================================================
+  // BEGINNER REFERENCE: GLOSSARY & TROUBLESHOOTING
+  // =========================================================================
+  {
+    id: 'glossary',
+    code: 'Glossary',
+    title: 'Plain-English Beginner Glossary',
+    category: 'reference',
+    availability: 'Available',
+    summary:
+      'Every technical term used in GameDev AI Workspace — Unity CLI, Unity Pipeline, Git, Snapshots, SHA-256, Approvals, Task Contracts, Worktrees, RBAC, and Art Bible — explained in plain everyday language.',
+    body: [
+      {
+        heading: 'Workspace, Files & Safety Terms',
+        bullets: [
+          'Project Root: The top folder of your game project. For Unity, this is the folder that contains `Assets/` and `ProjectSettings/`.',
+          'SHA-256 Digest / Fingerprint: A unique 64-character digital seal calculated from a file\'s exact contents. If even one letter changes, the SHA-256 changes — this lets the app detect unexpected edits before saving or running a plan.',
+          'Approval Gate: A mandatory pause where the app shows you what will happen (exact files, diffs, or Unity commands) and waits for a human click before executing.',
+          'Pre-Change Snapshot: A saved copy of a file captured automatically right before an approved AI edit or Unity package change runs, stored in SQLite so you can click "Restore File" to undo it.',
+          'Git Checkpoint: A non-destructive Git safety bookmark (`refs/gamedev-ai/checkpoints/...`) created without disturbing your current working files.',
+          'Git Worktree: A separate linked folder checked out to a different Git branch so two tasks do not collide in the same directory. It isolates files, NOT security permissions.',
+          'RBAC (Role-Based Access Control): Permission rules enforced by the backend based on your team role (`Owner`, `Lead`, `Developer`, or read-only `Reviewer`).',
+        ],
+      },
+      {
+        heading: 'AI Agent & Execution Terms',
+        bullets: [
+          'Gemini CLI (`@google/gemini-cli`): Google\'s official command-line tool for talking to Gemini models using your own local sign-in.',
+          'Native Agent Bridge: GameDev AI Workspace\'s built-in execution provider that runs Gemini CLI locally with `FULL` approval enforcement.',
+          'Orca-managed Agent: An optional external execution provider using Orca CLI (`>= 0.5.0`); stays fail-closed unless verified mutation hooks exist.',
+          'Task Contract & Execution Plan: A structured checklist describing a task\'s goal, target files, steps, seed, and verification rules before any code runs.',
+          'Operation Replay vs Task Re-execution: Replay repeats recorded local steps on the exact same baseline (zero AI cost); Re-execution starts a fresh AI attempt requiring fresh approval.',
+          'Telemetry Provenance: An honest label showing whether a token count came from the AI provider (`Provider-Reported`), local calculation (`Locally Estimated`), or artifact heuristics (`Workflow Proxy`).',
+        ],
+      },
+      {
+        heading: 'Unity & Art Direction Terms',
+        bullets: [
+          'Standalone Unity CLI (`unity`): Unity\'s official experimental command-line executable for inspecting Editors, managing local projects (`--no-cloud`), running builds, and running NUnit tests.',
+          '`ProjectSettings/ProjectVersion.txt`: The file inside every Unity project that tells you the exact Unity Editor version (e.g., `6000.0.32f1` or `2022.3.20f1`) the project expects.',
+          '`Packages/manifest.json`: The JSON file listing which Unity packages (such as `com.unity.2d.animation` or optional `com.unity.pipeline`) are installed in your Unity project.',
+          'Unity Pipeline (`com.unity.pipeline`): An optional Unity 6.0+ package that lets Unity CLI send structured commands to a running Unity Editor over `localhost` (`127.0.0.1`) only.',
+          'Edit Mode vs Play Mode Tests: Edit Mode tests check C# logic quickly without pressing Play; Play Mode tests start Unity gameplay loops and scenes.',
+          'Art Bible & Asset Production Contract: Your Art Bible sets studio-wide visual rules; a Contract locks a specific asset to exact Art Bible, Reference, Profile, and Recipe versions.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'troubleshooting',
+    code: 'Troubleshooting',
+    title: 'Beginner Troubleshooting & Safe Recovery Playbook',
+    category: 'reference',
+    availability: 'Available',
+    summary:
+      'Step-by-step diagnosis for the most common issues across Desktop startup, Gemini CLI, Code Editor saves, Blocked tasks, Git commits, Unity CLI, Unity Pipeline, and Animation Studio — plus when NOT to retry.',
+    body: [
+      {
+        heading: '1. Startup, Runtime & Gemini CLI Issues',
+        bullets: [
+          'Symptom: Top Bar says "Browser Preview" and local folders/CLIs cannot be found → Cause: You are running inside a web browser instead of the Electron Desktop app. Fix: Click "Download PC (.zip)" or launch your installed Windows Desktop `.exe`.',
+          'Symptom: Right Inspector says Gemini CLI "Not Connected" → Cause: `@google/gemini-cli` is missing from PATH or not signed in. Fix: Run `npm install -g @google/gemini-cli`, run `gemini` once to sign in, verify `gemini --version`, and restart Desktop.',
+          'Symptom: Error mentioning a retired Gemini model → Fix: Switch the active model in Gemini Agent or update `@google/gemini-cli` (`npm install -g @google/gemini-cli@latest`).',
+        ],
+      },
+      {
+        heading: '2. Editor, Approvals, Execution & Recovery Issues',
+        bullets: [
+          'Symptom: Saving in Editor fails with a SHA-256 mismatch → Cause: Another app modified the file on disk. Fix: Copy your edits, reload the file, and re-apply cleanly so external changes are not lost.',
+          'Symptom: Execution task is `BLOCKED` → Cause: External file drift after approval, teammate file claim, or unavailable verification tool. Fix: Click "Check External Changes", inspect the diff, then click "Revalidate & Rebaseline" or "Cancel".',
+          'Symptom: Approve button is disabled → Cause: Active team member is `Reviewer` (read-only), or a sensitive-operation checkbox is unchecked, or a Visual Consistency Validator check failed (`canApprove = false`).',
+          'Symptom: Want to undo an edit safely → Fix: Open Bottom Panel → Recovery and click "Restore File" (single file) or "Rollback Task" (entire task). Later manual edits to other files stay protected.',
+        ],
+      },
+      {
+        heading: '3. Git & Unity CLI / Pipeline Issues',
+        bullets: [
+          'Symptom: Git "Commit Changes" button stays disabled → Cause: Either there are no modified files or the commit message is empty/whitespace. Fix: Type a real commit message describing your change.',
+          'Symptom: Unity CLI shows "Not Detected" → Fix: Install the official standalone `unity` CLI on Windows 11, verify `unity --version` in PowerShell, or set `GAMEDEV_UNITY_CLI_BIN`, then click "Refresh Diagnostics".',
+          'Symptom: Unity Build stops with "Output path already exists" → Cause: Built-in overwrite guard protecting an earlier build. Fix: Pick a fresh folder name OR explicitly tick overwrite confirmation if you intend to replace the previous build.',
+          'Symptom: Unity Test run ended early or Editor crashed → Status is honestly marked Failed/Incomplete (never Passed). Open the preserved raw log in Execution → Unity CLI to inspect compiler or Editor crash lines.',
+          'Symptom: Unity Pipeline install rejected → Cause: Project Editor version is below Unity 6.0 (`6000.0`), or active role is `Reviewer`. Fix: Use standard Unity CLI Builds/Tests, or switch to an approved Unity 6.0+ project.',
+        ],
+        warning:
+          'When NOT to Blindly Retry: Do NOT repeatedly re-run a failed paid cloud generation job, a failed Unity Editor upgrade, or a failed Git merge without first reading the error message in Bottom Panel → Output or Activity Log. Retrying without fixing the cause can waste cloud budget or leave half-finished build folders.',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // PLANNED ROADMAP (HONEST DISCLOSURE)
+  // =========================================================================
+  {
     id: 'roadmap-p56',
     code: 'Global Phase 7',
     title: 'Remaining Planned Subsystems (Not Yet Implemented)',
     category: 'roadmap',
     availability: 'Planned / Not yet implemented',
-    summary:
-      'Honest roadmap status for upcoming Global Phase 7. None of these features are active in v1.8.0-phase6.',
+    summary: `Honest roadmap status for upcoming Global Phase 7 and deferred capabilities. None of these features are active in ${GUIDE_VERSION}.`,
     body: [
       {
-        heading: 'Upcoming Global Phase (Strictly Gated)',
+        heading: 'Upcoming / Deferred Capabilities (Strictly Gated)',
         bullets: [
           'VFX & Environment Animation Module (Flipbooks, Textures, Shaders, Unity Particle System Export): Planned / Not yet implemented — Global Phase 7.',
           'Advanced Organization Recipe Library, Cross-Category Recipe Composition & Cost Analytics: Planned / Not yet implemented — Global Phase 7.',
+          'Token Benchmark Suite D (Blender Integration): Deferred until a real Blender integration exists.',
+          'Production Desktop Auto-Updater: Deferred pending Authenticode code-signing credentials and separate release approval.',
         ],
       },
     ],
   },
 ];
+
+function renderFormattedInlineText(text: string): ReactNode[] {
+  const tokens: ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      tokens.push(
+        <strong key={`b-${key++}`} className="font-semibold text-slate-100">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      tokens.push(
+        <code
+          key={`c-${key++}`}
+          dir="ltr"
+          className="font-mono text-[11px] px-1 py-0.5 rounded bg-[#0e1116] border border-[#252d3d] text-slate-200"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    }
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    tokens.push(text.slice(lastIndex));
+  }
+  return tokens;
+}
 
 function availabilityBadgeClass(status: FeatureAvailabilityLabel): string {
   switch (status) {
@@ -930,6 +1469,15 @@ function buildMarkdownExport(): string {
         block.bullets.forEach((b) => lines.push(`- ${b}`));
         lines.push('');
       }
+      if (block.commands) {
+        for (const cmd of block.commands) {
+          lines.push('```bash');
+          lines.push(cmd.command);
+          lines.push('```');
+          lines.push(`_${cmd.explanation}_`);
+          lines.push('');
+        }
+      }
       if (block.warning) {
         lines.push(`> **Warning:** ${block.warning}`);
         lines.push('');
@@ -947,20 +1495,27 @@ interface HelpDocumentationWorkspaceProps {
   initialTopicId?: string | null;
 }
 
+type CategoryFilter = 'all' | GuideCategory;
+
 export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentationWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [activeId, setActiveId] = useState<string>(initialTopicId || 'chapter-a');
 
   useEffect(() => {
     if (initialTopicId && GUIDE_SECTIONS.some((s) => s.id === initialTopicId)) {
       setActiveId(initialTopicId);
+      setCategoryFilter('all');
     }
   }, [initialTopicId]);
 
   const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return GUIDE_SECTIONS;
     return GUIDE_SECTIONS.filter((sec) => {
+      if (categoryFilter !== 'all' && sec.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
       if (
         sec.title.toLowerCase().includes(q) ||
         sec.code.toLowerCase().includes(q) ||
@@ -975,19 +1530,22 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
           (b.paragraphs ?? []).some((p) => p.toLowerCase().includes(q)) ||
           (b.steps ?? []).some((s) => s.toLowerCase().includes(q)) ||
           (b.bullets ?? []).some((item) => item.toLowerCase().includes(q)) ||
+          (b.commands ?? []).some(
+            (c) => c.command.toLowerCase().includes(q) || c.explanation.toLowerCase().includes(q),
+          ) ||
           (b.warning ?? '').toLowerCase().includes(q),
       );
     });
-  }, [searchQuery]);
+  }, [searchQuery, categoryFilter]);
 
   const activeSection = useMemo(() => {
     return (
       filteredSections.find((s) => s.id === activeId) ??
-      GUIDE_SECTIONS.find((s) => s.id === activeId) ??
+      (categoryFilter === 'all' ? GUIDE_SECTIONS.find((s) => s.id === activeId) : undefined) ??
       filteredSections[0] ??
       GUIDE_SECTIONS[0]
     );
-  }, [filteredSections, activeId]);
+  }, [filteredSections, activeId, categoryFilter]);
 
   const handleExportMarkdown = () => {
     const md = buildMarkdownExport();
@@ -1006,13 +1564,19 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
     window.print();
   };
 
+  const jumpToTopic = (topicId: string) => {
+    setCategoryFilter('all');
+    setSearchQuery('');
+    setActiveId(topicId);
+  };
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[#0e1116] overflow-hidden">
       {/* Header */}
       <div className="px-4 py-2.5 bg-[#141821] border-b border-[#252d3d] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <BookOpen className="w-4 h-4 text-blue-400 shrink-0" aria-hidden="true" />
-          <h2 className="text-xs font-semibold text-slate-100">Help &amp; Operational User Guide</h2>
+          <h2 className="text-xs font-semibold text-slate-100">Help &amp; Beginner Operational User Guide</h2>
           <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#0e1116] border border-[#252d3d] text-slate-400">
             {GUIDE_VERSION}
           </span>
@@ -1025,16 +1589,16 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search chapters & tutorials..."
+              placeholder="Search chapters, Unity CLI, glossary..."
               aria-label="Search User Guide"
-              className="pl-8 pr-2.5 py-1 text-xs bg-[#0e1116] border border-[#252d3d] rounded text-slate-100 placeholder:text-slate-500 w-56 focus:border-blue-500 focus:outline-none"
+              className="pl-8 pr-2.5 py-1 text-xs bg-[#0e1116] border border-[#252d3d] rounded text-slate-100 placeholder:text-slate-500 w-60 focus:border-blue-500 focus:outline-none"
             />
           </div>
 
           <button
             type="button"
             onClick={handleExportMarkdown}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-slate-200 bg-[#19202e] hover:bg-[#232d40] border border-[#252d3d] rounded transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-slate-200 bg-[#19202e] hover:bg-[#232d40] border border-[#252d3d] rounded transition-colors whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Export .md
@@ -1043,7 +1607,7 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
           <button
             type="button"
             onClick={handlePrintPdf}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-slate-200 bg-[#19202e] hover:bg-[#232d40] border border-[#252d3d] rounded transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-slate-200 bg-[#19202e] hover:bg-[#232d40] border border-[#252d3d] rounded transition-colors whitespace-nowrap"
           >
             <Printer className="w-3.5 h-3.5" aria-hidden="true" />
             Print / PDF
@@ -1051,29 +1615,104 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
         </div>
       </div>
 
-      {/* Honest Documentation Banner */}
-      <div className="px-4 py-1.5 bg-[#121722] border-b border-[#252d3d] flex items-center gap-2 text-[11px] text-slate-400 shrink-0">
-        <Info className="w-3.5 h-3.5 text-blue-400 shrink-0" aria-hidden="true" />
-        <span>
-          Standalone guide source: <span className="font-mono text-slate-300">docs/USER_GUIDE.md</span>. Every feature is labeled with its real current availability.
-        </span>
+      {/* Honest Documentation & Quick-Jump Bar */}
+      <div className="px-4 py-1.5 bg-[#121722] border-b border-[#252d3d] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Info className="w-3.5 h-3.5 text-blue-400 shrink-0" aria-hidden="true" />
+          <span>
+            Standalone guide: <span className="font-mono text-slate-300">docs/USER_GUIDE.md</span> · Every feature carries its real availability status.
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => jumpToTopic('tutorial-14')}
+            className="px-2 py-0.5 text-[11px] rounded bg-[#182133] hover:bg-[#202d45] text-blue-300 border border-[#283956] whitespace-nowrap"
+          >
+            5-Min Quickstart
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToTopic('chapter-n')}
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded bg-[#182133] hover:bg-[#202d45] text-emerald-300 border border-emerald-900/60 whitespace-nowrap"
+          >
+            <Terminal className="w-3 h-3" aria-hidden="true" />
+            Unity CLI Guide
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToTopic('glossary')}
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded bg-[#19202e] hover:bg-[#232d40] text-slate-200 border border-[#252d3d] whitespace-nowrap"
+          >
+            <HelpCircle className="w-3 h-3" aria-hidden="true" />
+            Glossary
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToTopic('troubleshooting')}
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded bg-[#19202e] hover:bg-[#232d40] text-amber-300 border border-amber-900/60 whitespace-nowrap"
+          >
+            <LifeBuoy className="w-3 h-3" aria-hidden="true" />
+            Troubleshooting
+          </button>
+        </div>
+      </div>
+
+      {/* Category Filter Strip */}
+      <div
+        role="tablist"
+        aria-label="Filter guide sections"
+        className="px-4 py-1.5 bg-[#10141d] border-b border-[#252d3d] flex flex-wrap items-center gap-1.5 shrink-0"
+      >
+        {(
+          [
+            { id: 'all', label: 'All Sections' },
+            { id: 'chapters', label: 'Chapters (A–O)' },
+            { id: 'tutorials', label: 'Tutorials (1–14)' },
+            { id: 'reference', label: 'Glossary & Troubleshooting' },
+            { id: 'roadmap', label: 'Planned Roadmap' },
+          ] as const
+        ).map((tab) => {
+          const active = categoryFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setCategoryFilter(tab.id)}
+              className={`px-2.5 py-1 text-[11px] font-medium rounded border whitespace-nowrap transition-colors ${
+                active
+                  ? 'bg-[#172133] border-blue-500/60 text-slate-100'
+                  : 'bg-transparent border-transparent text-slate-400 hover:bg-[#161c28] hover:text-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Two-Column Guide Reader */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Table of Contents */}
-        <aside className="w-64 shrink-0 border-r border-[#252d3d] bg-[#11151e] overflow-y-auto p-3 space-y-4">
-          {(['chapters', 'tutorials', 'roadmap'] as const).map((group) => {
+        <aside
+          aria-label="User Guide table of contents"
+          className="w-48 xl:w-64 shrink-0 border-r border-[#252d3d] bg-[#11151e] overflow-y-auto p-3 space-y-4"
+        >
+          {(['chapters', 'tutorials', 'reference', 'roadmap'] as const).map((group) => {
             const items = filteredSections.filter((s) => s.category === group);
             if (items.length === 0) return null;
             return (
               <div key={group} className="space-y-1">
                 <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                   {group === 'chapters'
-                    ? 'Operational Chapters (A–L)'
+                    ? 'Operational Chapters (A–O)'
                     : group === 'tutorials'
-                      ? 'Practical Tutorials (1–12)'
-                      : 'Planned Subsystems (Phase 7)'}
+                      ? 'Practical Tutorials (1–14)'
+                      : group === 'reference'
+                        ? 'Beginner Reference'
+                        : 'Planned Subsystems (Phase 7)'}
                 </div>
                 {items.map((item) => {
                   const selected = activeSection?.id === item.id;
@@ -1117,7 +1756,7 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
                   </span>
                 </div>
                 <h1 className="text-lg font-semibold text-slate-100 tracking-tight">{activeSection.title}</h1>
-                <p className="text-xs text-slate-300 leading-relaxed">{activeSection.summary}</p>
+                <p className="text-xs text-slate-300 leading-relaxed">{renderFormattedInlineText(activeSection.summary)}</p>
               </header>
 
               <div className="space-y-5">
@@ -1128,12 +1767,12 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
                   >
                     <h3 className="text-xs font-semibold text-slate-100 flex items-center gap-2">
                       <ShieldCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" aria-hidden="true" />
-                      {block.heading}
+                      {renderFormattedInlineText(block.heading)}
                     </h3>
 
                     {(block.paragraphs ?? []).map((p, idx) => (
                       <p key={idx} className="text-xs text-slate-300 leading-relaxed">
-                        {p}
+                        {renderFormattedInlineText(p)}
                       </p>
                     ))}
 
@@ -1141,7 +1780,7 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
                       <ol className="list-decimal list-inside space-y-1.5 text-xs text-slate-200 leading-relaxed">
                         {block.steps.map((step, idx) => (
                           <li key={idx} className="pl-1">
-                            {step}
+                            {renderFormattedInlineText(step)}
                           </li>
                         ))}
                       </ol>
@@ -1150,15 +1789,36 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
                     {block.bullets && (
                       <ul className="list-disc list-inside space-y-1.5 text-xs text-slate-300 leading-relaxed">
                         {block.bullets.map((b, idx) => (
-                          <li key={idx}>{b}</li>
+                          <li key={idx}>{renderFormattedInlineText(b)}</li>
                         ))}
                       </ul>
+                    )}
+
+                    {block.commands && (
+                      <div className="space-y-2 pt-1">
+                        {block.commands.map((cmd, idx) => (
+                          <div
+                            key={idx}
+                            className="p-2.5 bg-[#0e1116] border border-[#252d3d] rounded space-y-1"
+                          >
+                            <code
+                              dir="ltr"
+                              className="block font-mono text-[11px] text-emerald-300 break-all"
+                            >
+                              {cmd.command}
+                            </code>
+                            <p className="text-[11px] text-slate-400 leading-relaxed">
+                              {renderFormattedInlineText(cmd.explanation)}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
                     )}
 
                     {block.warning && (
                       <div className="p-2.5 bg-amber-950/40 border border-amber-800/60 rounded flex items-start gap-2 text-xs text-amber-200 leading-relaxed">
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-                        <span>{block.warning}</span>
+                        <span>{renderFormattedInlineText(block.warning)}</span>
                       </div>
                     )}
 
@@ -1167,7 +1827,7 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
                         {block.checklist.map((item, idx) => (
                           <div key={idx} className="flex items-center gap-2 text-xs text-emerald-300">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>{item}</span>
+                            <span>{renderFormattedInlineText(item)}</span>
                           </div>
                         ))}
                       </div>

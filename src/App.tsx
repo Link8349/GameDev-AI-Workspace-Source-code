@@ -61,6 +61,15 @@ import type {
   SwitchTaskProviderResult,
   TeamWorkspaceSnapshot,
   UnityAssetImportRecord,
+  UnityBuildInput,
+  UnityCreateProjectInput,
+  UnityInstallEditorInput,
+  UnityInstallPipelineInput,
+  UnityInvokePipelineInput,
+  UnityOpenProjectInput,
+  UnityRecompileInput,
+  UnityTestRunInput,
+  UnityWorkspaceSnapshot,
   UpdateAnimationBudgetInput,
   UpdateTeamHostingInput,
   UpdateTeamMemberInput,
@@ -101,10 +110,24 @@ import { RightInspector, type RightInspectorTab } from './components/RightInspec
 import { BottomPanel, type BottomPanelTab } from './components/BottomPanel';
 import {
   ConfirmDeleteModal,
+  ConfirmDestructiveActionModal,
   RegisterProjectModal,
   RuntimeGuideModal,
   TextPromptModal,
 } from './components/Modals';
+import {
+  applyDraftChangeToTabs,
+  applySaveSuccessToTabs,
+  resolveSaveTarget,
+  ScopedSaveCoordinator,
+} from './components/editorSaveController';
+import {
+  buildRestoreSnapshotRequest,
+  buildRollbackExecutionTaskRequest,
+  buildRollbackTaskRequest,
+  buildSafeRevertCommitRequest,
+  type DestructiveActionRequest,
+} from './components/destructiveActionConfirm';
 import {
   ProjectTransitionGuard,
   SelfMutationEchoTracker,
@@ -188,6 +211,8 @@ export default function App() {
   const [gitCheckpoints, setGitCheckpoints] = useState<GitCheckpointRecord[]>([]);
   const [teamSnapshot, setTeamSnapshot] = useState<TeamWorkspaceSnapshot | null>(null);
   const [executionWorkspace, setExecutionWorkspace] = useState<ExecutionWorkspaceSnapshot | null>(null);
+  const [unityWorkspace, setUnityWorkspace] = useState<UnityWorkspaceSnapshot | null>(null);
+  const [unityLoading, setUnityLoading] = useState(false);
   const { controller: deferredCache } = useDeferredWorkspaceCache({ maxProjects: 8 });
   const projectGuardRef = useRef(new ProjectTransitionGuard());
   const echoTrackerRef = useRef(new SelfMutationEchoTracker());
@@ -237,6 +262,14 @@ export default function App() {
   const [createEntryModal, setCreateEntryModal] = useState<'file' | 'directory' | null>(null);
   const [renameTargetPath, setRenameTargetPath] = useState<string | null>(null);
   const [deleteTargetPath, setDeleteTargetPath] = useState<string | null>(null);
+  const [pendingDestructiveAction, setPendingDestructiveAction] = useState<DestructiveActionRequest | null>(null);
+  const pendingExecutionRollbackResolverRef = useRef<{
+    resolve: (res: import('../shared/types').ExecutionRollbackResult) => void;
+    reject: (err: unknown) => void;
+    input: RollbackExecutionTaskInput;
+    task: import('../shared/types').ExecutionTaskRecord;
+  } | null>(null);
+  const saveCoordinatorRef = useRef(new ScopedSaveCoordinator());
 
   const appendOutput = useCallback((line: string) => {
     const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -739,9 +772,107 @@ export default function App() {
         setTeamSnapshot(null);
         setActiveMemberId(null);
         setExecutionWorkspace(null);
+        setUnityWorkspace(null);
       }
     }
     flashNotice('Removed project from workspace (local files untouched).');
+  };
+
+  const handleRefreshUnityWorkspace = useCallback(
+    async (projectIdOverride?: string) => {
+      const pid = projectIdOverride ?? activeProjectIdRef.current;
+      if (!pid) return;
+      setUnityLoading(true);
+      try {
+        const snap = await client.refreshUnityDiagnostics(pid);
+        if (activeProjectIdRef.current === pid) {
+          setUnityWorkspace(snap);
+        }
+      } catch (err) {
+        reportError(err, 'Failed to inspect Unity CLI diagnostics.');
+      } finally {
+        setUnityLoading(false);
+      }
+    },
+    [client],
+  );
+
+  useEffect(() => {
+    if (!activeProjectId) {
+      setUnityWorkspace(null);
+      return;
+    }
+    if (centerMode === 'execution' || centerMode === 'agent') {
+      void handleRefreshUnityWorkspace(activeProjectId);
+    }
+  }, [activeProjectId, centerMode, handleRefreshUnityWorkspace]);
+
+  const handleOpenUnityProject = async (input: UnityOpenProjectInput) => {
+    const res = await client.openUnityProject(input);
+    setUnityWorkspace(res.workspace);
+    appendOutput(`Unity CLI: ${res.job.title} (${res.job.status})`);
+    return res.job;
+  };
+
+  const handleCreateLocalUnityProject = async (input: UnityCreateProjectInput) => {
+    const res = await client.createLocalUnityProject(input);
+    if (res.workspace) setUnityWorkspace(res.workspace);
+    appendOutput(`Unity CLI: ${res.job.title} (${res.job.status})`);
+    return res.job;
+  };
+
+  const handleInstallUnityEditor = async (input: UnityInstallEditorInput) => {
+    const res = await client.installUnityEditor(input);
+    setUnityWorkspace(res.workspace);
+    appendOutput(`Unity CLI: ${res.job.title} (${res.job.status})`);
+    return res.job;
+  };
+
+  const handleRunUnityBuild = async (input: UnityBuildInput) => {
+    const res = await client.runUnityBuild(input);
+    setUnityWorkspace(res.workspace);
+    appendOutput(`Unity CLI: ${res.job.title} (${res.job.status})`);
+    return res.job;
+  };
+
+  const handleRunUnityTests = async (input: UnityTestRunInput) => {
+    const res = await client.runUnityTests(input);
+    setUnityWorkspace(res.workspace);
+    appendOutput(`Unity CLI: ${res.job.title} (${res.job.status})`);
+    return res.job;
+  };
+
+  const handleRecompileUnityScripts = async (input: UnityRecompileInput) => {
+    const res = await client.recompileUnityScripts(input);
+    setUnityWorkspace(res.workspace);
+    appendOutput(`Unity CLI: ${res.job.title} (${res.job.status})`);
+    return res.job;
+  };
+
+  const handleCancelUnityJob = async (jobId: string) => {
+    const res = await client.cancelUnityJob(jobId);
+    if (res.cancelled) {
+      appendOutput(`Cancelled Unity CLI job ${jobId}.`);
+      await handleRefreshUnityWorkspace();
+    }
+  };
+
+  const handleInstallUnityPipeline = async (input: UnityInstallPipelineInput) => {
+    const res = await client.installUnityPipeline(input);
+    setUnityWorkspace(res.workspace);
+    appendOutput(`Unity Pipeline: ${res.job.title} (${res.job.status})`);
+    if (activeProjectId) {
+      const nextSnaps = await client.listSnapshots(activeProjectId);
+      setSnapshots(nextSnaps);
+    }
+    return res.job;
+  };
+
+  const handleInvokeUnityPipeline = async (input: UnityInvokePipelineInput) => {
+    const res = await client.invokeUnityPipelineCommand(input);
+    setUnityWorkspace(res.workspace);
+    appendOutput(`Unity Pipeline: ${res.job.title} (${res.job.status})`);
+    return res.job;
   };
 
   const handleRefreshProject = async (projectId: string) => {
@@ -831,32 +962,38 @@ export default function App() {
   };
 
   const handleChangeDraft = (relativePath: string, value: string) => {
-    setOpenTabs((prev) =>
-      prev.map((t) =>
-        t.doc.relativePath === relativePath
-          ? { ...t, draftContent: value, isDirty: value !== t.doc.content }
-          : t,
-      ),
-    );
+    setOpenTabs((prev) => {
+      const next = applyDraftChangeToTabs(prev, relativePath, value);
+      openTabsRef.current = next;
+      return next;
+    });
   };
 
-  const handleSaveFile = async (relativePath: string) => {
-    if (!activeProjectId) return;
-    const tab = openTabs.find((t) => t.doc.relativePath === relativePath);
-    if (!tab) return;
-    try {
-      const saved = await client.saveFile(activeProjectId, relativePath, tab.draftContent, tab.doc.sha256);
-      setOpenTabs((prev) =>
-        prev.map((t) =>
-          t.doc.relativePath === relativePath ? { doc: saved, draftContent: saved.content, isDirty: false } : t,
-        ),
-      );
-      await refreshProjectState(activeProjectId, { kind: 'file_save' });
-      appendOutput(`Saved ${relativePath}.`);
-      flashNotice(`Saved ${relativePath.split('/').pop()}.`);
-    } catch (err) {
-      reportError(err, `Failed to save ${relativePath}.`);
-    }
+  const handleSaveFile = async (relativePath: string, contentOverride?: string) => {
+    const projectId = activeProjectIdRef.current;
+    if (!projectId) return;
+    const target = resolveSaveTarget(openTabsRef.current, relativePath, contentOverride);
+    if (!target) return;
+    await saveCoordinatorRef.current.runSave(target.relativePath, async () => {
+      try {
+        const saved = await client.saveFile(
+          projectId,
+          target.relativePath,
+          target.content,
+          target.expectedSha256,
+        );
+        setOpenTabs((prev) => {
+          const next = applySaveSuccessToTabs(prev, target.relativePath, saved, target.content);
+          openTabsRef.current = next;
+          return next;
+        });
+        await refreshProjectState(projectId, { kind: 'file_save' });
+        appendOutput(`Saved ${target.relativePath}.`);
+        flashNotice(`Saved ${target.relativePath.split('/').pop()}.`);
+      } catch (err) {
+        reportError(err, `Failed to save ${target.relativePath}.`);
+      }
+    });
   };
 
   const handleDiscardFile = (relativePath: string) => {
@@ -998,27 +1135,187 @@ export default function App() {
     }
   };
 
-  const handleRestoreSnapshot = async (snapshotId: string) => {
+  const handleRequestRestoreSnapshot = async (snapshotId: string) => {
     if (!activeProjectId) return;
-    try {
-      const res = await client.restoreFileSnapshot(snapshotId);
-      await refreshProjectState(activeProjectId, { kind: 'rollback_mutation' });
-      appendOutput(`Restored ${res.restoredPath} from snapshot.`);
-      flashNotice(`Restored ${res.restoredPath} and logged recovery operation.`);
-    } catch (err) {
-      reportError(err, 'Failed to restore file snapshot.');
+    const snap = snapshots.find((s) => s.id === snapshotId);
+    if (!snap) {
+      reportError(new Error(`Snapshot "${snapshotId}" was not found.`), 'Snapshot unavailable.');
+      return;
     }
+    const openTab = openTabsRef.current.find((t) => t.doc.relativePath === snap.relativePath);
+    const hasUncommittedGitChanges = Boolean(
+      gitState?.changedFiles.some((f) => f.relativePath === snap.relativePath),
+    );
+    setPendingDestructiveAction(
+      buildRestoreSnapshotRequest({
+        projectId: activeProjectId,
+        snapshot: snap,
+        hasUnsavedEditorChanges: Boolean(openTab?.isDirty),
+        hasUncommittedGitChanges,
+      }),
+    );
   };
 
-  const handleRollbackTask = async (taskId: string) => {
+  const handleRequestRollbackTask = async (taskId: string) => {
     if (!activeProjectId) return;
-    try {
-      const res = await client.restoreTaskRollback(taskId);
-      await refreshProjectState(activeProjectId, { kind: 'rollback_mutation' });
-      appendOutput(`Rolled back task ${taskId} (${res.restoredCount} files restored).`);
-      flashNotice(`Rolled back task (${res.restoredCount} files restored).`);
-    } catch (err) {
-      reportError(err, 'Failed to roll back task.');
+    const checkpoint = gitCheckpoints.find((c) => c.taskId === taskId) ?? null;
+    const taskSnapshots = snapshots.filter((s) => s.taskId === taskId);
+    const dirtyOpenPaths = openTabsRef.current.filter((t) => t.isDirty).map((t) => t.doc.relativePath);
+    setPendingDestructiveAction(
+      buildRollbackTaskRequest({
+        projectId: activeProjectId,
+        taskId,
+        checkpoint,
+        taskSnapshots,
+        dirtyOpenPaths,
+      }),
+    );
+  };
+
+  const handleRequestGitRevertCommit = async (hash: string) => {
+    if (!activeProjectId) return;
+    const commit = gitState?.commits.find((c) => c.hash === hash);
+    if (!commit) {
+      reportError(new Error(`Commit "${hash}" was not found in history.`), 'Commit unavailable.');
+      return;
+    }
+    setPendingDestructiveAction(
+      buildSafeRevertCommitRequest({
+        projectId: activeProjectId,
+        commit,
+        gitState,
+      }),
+    );
+  };
+
+  const handleCancelDestructiveAction = useCallback(() => {
+    setPendingDestructiveAction(null);
+    const pendingExec = pendingExecutionRollbackResolverRef.current;
+    if (pendingExec) {
+      pendingExecutionRollbackResolverRef.current = null;
+      pendingExec.resolve({
+        task: pendingExec.task,
+        restoredFiles: [],
+        preservedExternalFiles: [],
+        summary: 'Rollback cancelled — no workspace files were changed.',
+      });
+    }
+  }, []);
+
+  const handleConfirmDestructiveAction = async (request: DestructiveActionRequest) => {
+    // Re-verify active project scope at execution time so stale dialogs cannot mutate another project.
+    const currentProjectId = activeProjectIdRef.current;
+    if (!currentProjectId || currentProjectId !== request.projectId) {
+      setPendingDestructiveAction(null);
+      reportError(
+        new Error('Active project changed before confirmation completed. Operation cancelled safely.'),
+        'Project context changed.',
+      );
+      return;
+    }
+
+    const syncOpenTabsAfterRecovery = async (projectId: string) => {
+      const currentTabs = openTabsRef.current;
+      if (currentTabs.length === 0) return;
+      const updatedTabs: typeof currentTabs = [];
+      const removedPaths: string[] = [];
+      for (const tab of currentTabs) {
+        if (tab.isDirty) {
+          updatedTabs.push(tab);
+          continue;
+        }
+        try {
+          const freshDoc = await client.readFile(projectId, tab.doc.relativePath);
+          updatedTabs.push({ doc: freshDoc, draftContent: freshDoc.content, isDirty: false });
+        } catch {
+          removedPaths.push(tab.doc.relativePath);
+        }
+      }
+      if (activeProjectIdRef.current !== projectId) return;
+      for (const removed of removedPaths) {
+        disposeEditorModelByPath(removed);
+      }
+      openTabsRef.current = updatedTabs;
+      setOpenTabs(updatedTabs);
+      setActiveTabPath((curr) =>
+        curr && updatedTabs.some((t) => t.doc.relativePath === curr)
+          ? curr
+          : (updatedTabs[updatedTabs.length - 1]?.doc.relativePath ?? null),
+      );
+    };
+
+    if (request.kind === 'restore_snapshot') {
+      try {
+        const res = await client.restoreFileSnapshot(request.targetId);
+        await refreshProjectState(currentProjectId, { kind: 'rollback_mutation' });
+        await syncOpenTabsAfterRecovery(currentProjectId);
+        appendOutput(`Restored ${res.restoredPath} from snapshot.`);
+        flashNotice(`Restored ${res.restoredPath} and updated Approval Queue & recovery log.`);
+        setPendingDestructiveAction(null);
+      } catch (err) {
+        reportError(err, 'Failed to restore file snapshot.');
+        throw err;
+      }
+      return;
+    }
+
+    if (request.kind === 'rollback_task') {
+      try {
+        const res = await client.restoreTaskRollback(request.targetId);
+        await refreshProjectState(currentProjectId, { kind: 'rollback_mutation' });
+        await syncOpenTabsAfterRecovery(currentProjectId);
+        appendOutput(`Rolled back task ${request.targetId} (${res.restoredCount} files restored).`);
+        flashNotice(`Rolled back task (${res.restoredCount} files restored) and updated Approval Queue.`);
+        setPendingDestructiveAction(null);
+      } catch (err) {
+        reportError(err, 'Failed to roll back task.');
+        throw err;
+      }
+      return;
+    }
+
+    if (request.kind === 'rollback_execution_task') {
+      const pendingExec = pendingExecutionRollbackResolverRef.current;
+      const input: RollbackExecutionTaskInput = pendingExec?.input ?? {
+        taskId: request.targetId,
+        actorMemberId: request.actorMemberId ?? 'local_operator',
+      };
+      try {
+        const res = await client.rollbackExecutionTask(input);
+        echoTrackerRef.current.recordAuthoritativeMutation(currentProjectId, 'execution');
+        await refreshProjectState(currentProjectId, { kind: 'rollback_mutation' });
+        appendOutput(`[execution] ${res.summary}`);
+        flashNotice(res.summary);
+        setPendingDestructiveAction(null);
+        if (pendingExec) {
+          pendingExecutionRollbackResolverRef.current = null;
+          pendingExec.resolve(res);
+        }
+      } catch (err) {
+        if (pendingExec) {
+          pendingExecutionRollbackResolverRef.current = null;
+          pendingExec.reject(err);
+        }
+        reportError(err, 'Failed to roll back execution task.');
+        throw err;
+      }
+      return;
+    }
+
+    if (request.kind === 'safe_revert') {
+      try {
+        await client.gitRevertCommit(currentProjectId, request.targetId);
+        await refreshProjectState(currentProjectId, {
+          kind: 'git_checkout_or_revert',
+          includeProjects: false,
+        });
+        appendOutput(`Safely reverted commit ${request.targetId.slice(0, 7)}.`);
+        flashNotice(`Safely reverted commit ${request.targetId.slice(0, 7)}.`);
+        setPendingDestructiveAction(null);
+      } catch (err) {
+        reportError(err, 'Failed to revert commit.');
+        throw err;
+      }
     }
   };
 
@@ -1171,14 +1468,28 @@ export default function App() {
   };
 
   const handleRollbackExecutionTask = async (input: RollbackExecutionTaskInput) => {
-    const res = await client.rollbackExecutionTask(input);
-    if (activeProjectId) {
-      echoTrackerRef.current.recordAuthoritativeMutation(activeProjectId, 'execution');
-      await refreshProjectState(activeProjectId, { kind: 'rollback_mutation' });
+    const currentProjectId = activeProjectIdRef.current;
+    const taskDetail = executionWorkspace?.tasks.find((t) => t.task.id === input.taskId);
+    if (!currentProjectId || !taskDetail) {
+      throw new Error('Execution task is unavailable in the active project.');
     }
-    appendOutput(`[execution] ${res.summary}`);
-    flashNotice(res.summary);
-    return res;
+    const dirtyOpenPaths = openTabsRef.current.filter((t) => t.isDirty).map((t) => t.doc.relativePath);
+    return await new Promise<import('../shared/types').ExecutionRollbackResult>((resolve, reject) => {
+      pendingExecutionRollbackResolverRef.current = {
+        resolve,
+        reject,
+        input,
+        task: taskDetail.task,
+      };
+      setPendingDestructiveAction(
+        buildRollbackExecutionTaskRequest({
+          projectId: currentProjectId,
+          taskDetail,
+          actorMemberId: input.actorMemberId,
+          dirtyOpenPaths,
+        }),
+      );
+    });
   };
 
   const handleReplayExecutionTask = async (input: ReplayExecutionTaskInput) => {
@@ -1660,15 +1971,7 @@ export default function App() {
             });
             flashNotice(`Switched to branch "${name}".`);
           }}
-          onGitRevertCommit={async (hash) => {
-            if (!activeProjectId) return;
-            await client.gitRevertCommit(activeProjectId, hash);
-            await refreshProjectState(activeProjectId, {
-              kind: 'git_checkout_or_revert',
-              includeProjects: false,
-            });
-            flashNotice(`Safely reverted commit ${hash.slice(0, 7)}.`);
-          }}
+          onGitRevertCommit={handleRequestGitRevertCommit}
           conversations={conversations}
           activeConversationId={activeConversationId}
           onSelectConversation={handleSelectConversation}
@@ -1888,6 +2191,8 @@ export default function App() {
                     runtime={runtime}
                     workspace={executionWorkspace}
                     orcaDiagnostics={orcaDiagnostics}
+                    unityWorkspace={unityWorkspace}
+                    unityLoading={unityLoading}
                     teamSnapshot={teamSnapshot}
                     activeMemberId={activeMemberId}
                     availableFilePaths={availableFilePaths}
@@ -1910,6 +2215,16 @@ export default function App() {
                     onRollbackTask={handleRollbackExecutionTask}
                     onReplayTask={handleReplayExecutionTask}
                     onCancelTask={handleCancelExecutionTask}
+                    onRefreshUnity={() => handleRefreshUnityWorkspace()}
+                    onOpenUnityProject={handleOpenUnityProject}
+                    onCreateLocalUnityProject={handleCreateLocalUnityProject}
+                    onInstallUnityEditor={handleInstallUnityEditor}
+                    onRunUnityBuild={handleRunUnityBuild}
+                    onRunUnityTests={handleRunUnityTests}
+                    onRecompileUnityScripts={handleRecompileUnityScripts}
+                    onCancelUnityJob={handleCancelUnityJob}
+                    onInstallUnityPipeline={handleInstallUnityPipeline}
+                    onInvokeUnityPipeline={handleInvokeUnityPipeline}
                     onOpenFile={handleOpenFile}
                     onOpenHelpTopic={handleOpenHelpTopic}
                   />
@@ -1923,8 +2238,78 @@ export default function App() {
                 availableFilePaths={availableFilePaths}
                 attachedFiles={attachedFiles}
                 executionMode={executionWorkspace?.activeMode ?? 'controlled'}
+                unityWorkspace={unityWorkspace}
+                actorName={
+                  teamSnapshot?.members.find((m) => m.id === activeMemberId)?.displayName ?? 'Local Developer'
+                }
                 onChangeExecutionMode={handleSetExecutionMode}
                 onOpenExecutionWorkspace={() => setCenterMode('execution')}
+                onProposeUnityAction={async (input) => {
+                  if (!activeProjectId) throw new Error('No active project selected.');
+                  return client.proposeUnityAgentAction({
+                    projectId: activeProjectId,
+                    ...input,
+                  });
+                }}
+                onApproveUnityProposal={async (proposal) => {
+                  if (!activeProjectId) throw new Error('No active project selected.');
+                  const approver =
+                    teamSnapshot?.members.find((m) => m.id === activeMemberId)?.displayName ?? 'Local Developer';
+                  switch (proposal.operationKind) {
+                    case 'run_tests':
+                      return handleRunUnityTests({
+                        projectId: activeProjectId,
+                        mode: proposal.parameters.mode === 'playmode' ? 'playmode' : 'editmode',
+                        testFilter:
+                          typeof proposal.parameters.testFilter === 'string'
+                            ? proposal.parameters.testFilter
+                            : null,
+                        approvalGranted: true,
+                        approvedBy: approver,
+                      });
+                    case 'recompile_scripts':
+                      return handleRecompileUnityScripts({
+                        projectId: activeProjectId,
+                        approvalGranted: true,
+                        approvedBy: approver,
+                      });
+                    case 'build_player':
+                      return handleRunUnityBuild({
+                        projectId: activeProjectId,
+                        target:
+                          typeof proposal.parameters.target === 'string'
+                            ? proposal.parameters.target
+                            : 'StandaloneWindows64',
+                        outputPath:
+                          typeof proposal.parameters.outputPath === 'string'
+                            ? proposal.parameters.outputPath
+                            : 'Builds/Win64/Game.exe',
+                        confirmOverwrite: false,
+                        approvalGranted: true,
+                        approvedBy: approver,
+                      });
+                    case 'open_project':
+                      return handleOpenUnityProject({
+                        projectId: activeProjectId,
+                        editorVersion:
+                          typeof proposal.parameters.editorVersion === 'string'
+                            ? proposal.parameters.editorVersion
+                            : null,
+                        approvalGranted: true,
+                        approvedBy: approver,
+                      });
+                    case 'install_pipeline':
+                      return handleInstallUnityPipeline({
+                        projectId: activeProjectId,
+                        approvalGranted: true,
+                        approvedBy: approver,
+                      });
+                    default:
+                      throw new Error(
+                        `Execute "${proposal.operationKind}" directly from Execution → Unity CLI so full parameters can be confirmed.`,
+                      );
+                  }
+                }}
                 onToggleAttachedFile={(path) =>
                   setAttachedFiles((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]))
                 }
@@ -1989,8 +2374,8 @@ export default function App() {
             gitCheckpoints={gitCheckpoints}
             gitState={gitState}
             outputLines={outputLines}
-            onRestoreSnapshot={handleRestoreSnapshot}
-            onRollbackTask={handleRollbackTask}
+            onRestoreSnapshot={handleRequestRestoreSnapshot}
+            onRollbackTask={handleRequestRollbackTask}
           />
         </main>
 
@@ -2075,6 +2460,12 @@ export default function App() {
         targetPath={deleteTargetPath}
         onClose={() => setDeleteTargetPath(null)}
         onConfirm={handleConfirmDelete}
+      />
+
+      <ConfirmDestructiveActionModal
+        request={pendingDestructiveAction}
+        onCancel={handleCancelDestructiveAction}
+        onConfirm={handleConfirmDestructiveAction}
       />
 
       <RuntimeGuideModal

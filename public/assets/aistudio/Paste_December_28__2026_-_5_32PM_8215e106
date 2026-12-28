@@ -1,0 +1,1081 @@
+# QPO — Phase 4: Native Unity CLI Integration + Complete Beginner User Guide
+
+## Authorization
+
+I explicitly authorize the implementation of:
+
+1. Native Unity CLI support for Unity projects.
+2. Integration of Unity CLI capabilities with the existing Gemini Agent, Execution, Approval, Git, Snapshot, and Recovery architecture.
+3. An optional Unity Pipeline integration for controlling a compatible running Unity Editor.
+4. A comprehensive, beginner-friendly Help and Operational User Guide covering every existing application section and the new Unity integration.
+5. Regression testing of all QA-001 through QA-014 fixes from Phase 3.
+
+This phase must continue the existing QA development effort, not create a replacement application.
+
+No main-branch merge, public release, production deployment, or Auto-Updater implementation is authorized.
+
+---
+
+# PART 1 — Repository Verification and Branch Isolation
+
+Expected Phase 3 branch:
+
+`qa/fix-qa-001-014`
+
+Expected final Phase 3 commit:
+
+`7d05a26f48f9ebb8309566965a7ac20dd1198bd1`
+
+Expected prior QA branch:
+
+`qa/windows11-gemini-cli-phase1`
+
+Expected original main commit:
+
+`cc4ae645acb2c1030e872de434dfba7d31624dc9`
+
+Expected Phase 3 bundle:
+
+`qa-fix-qa-001-014.bundle`
+
+Expected bundle SHA-256:
+
+`cd864339f033592a33bff18518e500aa23135079519fd87dae424f9834d3c08d`
+
+Expected manifest SHA-256:
+
+`156085b717456b1216b0a74fb47d557f35f8ba3e9024461f5c8e77fe929edd11d`
+
+## Preflight
+
+1. Inspect the active repository, branch, remote, commit, and working tree.
+2. Verify whether `qa/fix-qa-001-014` exists locally.
+3. Verify its HEAD matches the expected Phase 3 final commit.
+4. If the branch is missing, check whether the verified Git bundle is available.
+5. If neither source is available, STOP and request the missing artifact. Do not reconstruct or guess the source.
+6. Verify all five Phase 3 checkpoints and their SHA-256 manifests.
+7. Confirm `.data/`, SQLite databases, and existing user projects are untouched.
+
+## Create a New Isolated Branch
+
+Create:
+
+`qa/unity-cli-beginner-help`
+
+Base it on the verified Phase 3 final commit.
+
+Preserve all Phase 3 fixes and Phase 1 Gemini CLI changes.
+
+Do not modify:
+- main
+- qa/windows11-gemini-cli-phase1
+- qa/fix-qa-001-014
+
+Do not rebase or amend previous commits.
+
+Create:
+
+`QPO_PRE_UNITY_CLI_BEGINNER_HELP`
+
+before implementation.
+
+---
+
+# PART 2 — Audit the Unexpected Gemini Model Change
+
+Phase 3 report contains an additional commit:
+
+`97ef4eb`
+
+Description:
+
+`fix(agent): migrate retired gemini-2.5-pro default to gemini-3.8-flash`
+
+This change was outside the original QA-001 through QA-014 scope.
+
+Before proceeding, perform a READ-ONLY review.
+
+Inspect:
+- All modified files in commit 97ef4eb.
+- The previous default model and the new default model.
+- Provider compatibility.
+- Gemini CLI model support.
+- Gemini API compatibility where applicable.
+- UI labels and defaults.
+- Execution provider defaults.
+- Tests and model-selection behavior.
+
+Verify the proposed model identifier against authoritative current Google/Gemini documentation and the actual installed CLI/API behavior.
+
+Determine whether this change was genuinely necessary to keep Phase 1 working or was unrelated scope expansion.
+
+Do not silently remove, rewrite, or extend this model change.
+
+Record a separate assessment in the Phase 4 report, including any risks and recommended action.
+
+The Unity CLI feature must not depend on this model migration.
+
+---
+
+# PART 3 — Official Unity CLI Compatibility and Capability Audit
+
+Use the official Unity documentation as the technical reference:
+
+Unity CLI overview:
+https://docs.unity.com/en-us/unity-cli/unity-cli
+
+Unity CLI usage:
+https://docs.unity.com/en-us/unity-cli/use-unity-cli
+
+Unity CLI reference:
+https://docs.unity.com/en-us/unity-cli/reference
+
+Editor and project commands:
+https://docs.unity.com/en-us/unity-cli/reference/editor-project-commands
+
+Unity Pipeline package:
+https://docs.unity.com/en-us/unity-cli/unity-pipeline/unity-pipeline-package
+
+Security and best practices:
+https://docs.unity.com/en-us/unity-cli/unity-cli-security
+
+## Important Technical Distinction
+
+Use the official standalone Unity CLI executable:
+
+`unity`
+
+Do not confuse it with:
+- Legacy Unity Hub CLI.
+- Unity Hub GUI.
+- Unity Editor executable command-line arguments.
+
+The legacy Hub CLI is a separate, deprecated interface. Do not build new functionality around it.
+
+The official Unity CLI is experimental according to Unity's documentation.
+
+Therefore:
+
+1. Inspect the actual installed Unity CLI version.
+2. Query `unity --help`.
+3. Discover supported commands and options dynamically where possible.
+4. Do not hardcode unsupported flags or assume every CLI version has identical capabilities.
+5. Report compatibility limitations clearly.
+
+Use the actual installed CLI's command manifest and help output as the runtime source of truth.
+
+## Windows Environment Discovery
+
+Initially prioritize Windows 11 x64.
+
+Detect and report:
+
+- Whether the official `unity` CLI exists.
+- Resolved executable path.
+- Unity CLI version.
+- Available commands and output formats.
+- Unity Hub presence.
+- Installed Unity Editor versions.
+- Editor installation paths.
+- Project's required Unity Editor version from `ProjectVersion.txt`.
+- Pipeline package presence and version, when applicable.
+- Unity authentication status without exposing credentials.
+- License availability/status without exposing license secrets.
+
+Support Hub-managed Unity CLI installations and standalone installations where officially supported.
+
+Do not assume a hardcoded installation path.
+
+Provide a helpful installation guide when Unity CLI is missing. Do not install or update it automatically.
+
+---
+
+# PART 4 — Unity CLI Core Integration
+
+Create a modular integration layer that fits the existing application architecture.
+
+Suggested boundaries (adapt only when repository inspection proves a better existing pattern):
+
+- `backend/unity/unityCliAdapter.ts`
+- `backend/unity/unityCommandRegistry.ts`
+- `backend/unity/unityProjectDetector.ts`
+- `backend/unity/unityEnvironmentService.ts`
+- `backend/unity/unityBuildTestService.ts`
+- `shared/unityTypes.ts`
+
+Do not duplicate existing process execution, validation, logging, approval, or recovery infrastructure.
+
+## 4.1 CLI Detection and Diagnostics
+
+Support:
+
+- Detect Unity CLI.
+- Resolve executable path.
+- Read version.
+- Read installed Editors.
+- Detect missing dependencies.
+- Check command availability.
+- Show a structured diagnostic report.
+
+Display:
+- Detected / Not Detected.
+- CLI version.
+- Executable path.
+- Unity Hub status.
+- Installed Editor versions.
+- Active project's required Editor version.
+- Pipeline status where applicable.
+- Authentication and licensing status as safe summaries.
+
+Never display credentials or tokens.
+
+## 4.2 Editor Management
+
+Support the official CLI capabilities where confirmed by the installed version:
+
+- List installed Editors.
+- Inspect Editor versions.
+- List available releases.
+- Inspect installed modules.
+- Open a Unity project with a compatible Editor.
+- Identify missing required modules.
+
+Installing, upgrading, downgrading, uninstalling, or changing the default Editor is potentially consequential.
+
+Every such operation must require:
+- Explicit user approval.
+- Version and module summary.
+- Estimated download/disk impact where available.
+- Clear confirmation.
+- Recorded execution result.
+
+Do not automatically uninstall or replace a user's existing Editor.
+
+Do not silently switch a project to another Editor version.
+
+## 4.3 Unity Project Management
+
+Support:
+
+- Detect Unity project folders.
+- Validate `ProjectSettings/ProjectVersion.txt`.
+- Identify the Unity version required by the project.
+- Open the project using a compatible installed Editor.
+- List registered projects where supported.
+- Display project and Editor compatibility information.
+- Detect missing, inaccessible, or invalid project paths.
+- Provide safe local project setup guidance.
+
+### Cloud Privacy Rule
+
+Local-only behavior must be the default.
+
+When creating a Unity project, do not implicitly enable Unity Cloud.
+
+Where the actual CLI supports it, use:
+
+`--no-cloud`
+
+Never create, link, upload, or synchronize Unity Cloud projects without explicit user authorization.
+
+Do not trigger Unity account login automatically.
+
+Do not request Unity credentials inside Gemini chat or store them in application logs.
+
+## 4.4 Build Integration
+
+Provide structured build workflows where supported by the installed Unity CLI:
+
+- Discover available build targets.
+- Discover build profiles.
+- Show target and profile details.
+- Preview build configuration.
+- Execute approved builds.
+- Display progress and logs.
+- Capture exit codes.
+- Display output paths and errors.
+- Preserve build artifacts.
+- Detect compilation failures.
+
+Build output must be written to a clearly selected location.
+
+Before overwriting existing output files, request explicit confirmation.
+
+Never silently overwrite user builds.
+
+## 4.5 Test Runner Integration
+
+Support Unity Edit Mode and Play Mode tests where available.
+
+Requirements:
+
+- Discover available test modes.
+- Execute approved test runs.
+- Capture structured output.
+- Parse NUnit results.
+- Display passed, failed, skipped, and inconclusive counts.
+- Link failures to available test names, stack traces, and source files.
+- Preserve complete raw logs for inspection.
+
+Do not claim tests passed if the Editor fails before completing the test run.
+
+## 4.6 Compilation and Diagnostics
+
+Where supported:
+
+- Recompile a running Editor.
+- Report script compilation errors.
+- Distinguish warnings and errors.
+- Associate errors with source paths.
+- Preserve full Unity logs.
+- Support diagnostic reports without destructive operations.
+
+Use command options confirmed by the actual CLI version.
+
+---
+
+# PART 5 — Optional Unity Pipeline Integration
+
+This is an important advanced capability, not a mandatory prerequisite for basic Unity CLI support.
+
+The Unity CLI can control a compatible running Unity Editor through the Unity Pipeline package.
+
+The Pipeline package requires:
+- Unity Editor 6.0 or later.
+- Unity CLI.
+- A compatible Pipeline package version.
+
+Before enabling it, inspect compatibility and current project configuration.
+
+## Required Features
+
+Where supported and approved:
+
+- Detect running Unity Editor instances.
+- Identify the project associated with each instance.
+- Check Pipeline availability.
+- List available Editor commands.
+- Read command schemas.
+- Invoke approved Editor operations.
+- Capture responses and errors.
+- Track running operations.
+
+Use the official structured command registry rather than inventing command names or parameter schemas.
+
+## Package Installation
+
+Do NOT automatically install Unity Pipeline into existing projects.
+
+Installation modifies project dependencies and can trigger recompilation.
+
+Instead:
+
+1. Detect whether the package is already installed.
+2. Explain its purpose.
+3. Explain project files that will change.
+4. Display the required Unity Editor version.
+5. Create or verify a recovery checkpoint.
+6. Request explicit user approval.
+7. Install only after approval.
+8. Verify that the Editor reconnects successfully.
+9. Record the package installation in the project activity history.
+
+## Critical Security Rules
+
+Unity's official security documentation explains that authenticated Pipeline commands run with the user's permissions.
+
+Therefore:
+
+- Treat Agent-connected Editor sessions as privileged.
+- Preserve existing user approval gates.
+- Do not expose the Pipeline API to external network interfaces.
+- Do not configure LAN exposure.
+- Prefer compatible Pipeline versions that bind to localhost only.
+- Require explicit verification of the installed package's security behavior.
+- Never log or reveal Pipeline authentication tokens.
+- Never read tokens merely for display or diagnostics.
+- Never expose the local API token to renderer code.
+
+Do not make arbitrary C# execution through:
+
+`unity command script eval`
+
+a default Gemini Agent capability.
+
+Prefer predefined, inspectable, structured Editor commands.
+
+Where advanced scripting is explicitly enabled, clearly identify the operation as code execution and apply the strongest available approval and verification gates.
+
+Do not silently add scripts, packages, or Editor modifications.
+
+Never enable the Pipeline runtime server in production Player builds.
+
+Preserve the distinction between Editor-only tooling and production game builds.
+
+---
+
+# PART 6 — Integrate Unity CLI with Gemini Agent and Execution
+
+The central objective is not merely to add a terminal shortcut.
+
+Unity CLI must become a recognized tool within GameDev AI Workspace.
+
+## Gemini Agent
+
+The Agent should be able to:
+
+- Detect whether the active project is a Unity project.
+- Understand the project's required Unity version.
+- Inspect available Unity CLI capabilities.
+- Propose appropriate Unity operations.
+- Request the appropriate structured tool operation.
+- Display the proposed parameters.
+- Request explicit approval when required.
+- Report execution results with logs and evidence.
+- Interpret Unity compilation and test failures.
+- Suggest corrective actions without silently executing them.
+
+The Agent must distinguish:
+- Reading project information.
+- Opening the Editor.
+- Building.
+- Running tests.
+- Installing modules.
+- Editing project dependencies.
+- Installing Pipeline.
+- Running code inside the Editor.
+
+Each operation must have an appropriate permission category.
+
+## Execution Workspace
+
+Integrate Unity operations with the existing Execution view.
+
+Where appropriate, add a Unity provider or Unity CLI section containing:
+
+- Environment status.
+- Available capabilities.
+- Installed Editors.
+- Current project version.
+- Active Editor instances.
+- Running Unity jobs.
+- Build and Test history.
+- Logs and diagnostic results.
+
+Use the existing design system and gamedev-dark theme.
+
+Do not create a disconnected second execution system.
+
+## Approvals and Snapshots
+
+Every consequential Unity operation must integrate with existing approvals and recovery.
+
+Examples:
+- Installing packages.
+- Adding/removing Editor modules.
+- Changing project settings.
+- Creating or overwriting project files.
+- Starting builds that overwrite existing artifacts.
+- Running arbitrary Editor commands.
+- Executing scripts.
+
+Where an operation mutates project files:
+
+1. Record its expected impact.
+2. Use the existing approval workflow.
+3. Create a suitable pre-change snapshot.
+4. Execute only after approval.
+5. Verify the resulting project state.
+6. Record logs and outputs.
+7. Make rollback available where technically possible.
+
+Do not create false snapshot guarantees for operations that cannot be fully rolled back, such as external Editor installations or cloud-side changes.
+
+Explain those limitations before approval.
+
+## Process Safety
+
+Use the existing process execution infrastructure.
+
+Requirements:
+- No shell execution of interpolated user prompts.
+- `shell: false` where supported.
+- Validated executable paths.
+- Structured argument arrays.
+- Command allowlisting.
+- Strict project-path validation.
+- Safe handling of spaces and Unicode.
+- Redaction of secrets.
+- Timeout handling.
+- Cancellation.
+- Child-process cleanup.
+- Accurate exit code handling.
+- Full sanitized logging.
+
+Do not bypass the existing Gemini CLI security protections.
+
+---
+
+# PART 7 — Update the Entire Help System for Beginner Users
+
+This is a major deliverable, not a minor documentation change.
+
+The current Help must become a practical, complete, beginner-friendly user manual.
+
+Target reader:
+
+A new user who has installed GameDev AI Workspace but may not understand game-development terminology, agents, Git, snapshots, project structures, or command-line tools.
+
+The manual must explain how to actually use the application, not merely describe what each module is.
+
+## 7.1 Cover Every Application Section
+
+Inspect the actual application navigation, controls, settings, dialogs, workflows, and implemented features.
+
+Document every accessible section, including at minimum:
+
+1. Installation and First Launch.
+2. Project Registration and Project Management.
+3. Project Explorer.
+4. Code Editor.
+5. Gemini Agent.
+6. Agent Sessions and Context.
+7. Execution Workspace.
+8. Approvals.
+9. Snapshots and Recovery.
+10. Git Integration.
+11. Team Workspace.
+12. Art Direction.
+13. Animation Studio.
+14. Token Benchmark.
+15. Unity CLI Integration.
+16. Help and Settings.
+17. Additional menus, modals, utilities, and status indicators discovered during inspection.
+
+Do not omit secondary tabs simply because they are less frequently used.
+
+## 7.2 Beginner-Friendly Structure for Every Section
+
+Every chapter must include:
+
+### A. What Is This Section?
+
+Explain its purpose in plain language.
+
+Explain when a beginner should use it.
+
+### B. Before You Start
+
+Explain:
+- Required setup.
+- Required connections.
+- Required software.
+- Permissions.
+- Dependencies.
+- Optional versus mandatory configuration.
+
+### C. Step-by-Step Instructions
+
+Provide numbered practical instructions.
+
+Explain exactly:
+- Where to click.
+- Which tab or button to use.
+- What information to enter.
+- What to expect after each action.
+- What a successful result looks like.
+
+### D. Explain Every Important Control
+
+Explain:
+- Buttons.
+- Tabs.
+- Input fields.
+- Toggles.
+- Status badges.
+- Dialogs.
+- Context menus.
+- Toolbars.
+- Actions.
+
+Do not merely repeat their labels.
+
+Explain what each control actually does and its consequences.
+
+### E. Practical Examples
+
+Provide realistic beginner-level workflows.
+
+Examples:
+- Registering an existing Unity project.
+- Asking Gemini Agent to explain a C# script.
+- Requesting a proposed code modification.
+- Reviewing and approving the change.
+- Saving a modified file.
+- Creating a snapshot.
+- Restoring a previous file version.
+- Reviewing Git changes.
+- Running Unity tests.
+- Building a Unity project.
+- Interpreting build failures.
+
+Use examples based on real implemented functionality.
+
+### F. Approvals and Safety
+
+Explain:
+- Which operations require approval.
+- Why approval is necessary.
+- How to review a proposed change.
+- How to reject an operation.
+- How to recover from mistakes.
+- How to identify destructive actions.
+
+### G. Common Errors and Recovery
+
+Include:
+- Typical error messages.
+- Their likely causes.
+- Step-by-step troubleshooting.
+- Safe recovery procedures.
+- Where to find logs.
+- When the user should avoid retrying an operation.
+
+### H. Limitations and Availability
+
+Clearly distinguish:
+- Available features.
+- Features requiring extra dependencies.
+- Features requiring a Unity Editor version.
+- Features requiring cloud access.
+- Experimental capabilities.
+- Planned features.
+
+Never present planned or experimental functionality as guaranteed production functionality.
+
+## 7.3 Unity CLI Beginner Guide
+
+Add a complete dedicated Unity CLI chapter.
+
+Teach a beginner:
+
+- What Unity CLI is.
+- Difference between Unity CLI, Unity Hub, and Unity Editor.
+- How to check whether Unity CLI is installed.
+- How to identify installed Unity Editors.
+- How to inspect project version requirements.
+- How to register or open a Unity project.
+- How to install missing Editor modules safely.
+- How to build a project.
+- How to run Edit Mode and Play Mode tests.
+- How to read build and test reports.
+- What Unity Pipeline is.
+- When Pipeline is required.
+- How Agent approval works for Unity operations.
+- How to troubleshoot missing CLI, missing modules, authentication, licensing, and version mismatch.
+
+Include real command examples verified against the actual installed CLI version.
+
+Explain commands in plain language.
+
+Do not tell beginners to copy arbitrary scripts or run destructive commands without explaining the consequences.
+
+Explain that Unity Cloud integration is optional and local project creation should remain the default.
+
+## 7.4 In-App Help and Documentation Synchronization
+
+Update both:
+
+- `src/components/HelpDocumentationWorkspace.tsx`
+- `docs/USER_GUIDE.md`
+
+Use the application's authoritative version source.
+
+Keep chapter ordering, tutorial ordering, links, feature descriptions, and terminology synchronized.
+
+Use a clear navigation structure with:
+- Chapters.
+- Subchapters.
+- Search.
+- Practical tutorials.
+- Troubleshooting.
+- Glossary.
+- Beginner workflows.
+
+Where useful, add:
+- Screenshots of actual application screens.
+- Annotated UI explanations.
+- Workflow diagrams.
+- Small command examples.
+
+Use authentic screenshots captured from the actual application.
+
+Do not fabricate UI screenshots or document controls that do not exist.
+
+Ensure screenshots do not expose project paths, authentication details, or private information.
+
+## 7.5 Accessibility and Language
+
+Keep the existing interface language and visual identity.
+
+Make all explanations readable for beginners.
+
+Use consistent terminology.
+
+Preserve correct Persian/RTL and mixed-language handling where the application supports it.
+
+Avoid unnecessarily technical explanations.
+
+When a technical term is necessary, explain it simply on first use.
+
+## 7.6 Documentation Quality Tests
+
+Add checks for:
+- Every implemented main workspace has a corresponding Help chapter.
+- All new Unity CLI controls are documented.
+- Version numbers match the application.
+- Chapter and tutorial order is correct.
+- Links are valid.
+- No planned feature is described as active.
+- No stale QA-010 documentation regressions are introduced.
+- In-app Help and `docs/USER_GUIDE.md` remain synchronized.
+
+---
+
+# PART 8 — Re-Test All 14 Original QA Issues
+
+Do not consider the previous QA fixes permanently verified merely because the Phase 3 report says they passed.
+
+Re-run relevant regression tests after Unity integration and Help changes.
+
+Preserve coverage for:
+
+- QA-001 TopBar responsiveness.
+- QA-002 Monaco Ctrl+S/Cmd+S.
+- QA-003 destructive-action confirmation.
+- QA-004 Art Direction status.
+- QA-005 Execution mode explanation.
+- QA-006 Approval state synchronization.
+- QA-007 secondary tab reachability.
+- QA-008 Output tab visibility.
+- QA-009 Persian/RTL handling.
+- QA-010 Help version, ordering, and Token Benchmark docs.
+- QA-011 migration range.
+- QA-012 Git commit validation.
+- QA-013 visual polish.
+- QA-014 genuine Browser Preview SHA-256.
+
+Keep the native Windows verification status honest.
+
+Do not mark Windows-specific behavior verified on Linux or Browser Preview alone.
+
+---
+
+# PART 9 — Unity CLI Regression and Integration Tests
+
+Create appropriate tests covering:
+
+## Detection
+- Unity CLI missing.
+- Unity CLI installed.
+- Multiple executable paths.
+- Multiple Editor versions.
+- Unsupported or malformed CLI output.
+- Project version mismatch.
+
+## Projects
+- Valid Unity project.
+- Invalid project path.
+- Missing ProjectVersion.txt.
+- Inaccessible project.
+- Local-only creation.
+- Cloud operations blocked unless explicitly authorized.
+
+## Builds
+- Successful build.
+- Failed build.
+- Cancelled build.
+- Existing output collision.
+- Missing target module.
+- Invalid build profile.
+
+## Tests
+- Edit Mode.
+- Play Mode.
+- Successful NUnit report.
+- Failed tests.
+- Incomplete test execution.
+- Cancellation and timeout.
+
+## Pipeline
+- Missing package.
+- Compatible package installed.
+- Multiple Editor instances.
+- Unauthenticated request.
+- Unavailable local endpoint.
+- Unsupported Editor version.
+- Stale or invalid connection.
+
+## Security
+- No command injection.
+- No arbitrary prompt interpolation.
+- Approval enforcement.
+- Project boundary enforcement.
+- Secret redaction.
+- No unauthorized cloud operations.
+- No accidental external network exposure.
+
+Use mock CLI fixtures where real Unity installations are unavailable.
+
+Run true integration tests on Windows where possible.
+
+Never describe a mock CLI fixture as a real Unity Editor test.
+
+---
+
+# PART 10 — Preserve Existing Architecture
+
+These invariants are non-negotiable.
+
+## Deterministic Framework
+
+- Autonomy = Approval.
+- Verification = Required.
+- Replay = Both.
+
+## Existing Architecture
+
+Preserve:
+- Centralized project architecture.
+- Team architecture.
+- Personal agent context and shared-project context.
+- Git integration.
+- Snapshot and rollback capabilities.
+- SQLite data and migration compatibility.
+- Electron security configuration.
+- Gemini CLI integration.
+- Existing editor quality and gamedev-dark theme.
+- Existing approval boundaries.
+- User project data and AppData.
+
+Do not rebuild the application.
+
+Do not replace existing modules with separate implementations.
+
+Do not introduce a parallel execution or permission system.
+
+Do not silently update dependencies.
+
+Do not add unrelated optimizations or architecture refactors.
+
+Do not weaken security to make Unity CLI work.
+
+---
+
+# PART 11 — Checkpoints and Implementation Waves
+
+Create and verify:
+
+`QPO_PRE_UNITY_CLI_BEGINNER_HELP`
+
+Then organize the implementation into:
+
+### Wave 1 — Unity CLI Core
+
+- Detection.
+- Environment diagnostics.
+- Editor discovery.
+- Project compatibility.
+- Build and test workflows.
+- Execution and approval integration.
+
+Checkpoint:
+
+`QPO_POST_UNITY_CLI_CORE`
+
+### Wave 2 — Unity Pipeline and Agent Integration
+
+- Optional Pipeline detection.
+- Approved connected Editor operations.
+- Structured command discovery.
+- Agent integration.
+- Process safety.
+- Recovery and logging.
+
+Checkpoint:
+
+`QPO_POST_UNITY_PIPELINE_INTEGRATION`
+
+### Wave 3 — Complete Beginner Help
+
+- All application chapters.
+- Detailed step-by-step workflows.
+- Unity CLI user guide.
+- Troubleshooting.
+- Screenshots where practical.
+- In-app Help and USER_GUIDE.md synchronization.
+
+Checkpoint:
+
+`QPO_POST_BEGINNER_HELP`
+
+### Wave 4 — Final Integration and Regression
+
+- Full test suite.
+- Phase 1 Gemini regression.
+- QA-001 through QA-014 regression.
+- Unity CLI security tests.
+- Help completeness tests.
+- Production renderer build.
+- Electron build.
+- Packaging compatibility checks.
+
+Checkpoint:
+
+`QPO_POST_UNITY_CLI_BEGINNER_HELP_FINAL`
+
+Every checkpoint must have a SHA-256 manifest and restore verification.
+
+Never modify or overwrite previous checkpoints.
+
+---
+
+# PART 12 — Windows 11 Test Build
+
+The eventual deliverable must be compatible with the user's Windows 11 Electron desktop application.
+
+Use the existing QA Windows workflow where possible.
+
+Prepare a fresh Windows x64 QA build when the authorized environment allows.
+
+Verify:
+- Unity CLI detection.
+- Windows executable resolution.
+- Process spawning.
+- Unicode and paths with spaces.
+- Build/test output streaming.
+- Cancellation.
+- Approval flows.
+- Editor and Pipeline detection.
+- Existing Gemini CLI operation.
+- Existing QA fixes.
+- Help documentation.
+
+If the current environment lacks a native Unity Editor or Windows host, state the limitation and produce a precise manual Windows 11 test plan.
+
+Do not claim native Unity CLI integration is verified unless it has actually been tested against a real Unity CLI installation.
+
+---
+
+# PART 13 — Git and Release Restrictions
+
+Continue only on:
+
+`qa/unity-cli-beginner-help`
+
+Do not modify main.
+
+Do not merge into main.
+
+Do not create GitHub Releases.
+
+Do not deploy.
+
+Do not publish installers.
+
+Do not implement Auto-Updater.
+
+Do not push any branch unless the existing authorized GitHub workflow and credentials allow it and the exact operation is within this QA branch scope.
+
+If pushing is blocked:
+- Export a Git bundle.
+- Verify it using `git bundle verify`.
+- Produce a manifest.
+- Calculate SHA-256.
+- Provide exact import and push commands.
+
+Do not include secrets, `.env`, or production data in the bundle.
+
+---
+
+# PART 14 — Required Final Report
+
+Provide a comprehensive final report:
+
+## A. Unity CLI Architecture
+- Actual supported CLI versions.
+- Detection mechanism.
+- Supported commands and capabilities.
+- Editor compatibility.
+- Pipeline compatibility.
+- Known experimental limitations.
+
+## B. Implemented Features
+- Exact workflows.
+- Exact UI locations.
+- Gemini Agent integration.
+- Execution and Approval integration.
+- Build and Test reporting.
+- Error handling and diagnostics.
+
+## C. Security
+- Permission boundaries.
+- Process execution safety.
+- Unity Cloud defaults.
+- Pipeline access restrictions.
+- Credential handling.
+- Recovery coverage.
+
+## D. Complete Help Documentation
+- List every chapter.
+- List every documented workspace.
+- Explain the tutorials added.
+- Provide the actual file paths.
+- Report documentation completeness tests.
+- Provide screenshots where available.
+
+## E. QA Regression
+- Status of QA-001 through QA-014.
+- Exact tests rerun.
+- Remaining native Windows tests.
+
+## F. Build and Git
+- Branch name.
+- Base commit.
+- Final commit SHA.
+- Exact modified files.
+- Test commands and real results.
+- Windows QA artifact and SHA-256 if available.
+- GitHub workflow URL if available.
+- Verified bundle if pushing is blocked.
+
+## G. Gemini Model Change Review
+Provide the separate findings for commit 97ef4eb.
+
+Do not hide or silently justify an unrelated change.
+
+## H. Remaining Limitations
+List all features or tests that still require:
+- Real Windows 11 execution.
+- A real installed Unity Editor.
+- A compatible Unity CLI.
+- Unity Pipeline installation.
+- User authentication or licensing.
+
+---
+
+# FINAL STOP CONDITION
+
+Stop after:
+- Unity CLI integration.
+- Optional Pipeline integration where safely supported.
+- Full beginner Help documentation.
+- Regression tests.
+- Final QA build preparation.
+- Complete final report.
+
+Do not merge, publish, deploy, or start Auto-Updater implementation.
+
+Wait for my review and separate approval before the next release or production phase.
+
+**Primary objective: Make GameDev AI Workspace a genuinely usable Unity development environment for ordinary users while preserving its existing security, approval, team, recovery, and Deterministic Framework architecture.**

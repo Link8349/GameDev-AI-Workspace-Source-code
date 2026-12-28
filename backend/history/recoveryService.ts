@@ -142,34 +142,59 @@ export class RecoveryService {
 
     let restoredCount = 0;
     const restoredPaths: string[] = [];
+    const failedPaths: Array<{ relativePath: string; error: string }> = [];
 
     for (const snap of snapshots) {
-      const { absolutePath, normalizedRelative } = resolveWithinProject(projectRoot, snap.relativePath);
-      if (!snap.existedBefore) {
-        if (fs.existsSync(absolutePath)) {
-          fs.rmSync(absolutePath, { force: true });
+      try {
+        const { absolutePath, normalizedRelative } = resolveWithinProject(projectRoot, snap.relativePath);
+        if (!snap.existedBefore) {
+          if (fs.existsSync(absolutePath)) {
+            fs.rmSync(absolutePath, { force: true });
+          }
+        } else {
+          fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+          const content = snap.beforeContent ?? '';
+          if (content.startsWith(BINARY_SNAPSHOT_PREFIX)) {
+            fs.writeFileSync(absolutePath, Buffer.from(content.slice(BINARY_SNAPSHOT_PREFIX.length), 'base64'));
+          } else {
+            fs.writeFileSync(absolutePath, content, 'utf8');
+          }
         }
-      } else {
-        fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
-        fs.writeFileSync(absolutePath, snap.beforeContent ?? '', 'utf8');
+        restoredCount++;
+        restoredPaths.push(normalizedRelative);
+      } catch (err) {
+        failedPaths.push({
+          relativePath: snap.relativePath,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
-      restoredCount++;
-      restoredPaths.push(normalizedRelative);
     }
 
     const now = new Date().toISOString();
-    this.db.updateTaskStatus(taskId, 'rolled_back', now);
-    this.db.markGitCheckpointRestored(taskId, now);
+    if (failedPaths.length === 0) {
+      this.db.updateTaskStatus(taskId, 'rolled_back', now);
+      this.db.markGitCheckpointRestored(taskId, now);
+    }
 
     const logEntry = this.logActivity({
       projectId,
       taskId,
       eventType: 'restore_executed',
       actor: 'user',
-      summary: `Rolled back task ${taskId} (${restoredCount} file${restoredCount === 1 ? '' : 's'} restored)`,
-      result: 'success',
+      summary:
+        failedPaths.length === 0
+          ? `Rolled back task ${taskId} (${restoredCount} file${restoredCount === 1 ? '' : 's'} restored)`
+          : `Partially rolled back task ${taskId} (${restoredCount} restored, ${failedPaths.length} failed)`,
+      result: restoredCount > 0 ? 'success' : 'error',
       details: restoredPaths.join(', '),
     });
+
+    if (failedPaths.length > 0) {
+      const failedSummary = failedPaths.map((f) => `${f.relativePath}: ${f.error}`).join('; ');
+      throw new Error(
+        `Partial rollback for task ${taskId}: ${restoredCount} restored (${restoredPaths.join(', ') || 'none'}), ${failedPaths.length} failed (${failedSummary}).`,
+      );
+    }
 
     return { restoredCount, logEntry };
   }

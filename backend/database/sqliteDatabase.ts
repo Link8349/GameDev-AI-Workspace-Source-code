@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  computeApprovalBatchStatus,
+  deriveApprovalBatchesWithRecoveryState,
+  type RecoveryAuditEvent,
+} from '../../shared/approvalStateSync';
 import type {
   ActivityLogEntry,
   ApprovalBatch,
@@ -702,10 +707,34 @@ export class WorkspaceDatabase {
       });
     }
 
-    for (const batch of batches.values()) {
-      batch.status = this.computeBatchStatus(batch.operations);
-    }
-    return Array.from(batches.values());
+    const restoreRows = this.db
+      .prepare(
+        `SELECT id, task_id, target_path, details, result, timestamp
+         FROM operations
+         WHERE project_id = ? AND event_type = 'restore_executed' AND result = 'success'
+         ORDER BY timestamp DESC`,
+      )
+      .all(projectId) as Array<Record<string, unknown>>;
+
+    const restoreEvents: RecoveryAuditEvent[] = restoreRows.map((r) => ({
+      id: String(r.id),
+      taskId: r.task_id ? String(r.task_id) : null,
+      targetPath: r.target_path ? String(r.target_path) : null,
+      details: r.details ? String(r.details) : null,
+      result: String(r.result) as RecoveryAuditEvent['result'],
+      timestamp: String(r.timestamp),
+    }));
+
+    const rolledBackRows = this.db
+      .prepare(`SELECT id FROM tasks WHERE project_id = ? AND status = 'rolled_back'`)
+      .all(projectId) as Array<Record<string, unknown>>;
+    const rolledBackTaskIds = new Set(rolledBackRows.map((r) => String(r.id)));
+
+    return deriveApprovalBatchesWithRecoveryState(
+      Array.from(batches.values()),
+      restoreEvents,
+      rolledBackTaskIds,
+    );
   }
 
   public updateApprovalStatus(operationId: string, status: ApprovalStatus, decidedAt: string): void {
@@ -713,11 +742,7 @@ export class WorkspaceDatabase {
   }
 
   private computeBatchStatus(ops: ApprovalOperation[]): ApprovalStatus {
-    if (ops.some((o) => o.status === 'pending')) return 'pending';
-    if (ops.some((o) => o.status === 'failed')) return 'failed';
-    if (ops.every((o) => o.status === 'rejected')) return 'rejected';
-    if (ops.some((o) => o.status === 'applied')) return 'applied';
-    return 'approved';
+    return computeApprovalBatchStatus(ops);
   }
 
   private mapApprovalRow(row: Record<string, unknown>): StoredApprovalRow {

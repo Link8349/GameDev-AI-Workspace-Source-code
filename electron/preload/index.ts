@@ -131,6 +131,20 @@ const api: WorkspaceBridgeApi = {
   updateTokenBudgetPolicy: (input) => ipcRenderer.invoke('tokens:update-budget', input),
   exportTokenBenchmarkReport: (projectId, format) =>
     ipcRenderer.invoke('tokens:export-report', { projectId, format }),
+
+  getUnityWorkspace: (projectId) => ipcRenderer.invoke('unity:workspace', { projectId }),
+  refreshUnityDiagnostics: (projectId) => ipcRenderer.invoke('unity:refresh-diagnostics', { projectId }),
+  listUnityModules: (editorVersion) => ipcRenderer.invoke('unity:list-modules', { editorVersion }),
+  openUnityProject: (input) => ipcRenderer.invoke('unity:open-project', input),
+  createLocalUnityProject: (input) => ipcRenderer.invoke('unity:create-project', input),
+  installUnityEditor: (input) => ipcRenderer.invoke('unity:install-editor', input),
+  runUnityBuild: (input) => ipcRenderer.invoke('unity:run-build', input),
+  runUnityTests: (input) => ipcRenderer.invoke('unity:run-tests', input),
+  recompileUnityScripts: (input) => ipcRenderer.invoke('unity:recompile-scripts', input),
+  cancelUnityJob: (jobId) => ipcRenderer.invoke('unity:cancel-job', { jobId }),
+  installUnityPipeline: (input) => ipcRenderer.invoke('unity:install-pipeline', input),
+  invokeUnityPipelineCommand: (input) => ipcRenderer.invoke('unity:invoke-pipeline', input),
+  proposeUnityAgentAction: (input) => ipcRenderer.invoke('unity:propose-agent-action', input),
 };
 
 contextBridge.exposeInMainWorld('gamedevBridge', Object.freeze(api));

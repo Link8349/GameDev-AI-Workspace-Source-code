@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
+  Box,
   CheckCircle2,
   Cpu,
   ExternalLink,
@@ -51,16 +52,30 @@ import type {
   SwitchTaskProviderInput,
   SwitchTaskProviderResult,
   TeamWorkspaceSnapshot,
+  UnityBuildInput,
+  UnityCreateProjectInput,
+  UnityInstallEditorInput,
+  UnityInstallPipelineInput,
+  UnityInvokePipelineInput,
+  UnityJobRecord,
+  UnityOpenProjectInput,
+  UnityRecompileInput,
+  UnityTestRunInput,
+  UnityWorkspaceSnapshot,
 } from '../../shared/types';
 import { ContextualHelp } from './ContextualHelp';
+import { ScrollableTabBar } from './ScrollableTabBar';
+import { UnityCliPanel } from './UnityCliPanel';
 
-type ExecutionViewTab = 'active' | 'providers' | 'verification' | 'history' | 'environment';
+type ExecutionViewTab = 'active' | 'providers' | 'unity' | 'verification' | 'history' | 'environment';
 
 interface ExecutionWorkspaceProps {
   project: Project | null;
   runtime: RuntimeEnvironment;
   workspace: ExecutionWorkspaceSnapshot | null;
   orcaDiagnostics: OrcaDiagnosticsReport | null;
+  unityWorkspace?: UnityWorkspaceSnapshot | null;
+  unityLoading?: boolean;
   teamSnapshot: TeamWorkspaceSnapshot | null;
   activeMemberId: string | null;
   availableFilePaths: string[];
@@ -83,6 +98,16 @@ interface ExecutionWorkspaceProps {
   onRollbackTask: (input: RollbackExecutionTaskInput) => Promise<ExecutionRollbackResult>;
   onReplayTask: (input: ReplayExecutionTaskInput) => Promise<ExecutionReplayResult>;
   onCancelTask: (input: CancelExecutionTaskInput) => Promise<ExecutionTaskDetail>;
+  onRefreshUnity?: () => Promise<void>;
+  onOpenUnityProject?: (input: UnityOpenProjectInput) => Promise<UnityJobRecord>;
+  onCreateLocalUnityProject?: (input: UnityCreateProjectInput) => Promise<UnityJobRecord>;
+  onInstallUnityEditor?: (input: UnityInstallEditorInput) => Promise<UnityJobRecord>;
+  onRunUnityBuild?: (input: UnityBuildInput) => Promise<UnityJobRecord>;
+  onRunUnityTests?: (input: UnityTestRunInput) => Promise<UnityJobRecord>;
+  onRecompileUnityScripts?: (input: UnityRecompileInput) => Promise<UnityJobRecord>;
+  onCancelUnityJob?: (jobId: string) => Promise<void>;
+  onInstallUnityPipeline?: (input: UnityInstallPipelineInput) => Promise<UnityJobRecord>;
+  onInvokeUnityPipeline?: (input: UnityInvokePipelineInput) => Promise<UnityJobRecord>;
   onOpenFile: (relativePath: string) => void;
   onOpenHelpTopic: (topicId: string) => void;
 }
@@ -97,16 +122,16 @@ const LIFECYCLE_STAGES: ExecutionState[] = [
   'COMPLETED',
 ];
 
-const MODE_OPTIONS: Array<{ id: ExecutionMode; label: string; summary: string }> = [
+export const MODE_OPTIONS: Array<{ id: ExecutionMode; label: string; summary: string }> = [
   {
     id: 'flexible',
     label: 'Flexible Mode',
-    summary: 'Routine non-destructive steps allowed within granted permissions; sensitive ops require approval.',
+    summary: 'Routine non-destructive steps allowed within granted permissions; sensitive ops require explicit approval.',
   },
   {
     id: 'controlled',
     label: 'Controlled Mode',
-    summary: 'Requires a validated structured plan and explicit approval before executing steps in sequence.',
+    summary: 'Requires a validated structured plan and explicit human approval before executing steps in sequence.',
   },
   {
     id: 'strict_deterministic',
@@ -114,6 +139,20 @@ const MODE_OPTIONS: Array<{ id: ExecutionMode; label: string; summary: string }>
     summary: 'Pins Git + file fingerprint, fixed seed, strict scope lock, zero silent retries, full post-task verification.',
   },
 ];
+
+export function getExecutionModeBanner(
+  mode: ExecutionMode,
+  determinismNotice?: string | null,
+): { modeLabel: string; modeSummary: string; frameworkNotice: string } {
+  const selected = MODE_OPTIONS.find((m) => m.id === mode) ?? MODE_OPTIONS[1];
+  const fallbackNotice =
+    'Deterministic execution safeguards improve reproducibility and auditability, but cannot guarantee identical outputs from probabilistic LLMs or nondeterministic external tools.';
+  return {
+    modeLabel: selected.label,
+    modeSummary: selected.summary,
+    frameworkNotice: determinismNotice?.trim() || fallbackNotice,
+  };
+}
 
 function stateTone(state: ExecutionState): string {
   switch (state) {
@@ -153,6 +192,8 @@ export function ExecutionWorkspace({
   runtime,
   workspace,
   orcaDiagnostics,
+  unityWorkspace = null,
+  unityLoading = false,
   teamSnapshot,
   activeMemberId,
   availableFilePaths,
@@ -175,6 +216,16 @@ export function ExecutionWorkspace({
   onRollbackTask,
   onReplayTask,
   onCancelTask,
+  onRefreshUnity,
+  onOpenUnityProject,
+  onCreateLocalUnityProject,
+  onInstallUnityEditor,
+  onRunUnityBuild,
+  onRunUnityTests,
+  onRecompileUnityScripts,
+  onCancelUnityJob,
+  onInstallUnityPipeline,
+  onInvokeUnityPipeline,
   onOpenFile,
   onOpenHelpTopic,
 }: ExecutionWorkspaceProps) {
@@ -339,12 +390,22 @@ export function ExecutionWorkspace({
               {tasks.length} task{tasks.length === 1 ? '' : 's'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Assigned Agent: <span className="font-mono text-slate-200">{activeAgentId}</span>
-            <span className="mx-1.5 text-slate-600">·</span>
-            Default Provider: <span className="font-mono text-emerald-300">{defaultProvider}</span>
-            <span className="mx-1.5 text-slate-600">·</span>
-            Active Locks: <span className="font-mono text-slate-200">{workspace?.activeLocks.length ?? 0}</span>
+          <p className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+            <span>
+              Assigned Agent: <span className="font-mono text-slate-200">{activeAgentId}</span>
+            </span>
+            <span aria-hidden="true" className="text-slate-600">
+              {' · '}
+            </span>
+            <span>
+              Default Provider: <span className="font-mono text-emerald-300">{defaultProvider}</span>
+            </span>
+            <span aria-hidden="true" className="text-slate-600">
+              {' · '}
+            </span>
+            <span>
+              Active Locks: <span className="font-mono text-slate-200">{workspace?.activeLocks.length ?? 0}</span>
+            </span>
           </p>
         </div>
 
@@ -398,17 +459,25 @@ export function ExecutionWorkspace({
         </div>
       </div>
 
-      {/* Honest Determinism Disclosure Banner */}
-      <div className="px-4 py-2 bg-[#141925] border-b border-[#252d3d] flex items-start gap-2 text-[11px] text-slate-300 shrink-0">
-        <Info className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
-        <p className="leading-relaxed">
-          <span className="font-semibold text-slate-100">
-            {MODE_OPTIONS.find((m) => m.id === activeMode)?.label}:
-          </span>{' '}
-          {workspace?.determinismNotice ??
-            'Strict Deterministic Mode improves execution reproducibility and auditability, but cannot guarantee identical outputs from a probabilistic LLM or nondeterministic external tools.'}
-        </p>
-      </div>
+      {/* Active Execution Mode & Honest Determinism Disclosure Banner */}
+      {(() => {
+        const banner = getExecutionModeBanner(activeMode, workspace?.determinismNotice);
+        return (
+          <div className="px-4 py-2 bg-[#141925] border-b border-[#252d3d] flex items-start gap-2 text-[11px] text-slate-300 shrink-0">
+            <Info className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5 leading-relaxed">
+              <p>
+                <span className="font-semibold text-slate-100">{banner.modeLabel}:</span>{' '}
+                {banner.modeSummary}
+              </p>
+              <p className="text-[10.5px] text-slate-400">
+                <span className="font-medium text-slate-300">Deterministic Framework Notice:</span>{' '}
+                {banner.frameworkNotice}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {errorBanner && (
         <div
@@ -426,37 +495,20 @@ export function ExecutionWorkspace({
       )}
 
       {/* Sub-navigation Tabs */}
-      <div className="px-4 py-1.5 bg-[#11151e] border-b border-[#252d3d] flex items-center gap-1 overflow-x-auto shrink-0">
-        {(
-          [
-            { id: 'active', label: 'Plan & Live Execution', icon: Terminal },
-            {
-              id: 'providers',
-              label: `Providers & Worktrees (${worktrees.length})`,
-              icon: Server,
-            },
-            { id: 'verification', label: 'Verification & Diffs', icon: FileDiff },
-            { id: 'history', label: `Execution History (${tasks.length})`, icon: History },
-            { id: 'environment', label: 'Locks & Environment', icon: Lock },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = subTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 ${
-                active ? 'bg-[#1f293d] text-slate-100 font-medium' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      <ScrollableTabBar
+        ariaLabel="Execution workspace sections"
+        activeTab={subTab}
+        onSelectTab={setSubTab}
+        className="px-4 py-1.5 bg-[#11151e] border-b border-[#252d3d]"
+        tabs={[
+          { id: 'active', label: 'Plan & Live Execution', icon: Terminal },
+          { id: 'providers', label: 'Providers & Worktrees', icon: Server, count: worktrees.length },
+          { id: 'unity', label: 'Unity CLI', icon: Box, count: unityWorkspace?.recentJobs.length },
+          { id: 'verification', label: 'Verification & Diffs', icon: FileDiff },
+          { id: 'history', label: 'Execution History', icon: History, count: tasks.length },
+          { id: 'environment', label: 'Locks & Environment', icon: Lock },
+        ]}
+      />
 
       {/* Main Content Scroll Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -2000,6 +2052,57 @@ export function ExecutionWorkspace({
               </>
             )}
           </div>
+        )}
+
+        {/* Native Unity CLI & Optional Unity Pipeline Tab */}
+        {subTab === 'unity' && (
+          <UnityCliPanel
+            project={project}
+            runtime={runtime}
+            unityWorkspace={unityWorkspace}
+            loading={unityLoading}
+            actorName={activeMember?.displayName ?? 'Local Developer'}
+            onRefresh={async () => {
+              if (onRefreshUnity) await onRefreshUnity();
+            }}
+            onOpenProject={async (input) => {
+              if (!onOpenUnityProject) throw new Error('Unity CLI handler not wired.');
+              return onOpenUnityProject(input);
+            }}
+            onCreateLocalProject={async (input) => {
+              if (!onCreateLocalUnityProject) throw new Error('Unity CLI handler not wired.');
+              return onCreateLocalUnityProject(input);
+            }}
+            onInstallEditor={async (input) => {
+              if (!onInstallUnityEditor) throw new Error('Unity CLI handler not wired.');
+              return onInstallUnityEditor(input);
+            }}
+            onRunBuild={async (input) => {
+              if (!onRunUnityBuild) throw new Error('Unity CLI handler not wired.');
+              return onRunUnityBuild(input);
+            }}
+            onRunTests={async (input) => {
+              if (!onRunUnityTests) throw new Error('Unity CLI handler not wired.');
+              return onRunUnityTests(input);
+            }}
+            onRecompileScripts={async (input) => {
+              if (!onRecompileUnityScripts) throw new Error('Unity CLI handler not wired.');
+              return onRecompileUnityScripts(input);
+            }}
+            onCancelJob={async (jobId) => {
+              if (onCancelUnityJob) await onCancelUnityJob(jobId);
+            }}
+            onInstallPipeline={async (input) => {
+              if (!onInstallUnityPipeline) throw new Error('Unity CLI handler not wired.');
+              return onInstallUnityPipeline(input);
+            }}
+            onInvokePipeline={async (input) => {
+              if (!onInvokeUnityPipeline) throw new Error('Unity CLI handler not wired.');
+              return onInvokeUnityPipeline(input);
+            }}
+            onOpenFile={onOpenFile}
+            onOpenHelpTopic={onOpenHelpTopic}
+          />
         )}
       </div>
     </div>

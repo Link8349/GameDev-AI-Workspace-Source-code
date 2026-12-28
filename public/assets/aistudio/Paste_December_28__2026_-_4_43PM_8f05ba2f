@@ -1,0 +1,970 @@
+# QPO — Phase 3: Comprehensive Resolution of QA-001 through QA-014
+## Controlled Bug Remediation, Regression Testing & Windows QA Build
+
+**Authorization:** Explicitly approved to implement fixes for all 14 issues identified in the Phase 2 QA report.
+
+**Objective:** Resolve QA-001 through QA-014 without compromising application architecture, security, existing functionality, user data, or the Deterministic Framework.
+
+This is a controlled bug-remediation phase, NOT a redesign or general refactoring project.
+
+---
+
+# PART 1 — Repository Verification and Isolation
+
+Before making changes, inspect the repository and verify the current state.
+
+## Expected Source
+
+Original QA branch:
+
+`qa/windows11-gemini-cli-phase1`
+
+Expected Phase 2 commit:
+
+`4b3a884a3de6d872eda9447e82d3d3412d1ba482`
+
+Expected base commit:
+
+`cc4ae645acb2c1030e872de434dfba7d31624dc9`
+
+Expected Phase 1 files:
+
+1. `backend/utils/windowsCommandShim.ts`
+2. `backend/agent/geminiAdapter.ts`
+3. `tests/w01GeminiWindowsExecution.test.ts`
+4. `.github/workflows/qa-windows11-test-build.yml`
+
+First verify that Phase 1 changes are present and that the original QA branch has not been silently modified.
+
+If the exact branch is unavailable, inspect whether the verified Phase 2 Git bundle has been imported.
+
+Do NOT reconstruct missing commits or guess the intended source state.
+
+If the expected source cannot be verified, STOP and report the exact discrepancy.
+
+## Create a New Isolated Bug-Fix Branch
+
+Create:
+
+`qa/fix-qa-001-014`
+
+Base it on the verified Phase 2 QA branch.
+
+Do not modify:
+- `main`
+- the original Phase 2 QA branch
+- production release branches
+- public release tags
+
+Keep all work isolated.
+
+Do not force-push, amend existing commits, or discard previous work.
+
+---
+
+# PART 2 — Checkpoints and Implementation Strategy
+
+Create a verified pre-implementation checkpoint:
+
+`QPO_PRE_QA_001_014_FIXES`
+
+Then implement the fixes in three controlled waves.
+
+### Wave 1 — High-Severity Issues
+- QA-001
+- QA-002
+- QA-003
+
+Create and verify:
+
+`QPO_POST_QA_WAVE_1`
+
+### Wave 2 — Medium-Severity Issues
+- QA-004
+- QA-005
+- QA-006
+- QA-007
+- QA-008
+- QA-009
+- QA-010
+
+Create and verify:
+
+`QPO_POST_QA_WAVE_2`
+
+### Wave 3 — Low-Severity Issues
+- QA-011
+- QA-012
+- QA-013
+- QA-014
+
+Create and verify:
+
+`QPO_POST_QA_WAVE_3`
+
+Use the existing backup and recovery architecture.
+
+Every checkpoint must include:
+- Source archive.
+- SHA-256 manifest.
+- Exact source revision.
+- Restore verification.
+- List of included and excluded files.
+
+Do not archive or overwrite user project data.
+
+You are authorized to continue through all three waves without requesting intermediate approval, provided all work remains inside the authorized scope.
+
+If a critical regression, data-integrity issue, security weakness, or architectural conflict is discovered, stop the affected operation and report it before proceeding.
+
+---
+
+# PART 3 — Resolve QA-001: TopBar Horizontal Overflow
+
+**Severity:** High
+
+**File identified in Phase 2:**
+- `src/components/TopBar.tsx`
+- Electron window configuration in `electron/main/index.ts`
+
+## Reported Problem
+
+At 1440×900:
+- Brand title collapses to "G".
+- Register Project can be pushed beyond the visible viewport.
+- Navigation and action areas compete for horizontal space.
+
+At Electron's minimum width of 1100×700:
+- Brand title can disappear.
+- Important actions become unreachable.
+- Download PC, Browser Preview, and Register Project may be clipped depending on runtime.
+
+## Required Fix
+
+Redesign only the responsive layout logic of TopBar.
+
+Requirements:
+
+1. Preserve brand identity and visibility.
+2. Keep Register Project accessible at every supported window width.
+3. Keep all primary views accessible.
+4. Prevent navigation labels from forcing action buttons outside the viewport.
+5. Introduce a compact navigation strategy when necessary.
+6. Prefer responsive collapse, compact labels, a secondary navigation menu, or controlled horizontal scrolling with clear affordances.
+7. Do not silently hide essential controls.
+8. Do not increase Electron minWidth simply to conceal the problem.
+9. Preserve existing navigation behavior and all action callbacks.
+
+## Acceptance Tests
+
+Test:
+- 1100×700
+- 1280×800
+- 1366×768
+- 1440×900
+- Larger desktop widths
+
+Also inspect 125% display scaling where possible.
+
+At every supported viewport:
+- No horizontal page overflow.
+- Brand remains recognizable.
+- Register Project remains reachable.
+- Every primary destination remains accessible.
+- No invisible or overlapping buttons.
+
+---
+
+# PART 4 — Resolve QA-002: Monaco Ctrl+S / Cmd+S
+
+**Severity:** High
+
+**File:**
+- `src/components/CodeEditorPane.tsx`
+
+## Reported Problem
+
+Editing a file marks it Modified, but Ctrl+S does not save it.
+
+The expected Monaco keyboard command or a proper scoped save handler is missing.
+
+## Required Fix
+
+Implement a proper Monaco save command using the existing editor architecture.
+
+Requirements:
+
+1. Use Monaco's `onMount` integration.
+2. Register the Ctrl/Cmd+S command using the appropriate Monaco key bindings.
+3. Save the currently active file.
+4. Use the existing save mechanism and permission checks.
+5. Do not create a second independent persistence mechanism.
+6. Avoid duplicate event registrations after tab switching or editor remounts.
+7. Avoid stale React closures.
+8. Keep the command scoped to the active editor.
+9. Do not override ordinary Ctrl+S behavior inside unrelated text inputs.
+10. Show a clear error if saving fails.
+
+Dirty-state behavior is critical:
+
+- The Modified indicator must clear only after a successful save.
+- Failed saves must preserve the user's unsaved content.
+- Saving one tab must not mark another tab as saved.
+- Switching tabs and returning must preserve unsaved content.
+- Do not silently discard unsaved modifications.
+
+Test Windows Ctrl+S and, where supported, macOS Cmd+S.
+
+---
+
+# PART 5 — Resolve QA-003: Destructive Recovery and Git Confirmation
+
+**Severity:** High / Data Safety
+
+## Affected Operations
+
+1. Restore File.
+2. Rollback Task.
+3. Safe Revert.
+
+## Reported Problem
+
+These actions currently execute immediately without a confirmation dialog.
+
+This creates a serious accidental data-loss risk.
+
+## Required Fix
+
+Before executing any of these operations, display an explicit confirmation dialog.
+
+### Restore File
+
+Display:
+- Target file path.
+- Snapshot identifier or timestamp.
+- What will be replaced.
+- Whether current modifications will be overwritten.
+
+### Rollback Task
+
+Display:
+- Task identifier.
+- Files affected.
+- Operations that will be reverted.
+- Any potentially destructive consequences.
+
+### Safe Revert
+
+Display:
+- Commit hash.
+- Commit description.
+- Files affected.
+- Expected effect of the revert.
+- Warning about subsequent changes where relevant.
+
+## Interaction Rules
+
+- Cancel is the safe default.
+- Clicking outside the dialog must not confirm.
+- Escape must cancel.
+- Only an explicit destructive-action confirmation button can proceed.
+- Double-clicks must not execute the same action twice.
+- A cancelled operation must cause ZERO workspace mutations.
+- Confirmation must happen before any destructive filesystem or Git action.
+- Recheck permissions and operation validity at execution time.
+
+Do not replace, bypass, or weaken existing approval gates.
+
+User approval and destructive-action confirmation are separate safeguards; preserve both wherever applicable.
+
+Do not simply add cosmetic dialogs while leaving another direct execution path unprotected.
+
+Inspect all entry points and ensure the destructive operation cannot bypass the confirmation gate through an alternate UI path.
+
+---
+
+# PART 6 — Resolve QA-004: Art Direction Status Badge
+
+**Severity:** Medium
+
+**File identified in report:**
+- `src/components/ArtDirectionWorkspace.tsx`
+
+## Reported Problem
+
+Art Direction displays:
+
+"Animation Studio & Cloud Jobs: Planned (Phase 4+)"
+
+This contradicts the actual accessible Animation Studio modules.
+
+The Phase 2 report identified active capabilities including:
+- 2D Frame Animation.
+- 2D Skeletal Animation.
+- 3D Character Animation.
+
+## Required Fix
+
+Inspect the actual implementation and feature availability.
+
+Replace the stale badge with accurate information.
+
+Rules:
+- Never label an implemented feature as merely planned.
+- Never claim cloud generation is active if it is not.
+- Keep genuinely planned capabilities explicitly labeled as planned.
+- Do not invent additional features.
+
+Where practical, derive availability from existing feature configuration rather than maintaining contradictory static labels.
+
+---
+
+# PART 7 — Resolve QA-005: Execution Mode Banner
+
+**Severity:** Medium
+
+**File identified in report:**
+- `src/components/ExecutionWorkspace.tsx`
+
+## Reported Problem
+
+The interface displays:
+
+"Controlled Mode: Strict Deterministic Mode enforces..."
+
+The selected mode and the explanatory text do not reliably match.
+
+## Required Fix
+
+Separate two concepts:
+
+1. The selected execution mode.
+2. The Deterministic Framework / determinism disclosure.
+
+Requirements:
+
+- Use the actual selected mode's description.
+- Keep the determinism notice separate from the mode label.
+- Do not falsely describe Controlled Mode as Strict Deterministic Mode.
+- Ensure mode changes immediately update the appropriate description.
+- Preserve all existing execution constraints and approval policies.
+
+Test every available execution mode.
+
+Never weaken permission restrictions as part of this visual correction.
+
+---
+
+# PART 8 — Resolve QA-006: Approval Queue Synchronization After Restore
+
+**Severity:** Medium / State Consistency
+
+## Reported Problem
+
+A file becomes Applied after approval.
+
+After restoring the pre-change snapshot:
+- Git status reflects the restored state.
+- The Approval Queue still reports the old operation as Applied.
+
+The interface becomes inconsistent with actual project state.
+
+## Required Fix
+
+Inspect the complete state lifecycle for:
+- Approvals.
+- Applied changes.
+- Snapshot restoration.
+- Task rollback.
+- Git status.
+- Activity and audit records.
+
+After restoring or rolling back an applied operation, the corresponding UI state must accurately reflect the actual project state.
+
+Possible status semantics may include:
+- Applied.
+- Reverted.
+- Restored.
+- Rejected.
+
+Use existing domain terminology and state models where possible.
+
+Do not invent a parallel approval-state system.
+
+Requirements:
+
+1. Preserve the audit history.
+2. Do not erase the original approval event.
+3. Record the restoration or rollback transition where supported.
+4. Update the Approval Queue consistently.
+5. Synchronize Git and file-state displays.
+6. Handle partial rollback failures accurately.
+7. Avoid falsely showing a reverted action as rejected.
+8. Preserve existing approval IDs and relationships.
+
+Prefer an architecture-compatible state transition or derived status over unnecessary database changes.
+
+If a new database migration is truly required:
+- Make it additive and backward-compatible.
+- Never rewrite old migrations.
+- Preserve existing records.
+- Add migration tests.
+- Verify old databases remain readable.
+- Protect SQLite WAL and recovery behavior.
+
+Test the complete approval → apply → snapshot restore → state synchronization workflow.
+
+---
+
+# PART 9 — Resolve QA-007: Secondary Tab Bars Clipping
+
+**Severity:** Medium
+
+**Affected Workspaces:**
+- Execution.
+- Art Direction.
+- Animation Studio.
+
+## Reported Problem
+
+At 1440×900, some secondary tabs are clipped or unreachable.
+
+Examples:
+- Locks & Environment.
+- Compiler & Contracts.
+- Impact & Versions.
+- Unity Export.
+- Providers & Budgets.
+
+## Required Fix
+
+Make all secondary tabs discoverable and accessible.
+
+Possible solutions:
+- Responsive wrapping.
+- Compact tab labels.
+- Clearly visible horizontal scrolling.
+- Scroll arrows or fade indicators.
+- Responsive layout changes.
+
+Requirements:
+
+- Never silently hide a tab.
+- Preserve every tab's existing route and behavior.
+- Do not shrink labels so far that their meaning becomes unclear.
+- Maintain keyboard accessibility and focus visibility.
+- Keep tab selection state correct while resizing.
+
+Test at 1100, 1280, 1366, and 1440 pixels.
+
+---
+
+# PART 10 — Resolve QA-008: Bottom Panel Output Tab Clipping
+
+**Severity:** Medium
+
+**Affected file:**
+- `src/components/BottomPanel.tsx`
+
+## Reported Problem
+
+The Output tab is clipped at Electron's minimum supported window size of 1100×700.
+
+## Required Fix
+
+Adjust the bottom panel's tab layout so that:
+- Output is fully visible.
+- Every tab remains reachable.
+- Tab labels remain readable.
+- The panel does not force page-wide overflow.
+- Keyboard navigation still works.
+
+Coordinate this with QA-007 without creating conflicting CSS or layout rules.
+
+---
+
+# PART 11 — Resolve QA-009: Persian / RTL Support
+
+**Severity:** Medium
+
+**Affected Areas:**
+- Gemini Agent chat messages.
+- Prompt composer.
+- Free-text inputs.
+- Notes and knowledge fields.
+
+## Reported Problem
+
+Persian messages and mixed Persian/English text are always rendered with forced LTR direction.
+
+## Required Fix
+
+Support automatic text direction where content is user-generated.
+
+Use suitable `dir="auto"` behavior for:
+- Chat message text.
+- Prompt input.
+- Free-text notes.
+- Knowledge entries where appropriate.
+
+Requirements:
+
+1. Persian paragraphs must render naturally RTL.
+2. English paragraphs must remain LTR.
+3. Mixed-language punctuation must be readable.
+4. Code blocks and code editor content must remain LTR.
+5. File paths and technical identifiers must not be corrupted.
+6. Do not change the direction of the entire application.
+7. Do not introduce global RTL regressions.
+
+Test:
+- Persian only.
+- English only.
+- Persian + English mixed text.
+- Persian + file paths.
+- Persian + code snippets.
+- Quotes, brackets, numbers, and punctuation.
+
+Use realistic examples, not just static screenshots.
+
+---
+
+# PART 12 — Resolve QA-010: Help and Documentation Inconsistencies
+
+**Severity:** Medium
+
+**Affected files identified in report:**
+- `src/components/HelpDocumentationWorkspace.tsx`
+- `docs/USER_GUIDE.md`
+
+## Problems
+
+1. Help shows `v1.8.0-phase6`, while the packaged application version is `1.2.0`.
+2. Chapter H appears before Chapter G.
+3. Tutorial 11 appears before Tutorial 7.
+4. Token Benchmark has no proper documentation.
+
+## Required Fix
+
+### Version
+
+Use one authoritative version source.
+
+Prefer the existing application-version mechanism if one exists.
+
+Do not hardcode another conflicting version.
+
+Ensure the displayed version corresponds to the actual build version.
+
+### Chapter Ordering
+
+Inspect the actual chapter definitions and the documentation structure.
+
+Correct the ordering without deleting or rewriting valid existing content.
+
+### Tutorial Ordering
+
+Correct tutorial ordering using actual tutorial IDs and content.
+
+Do not arbitrarily renumber tutorials or change their meaning.
+
+### Token Benchmark Documentation
+
+Add a comprehensive Token Benchmark section to:
+- In-app Help.
+- `docs/USER_GUIDE.md`.
+
+Explain accurately:
+- Purpose of the workspace.
+- Benchmark Suite.
+- Context Engineering Lab.
+- Governance and Budgets.
+- Displayed measurements.
+- Provenance indicators.
+- Interpretation of results.
+- Known limitations.
+
+Never invent benchmark capabilities or claim that estimated values are measured values.
+
+Verify that in-app Help and the Markdown guide remain consistent.
+
+---
+
+# PART 13 — Resolve QA-011: Runtime Guide Migration Count
+
+**Severity:** Low
+
+**Affected area:**
+- Runtime Guide in `src/components/Modals.tsx`
+- Existing backend migration registry.
+
+## Reported Problem
+
+Runtime Guide states that migrations run from 001–010, while migrations 001–012 exist.
+
+## Required Fix
+
+Update the displayed migration information so that it accurately reflects the existing system.
+
+Prefer the canonical migration registry or another authoritative source where practical.
+
+Do not modify migration files just to correct the documentation.
+
+Do not change migration order or execution behavior.
+
+Test that the information remains accurate if additional migrations are introduced.
+
+---
+
+# PART 14 — Resolve QA-012: Git Commit Button Validation
+
+**Severity:** Low
+
+**Affected area:**
+- Git integration in `src/components/LeftSidebar.tsx`
+
+## Reported Problem
+
+Commit Changes appears enabled even when the commit message is empty.
+
+## Required Fix
+
+Disable the button when:
+- The message is empty.
+- The message contains only whitespace.
+- The repository is unavailable.
+- A commit operation is already in progress.
+
+Requirements:
+
+- Trim whitespace for validation.
+- Preserve a useful validation message.
+- Keep backend validation as a separate safeguard.
+- Do not allow direct IPC invocation to bypass the empty-message validation.
+- Restore the button appropriately after a failed commit.
+
+Test valid and invalid commit messages.
+
+---
+
+# PART 15 — Resolve QA-013: Visual Polish and Text Truncation
+
+**Severity:** Low
+
+## Reported Problems
+
+### Gemini Agent
+- Subtitle truncation.
+- Browser Preview notice truncates important explanatory text.
+- Missing spacing around the separator character in labels such as READ / PROPOSE·Local.
+
+### Execution and Team
+- Similar missing spacing around subtitle separators.
+
+### Token Benchmark
+- JSON and refresh toolbar controls wrap awkwardly.
+- Provenance badges wrap tightly inside narrow table columns.
+
+## Required Fix
+
+Correct these presentation problems while preserving the existing visual language.
+
+Requirements:
+
+1. Keep important explanatory text readable.
+2. Use deliberate wrapping or responsive compact layouts.
+3. Avoid unintentionally clipped text.
+4. Use tooltips only as supplementary information, not as the sole way to access essential content.
+5. Improve spacing around separator characters.
+6. Keep provenance indicators legible.
+7. Prevent toolbar controls from wrapping unpredictably.
+8. Preserve gamedev-dark styling and the current design system.
+
+Avoid unnecessary decorative redesign.
+
+---
+
+# PART 16 — Resolve QA-014: Browser Preview SHA-256 Display
+
+**Severity:** Low
+
+**Affected area:**
+- Inspector File Info in Browser Preview.
+
+## Reported Problem
+
+Browser Preview displays a synthetic repeated 16-character value as:
+
+"SHA-256 Digest"
+
+This is misleading because it is not the actual SHA-256 digest of the file.
+
+## Required Fix
+
+Inspect the Browser Preview checksum implementation.
+
+Preferred behavior:
+
+1. Calculate the actual SHA-256 digest over the exact file bytes using the available browser cryptographic API.
+2. Display the full 64-character hexadecimal SHA-256 value.
+3. Handle unsupported cryptographic APIs or unavailable file content honestly.
+4. Never fabricate or repeat synthetic values.
+5. Never label an arbitrary identifier as SHA-256.
+
+If actual SHA-256 calculation is unavailable:
+- Display an honest unavailable state.
+- Explain that a genuine checksum cannot be calculated in this environment.
+
+Ensure the Electron Desktop checksum implementation remains unchanged unless a directly verified defect is discovered.
+
+Do not confuse checksum integrity with publisher authentication.
+
+---
+
+# PART 17 — Regression Tests and Quality Gates
+
+Every issue must have at least one reproducible regression test.
+
+Prefer:
+- Unit tests for business logic.
+- Component tests for interactions and responsive states.
+- Integration tests for approvals, Git, recovery, and file persistence.
+- Browser-level end-to-end tests for user workflows.
+- Screenshot comparisons where useful.
+
+Add tests for both successful and failure paths.
+
+## Critical Additional Tests
+
+### Data Safety
+- Cancelled Restore changes zero files.
+- Cancelled Rollback changes zero files.
+- Cancelled Safe Revert changes zero commits.
+- Confirmed operations still honor all permissions.
+- No duplicate destructive execution.
+- Approval state reflects the real restored state.
+
+### Editor Safety
+- Ctrl+S saves the active document.
+- Failed saves preserve unsaved content.
+- Switching tabs does not lose edits.
+- Dirty indicators clear only after success.
+
+### Layout
+- No horizontal overflow at minimum Electron width.
+- Every primary and secondary tab remains reachable.
+- Register Project remains available.
+- Bottom Output tab remains visible.
+
+### RTL
+- Mixed Persian/English paragraphs render correctly.
+- Paths and code remain readable.
+
+### Documentation
+- Version matches the build.
+- Chapter and tutorial order is correct.
+- Token Benchmark documentation is present.
+
+### Browser Preview
+- SHA-256 is real and correctly formatted.
+- Unsupported hashing is reported honestly.
+
+---
+
+# PART 18 — Full Retest After All Fixes
+
+Repeat the relevant Phase 2 user journeys.
+
+Test:
+- Initial launch.
+- Project switching.
+- Editor saving.
+- Gemini Agent interface.
+- Execution.
+- Git.
+- Snapshots and Recovery.
+- Approvals.
+- Team.
+- Art Direction.
+- Animation Studio.
+- Token Benchmark.
+- Help and Documentation.
+- General layout and navigation.
+
+Use:
+- 1100×700.
+- 1280×800.
+- 1366×768.
+- 1440×900.
+
+Verify that fixes have not introduced:
+- New console errors.
+- Broken interactions.
+- Unexpected API failures.
+- Broken navigation.
+- Data inconsistencies.
+- Permission bypasses.
+- New layout regressions.
+
+Re-test the original 14 issues individually.
+
+Also re-run all relevant Phase 1 Gemini CLI tests and preserve their expected behavior.
+
+Do not claim native Windows verification merely from Browser Preview or Linux test results.
+
+---
+
+# PART 19 — Architecture and Data Preservation Requirements
+
+These requirements are non-negotiable.
+
+## Deterministic Framework
+
+Preserve exactly:
+
+- Autonomy = Approval.
+- Verification = Required.
+- Replay = Both.
+
+## Existing Architecture
+
+Preserve:
+- Centralized project architecture.
+- Team architecture.
+- Shared-project and personal agent context.
+- Git integration.
+- Snapshot creation and recovery.
+- Rollback behavior.
+- SQLite data and migration compatibility.
+- Electron security configuration.
+- Existing IPC permission boundaries.
+- User approvals.
+- Editor quality and gamedev-dark theme.
+
+Do not:
+- Rebuild the app.
+- Replace existing architecture.
+- Introduce unrelated refactors.
+- Delete existing features.
+- Remove tests to make the suite pass.
+- Weaken error handling.
+- Disable security validation.
+- Perform destructive database migrations.
+- Modify `.data/` or actual user project data.
+- Trigger paid cloud generation jobs.
+
+If any issue requires a broader architectural change, report the reason and propose a safe alternative instead of silently expanding scope.
+
+---
+
+# PART 20 — Build, Git and Delivery
+
+After all fixes are implemented:
+
+1. Run the full test suite.
+2. Run TypeScript checks.
+3. Run the production renderer build.
+4. Run the Electron build.
+5. Run packaging compatibility checks.
+6. Verify all checkpoints.
+7. Review the complete branch diff.
+
+Create focused commits for each wave:
+
+- `fix(qa): resolve high-severity user workflow issues`
+- `fix(qa): resolve medium-severity usability and state issues`
+- `fix(qa): resolve low-severity documentation and polish issues`
+
+Do not mix unrelated changes into these commits.
+
+Use the existing `qa-windows11-test-build.yml` workflow where possible.
+
+If the branch can be pushed using available credentials:
+- Push only `qa/fix-qa-001-014`.
+- Do not push main.
+- Do not create a public GitHub Release.
+- Do not deploy.
+
+If pushing is blocked:
+- Export a verified Git bundle.
+- Include a manifest with the base commit, final commit, changed files, and bundle SHA-256.
+
+Prepare a fresh Windows x64 QA artifact if the authorized GitHub Actions workflow can be run.
+
+No public release or production installer publication.
+
+---
+
+# PART 21 — Required Final Report
+
+Provide a detailed final report with the following sections:
+
+## A. Implementation Summary
+For each QA-001 through QA-014:
+- Original issue.
+- Root cause found.
+- Exact fix implemented.
+- Exact modified files.
+- Tests added.
+- Actual test results.
+- Before/after behavior.
+
+## B. Issue Status Table
+
+Use one of these statuses:
+
+- FIXED AND VERIFIED.
+- FIXED — NEEDS NATIVE WINDOWS VERIFICATION.
+- PARTIALLY FIXED.
+- NOT FIXED.
+- BLOCKED.
+
+Never mark an issue fully verified based only on source inspection.
+
+## C. Regression Test Results
+Include exact commands, counts, failures, and environment.
+
+## D. Data and Security
+Confirm:
+- User data preserved.
+- Checkpoints intact.
+- No approval bypass.
+- No destructive operations without confirmation.
+- SQLite integrity preserved.
+- Deterministic Framework preserved.
+
+## E. Git and Build
+Provide:
+- Branch name.
+- Base commit.
+- Final commit SHA.
+- Exact diff summary.
+- GitHub branch URL if pushed.
+- QA installer artifact URL if available.
+- SHA-256 checksum.
+- Build workflow URL.
+
+## F. Remaining Work
+List all tests requiring actual Windows 11 execution.
+
+Also list newly discovered issues outside QA-001–QA-014 separately as a future backlog.
+
+---
+
+# FINAL STOP CONDITION
+
+Complete all authorized QA-001 through QA-014 fixes and report their verification status.
+
+Then STOP.
+
+Do not:
+- Merge into main.
+- Publish a public Release.
+- Deploy to production.
+- Implement Auto-Updater.
+- Modify unrelated systems.
+- Start another optimization project.
+
+Wait for my review and separate explicit approval before merging or starting another development phase.
+
+**Primary objective: Correctness, security, reliable user workflows, and preservation of the existing GameDev AI Workspace architecture.**

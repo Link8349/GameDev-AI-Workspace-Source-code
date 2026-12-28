@@ -14,7 +14,14 @@ export type OperationType =
   | 'unity_automation'
   | 'config_change';
 
-export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
+export type ApprovalStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'applied'
+  | 'reverted'
+  | 'restored'
+  | 'failed';
 
 export type ChangeOrigin = 'user' | 'agent' | 'snapshot';
 
@@ -162,6 +169,8 @@ export interface ApprovalOperation {
   status: ApprovalStatus;
   createdAt: string;
   decidedAt?: string;
+  restoredAt?: string | null;
+  restoredByEventId?: string | null;
 }
 
 export interface ApprovalBatch {
@@ -490,6 +499,51 @@ export interface WorkspaceBridgeApi {
     projectId: string,
     format: 'json' | 'markdown',
   ) => Promise<{ filename: string; mimeType: string; content: string }>;
+  // Native Unity CLI & Optional Unity Pipeline Integration
+  getUnityWorkspace: (projectId: string) => Promise<import('./unityTypes').UnityWorkspaceSnapshot>;
+  refreshUnityDiagnostics: (projectId: string) => Promise<import('./unityTypes').UnityWorkspaceSnapshot>;
+  listUnityModules: (editorVersion: string) => Promise<import('./unityTypes').UnityModuleDescriptor[]>;
+  openUnityProject: (input: import('./unityTypes').UnityOpenProjectInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot;
+  }>;
+  createLocalUnityProject: (input: import('./unityTypes').UnityCreateProjectInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot | null;
+  }>;
+  installUnityEditor: (input: import('./unityTypes').UnityInstallEditorInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot;
+  }>;
+  runUnityBuild: (input: import('./unityTypes').UnityBuildInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot;
+  }>;
+  runUnityTests: (input: import('./unityTypes').UnityTestRunInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot;
+  }>;
+  recompileUnityScripts: (input: import('./unityTypes').UnityRecompileInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot;
+  }>;
+  cancelUnityJob: (jobId: string) => Promise<{ cancelled: boolean }>;
+  installUnityPipeline: (input: import('./unityTypes').UnityInstallPipelineInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot;
+  }>;
+  invokeUnityPipelineCommand: (input: import('./unityTypes').UnityInvokePipelineInput) => Promise<{
+    job: import('./unityTypes').UnityJobRecord;
+    workspace: import('./unityTypes').UnityWorkspaceSnapshot;
+  }>;
+  proposeUnityAgentAction: (input: {
+    projectId: string;
+    operationKind: import('./unityTypes').UnityOperationKind;
+    title: string;
+    rationale: string;
+    parameters: Record<string, string | number | boolean | null>;
+    affectedFiles?: string[];
+  }) => Promise<import('./unityTypes').UnityAgentToolProposal>;
 }
 
 // --- Multi-Agent Team Collaboration Types ---
@@ -2749,9 +2803,4 @@ export interface UpdateAnimationBudgetInput {
 }
 
 export * from './tokenTypes';
-
-
-
-
-
-
+export * from './unityTypes';

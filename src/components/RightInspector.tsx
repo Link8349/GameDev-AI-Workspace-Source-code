@@ -1,5 +1,6 @@
 import { BookOpen, Check, Eye, FileCode2, FolderTree, Lock, ShieldCheck, Terminal, Unlock, X } from 'lucide-react';
 import type { ApprovalBatch, FileDocument, GeminiCliStatus, Project, TeamWorkspaceSnapshot } from '../../shared/types';
+import { isValidSha256Hex } from '../utils/webCryptoSha256';
 
 export type RightInspectorTab = 'approvals' | 'project' | 'file';
 
@@ -155,12 +156,21 @@ export function RightInspector({
                             <div className="flex items-center justify-between gap-2 text-[11px]">
                               <span className="font-mono text-slate-200 truncate">{op.targetPath.split('/').pop()}</span>
                               <span
+                                title={
+                                  op.status === 'restored'
+                                    ? `Restored from pre-change snapshot${op.restoredAt ? ` at ${new Date(op.restoredAt).toLocaleTimeString()}` : ''}`
+                                    : op.status === 'reverted'
+                                      ? `Reverted via task rollback${op.restoredAt ? ` at ${new Date(op.restoredAt).toLocaleTimeString()}` : ''}`
+                                      : undefined
+                                }
                                 className={`font-mono text-[10px] capitalize shrink-0 ${
                                   op.status === 'pending'
                                     ? 'text-amber-400'
-                                    : op.status === 'applied'
+                                    : op.status === 'applied' || op.status === 'approved'
                                       ? 'text-emerald-400'
-                                      : 'text-red-400'
+                                      : op.status === 'restored' || op.status === 'reverted'
+                                        ? 'text-sky-400'
+                                        : 'text-red-400'
                                 }`}
                               >
                                 {op.status}
@@ -322,7 +332,21 @@ export function RightInspector({
                   </div>
                   <div>
                     <dt className="text-[11px] text-slate-500">SHA-256 Digest</dt>
-                    <dd className="font-mono text-[10px] text-slate-400 break-all mt-0.5">{activeFile.sha256}</dd>
+                    {isValidSha256Hex(activeFile.sha256) ? (
+                      <dd
+                        data-testid="file-sha256-digest"
+                        className="font-mono text-[10px] text-slate-300 break-all mt-0.5 select-all"
+                      >
+                        {activeFile.sha256}
+                      </dd>
+                    ) : (
+                      <dd
+                        data-testid="file-sha256-digest"
+                        className="text-[11px] italic text-amber-300/90 mt-0.5 leading-snug"
+                      >
+                        {activeFile.sha256 || 'Unavailable in this browser context'}
+                      </dd>
+                    )}
                   </div>
                 </dl>
 

@@ -898,3 +898,124 @@ export const ExportTokenBenchmarkReportSchema = z.object({
   projectId: z.string().min(1).max(128),
   format: z.enum(['json', 'markdown']),
 });
+
+// --- Native Unity CLI & Optional Unity Pipeline Integration Schemas ---
+
+const safeUnityVersion = z
+  .string()
+  .trim()
+  .min(3)
+  .max(40)
+  .regex(/^[0-9]{4}\.[0-9]+\.[0-9a-zA-Z]+$/, 'Invalid Unity version format');
+
+const safeUnityActor = z.string().trim().min(1).max(120);
+
+export const UnityOperationKindEnum = z.enum([
+  'inspect_environment',
+  'inspect_project',
+  'open_project',
+  'create_project',
+  'install_editor',
+  'install_modules',
+  'build_player',
+  'run_tests',
+  'recompile_scripts',
+  'install_pipeline',
+  'invoke_pipeline_command',
+  'pipeline_script_eval',
+]);
+
+export const UnityListModulesSchema = z.object({
+  editorVersion: safeUnityVersion,
+});
+
+export const UnityOpenProjectSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  editorVersion: safeUnityVersion.nullable().optional(),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+});
+
+export const UnityCreateProjectSchema = z.object({
+  projectId: z.string().min(1).max(128).optional(),
+  targetPath: z
+    .string()
+    .trim()
+    .min(2)
+    .max(512)
+    .refine((val) => !val.includes('\0'), 'Invalid path'),
+  template: z.string().trim().max(80).nullable().optional(),
+  editorVersion: safeUnityVersion.nullable().optional(),
+  allowUnityCloud: z.boolean().optional(),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+});
+
+export const UnityInstallEditorSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  version: safeUnityVersion,
+  modules: z
+    .array(z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,60}$/i, 'Invalid module identifier'))
+    .max(20)
+    .optional(),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+});
+
+export const UnityBuildSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  target: z.string().trim().regex(/^[A-Za-z0-9_-]{2,40}$/, 'Invalid build target'),
+  buildProfile: z.string().trim().max(120).nullable().optional(),
+  outputPath: safeRelativePath,
+  confirmOverwrite: z.boolean().optional(),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+  timeoutMs: z.number().int().min(10_000).max(1_800_000).optional(),
+});
+
+export const UnityTestRunSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  mode: z.enum(['editmode', 'playmode']),
+  testFilter: z.string().trim().max(160).nullable().optional(),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+  timeoutMs: z.number().int().min(10_000).max(1_800_000).optional(),
+});
+
+export const UnityRecompileSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+});
+
+export const UnityCancelJobSchema = z.object({
+  jobId: z.string().trim().min(1).max(128),
+});
+
+export const UnityInstallPipelineSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  packageVersion: z.string().trim().max(40).nullable().optional(),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+});
+
+export const UnityInvokePipelineSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  group: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command group'),
+  command: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command name'),
+  args: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  explicitCodeExecutionApproved: z.boolean().optional(),
+  approvalGranted: z.boolean(),
+  approvedBy: safeUnityActor.nullable().optional(),
+  timeoutMs: z.number().int().min(5_000).max(300_000).optional(),
+});
+
+export const UnityProposeAgentActionSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  operationKind: UnityOperationKindEnum,
+  title: z.string().trim().min(2).max(200),
+  rationale: z.string().trim().min(2).max(1000),
+  parameters: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  affectedFiles: z.array(z.string().max(400)).max(24).optional(),
+});
+

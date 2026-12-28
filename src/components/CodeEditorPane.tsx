@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor, { type OnMount } from '@monaco-editor/react';
 import {
   AlertTriangle,
   Box,
@@ -13,6 +13,7 @@ import {
 import type { ApprovalBatch, ApprovalOperation, FileDocument } from '../../shared/types';
 import { ensureMonacoConfigured, monaco } from './monacoSetup';
 import { buildDiffModelPaths } from './monacoModelLifecycle';
+import { ScopedSaveCoordinator } from './editorSaveController';
 
 // Configure Monaco synchronously at module evaluation so child <Editor>
 // mount effects can never invoke loader.init() before loader.config({ monaco }).
@@ -132,7 +133,7 @@ interface CodeEditorPaneProps {
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeDraft: (path: string, value: string) => void;
-  onSaveFile: (path: string) => Promise<void>;
+  onSaveFile: (path: string, contentOverride?: string) => Promise<void>;
   onDiscardFile: (path: string) => void;
   // Approvals / Diff review
   approvalBatches: ApprovalBatch[];
@@ -159,6 +160,45 @@ export function CodeEditorPane({
 }: CodeEditorPaneProps) {
   // Idempotent guard in case CodeEditorPane is rendered in a fresh test environment
   ensureMonacoConfigured();
+
+  const activeTabForRefs = tabs.find((t) => t.doc.relativePath === activeTabPath) ?? null;
+  const activeTabPathRef = useRef<string | null>(activeTabPath);
+  const activeTabBinaryRef = useRef<boolean>(Boolean(activeTabForRefs?.doc.isBinary));
+  const onSaveFileRef = useRef(onSaveFile);
+  const onChangeDraftRef = useRef(onChangeDraft);
+  const saveActionDisposableRef = useRef<{ dispose(): void } | null>(null);
+  const saveCoordinatorRef = useRef(new ScopedSaveCoordinator());
+
+  activeTabPathRef.current = activeTabPath;
+  activeTabBinaryRef.current = Boolean(activeTabForRefs?.doc.isBinary);
+  onSaveFileRef.current = onSaveFile;
+  onChangeDraftRef.current = onChangeDraft;
+
+  useEffect(() => {
+    return () => {
+      saveActionDisposableRef.current?.dispose();
+      saveActionDisposableRef.current = null;
+    };
+  }, []);
+
+  const handleEditorMount: OnMount = (editor, monacoInstance) => {
+    // Ensure zero duplicate registrations across editor remounts or tab switches.
+    saveActionDisposableRef.current?.dispose();
+    saveActionDisposableRef.current = editor.addAction({
+      id: 'gamedev.saveActiveFile',
+      label: 'Save Active File',
+      keybindings: [monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS],
+      run: async (ed) => {
+        const targetPath = activeTabPathRef.current;
+        if (!targetPath || activeTabBinaryRef.current) return;
+        const latestContent = ed.getValue();
+        onChangeDraftRef.current(targetPath, latestContent);
+        await saveCoordinatorRef.current.runSave(targetPath, async () => {
+          await onSaveFileRef.current(targetPath, latestContent);
+        });
+      },
+    });
+  };
 
   if (mode === 'approvals') {
     const allOps: Array<{ batch: ApprovalBatch; op: ApprovalOperation }> = [];
@@ -209,7 +249,9 @@ export function CodeEditorPane({
                     ? 'text-amber-400'
                     : op.status === 'applied' || op.status === 'approved'
                       ? 'text-emerald-400'
-                      : 'text-red-400'
+                      : op.status === 'restored' || op.status === 'reverted'
+                        ? 'text-sky-400'
+                        : 'text-red-400'
                 }`}
               >
                 {op.status}
@@ -272,9 +314,11 @@ export function CodeEditorPane({
                   className={`text-[10px] capitalize ${
                     item.status === 'pending'
                       ? 'text-amber-400'
-                      : item.status === 'applied'
+                      : item.status === 'applied' || item.status === 'approved'
                         ? 'text-emerald-400'
-                        : 'text-red-400'
+                        : item.status === 'restored' || item.status === 'reverted'
+                          ? 'text-sky-400'
+                          : 'text-red-400'
                   }`}
                 >
                   {item.status}
@@ -366,6 +410,7 @@ export function CodeEditorPane({
                 <button
                   type="button"
                   onClick={() => onSaveFile(activeTab.doc.relativePath)}
+                  title="Save (Ctrl+S)"
                   className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded transition-colors whitespace-nowrap"
                 >
                   <Save className="w-3 h-3" aria-hidden="true" />
@@ -410,6 +455,7 @@ export function CodeEditorPane({
               language={activeTab.doc.language}
               theme="gamedev-dark"
               keepCurrentModel
+              onMount={handleEditorMount}
               onChange={(val) => onChangeDraft(activeTab.doc.relativePath, val ?? '')}
               options={{
                 minimap: { enabled: true },

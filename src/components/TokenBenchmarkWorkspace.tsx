@@ -297,11 +297,11 @@ export function TokenBenchmarkWorkspace({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex bg-[#0e1116] border border-[#252d3d] rounded p-0.5">
+          <div className="inline-flex bg-[#0e1116] border border-[#252d3d] rounded p-0.5 overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setTab('benchmark')}
-              className={`px-2.5 py-1 text-xs rounded transition-colors ${
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 ${
                 tab === 'benchmark' ? 'bg-[#1f293d] text-slate-100 font-medium' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -310,7 +310,7 @@ export function TokenBenchmarkWorkspace({
             <button
               type="button"
               onClick={() => setTab('context_lab')}
-              className={`px-2.5 py-1 text-xs rounded transition-colors ${
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 ${
                 tab === 'context_lab' ? 'bg-[#1f293d] text-slate-100 font-medium' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -319,53 +319,58 @@ export function TokenBenchmarkWorkspace({
             <button
               type="button"
               onClick={() => setTab('governance')}
-              className={`px-2.5 py-1 text-xs rounded transition-colors ${
+              className={`px-2.5 py-1 text-xs rounded transition-colors whitespace-nowrap shrink-0 ${
                 tab === 'governance' ? 'bg-[#1f293d] text-slate-100 font-medium' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              Governance, Budgets &amp; Dev Context
+              Governance &amp; Budgets
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleRunSuite('optimized')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded"
-          >
-            <Play className="w-3.5 h-3.5" />
-            Run Optimized Suite
-          </button>
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleRunSuite('optimized')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded whitespace-nowrap shrink-0"
+            >
+              <Play className="w-3.5 h-3.5 shrink-0" />
+              Run Optimized Suite
+            </button>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleExport('markdown')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[#182030] hover:bg-[#1f293d] border border-[#2b364d] text-slate-200 rounded"
-          >
-            <Download className="w-3.5 h-3.5" />
-            MD
-          </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleExport('markdown')}
+              title="Export Markdown benchmark report"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[#182030] hover:bg-[#1f293d] border border-[#2b364d] text-slate-200 rounded whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              MD
+            </button>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleExport('json')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[#182030] hover:bg-[#1f293d] border border-[#2b364d] text-slate-200 rounded"
-          >
-            <Download className="w-3.5 h-3.5" />
-            JSON
-          </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleExport('json')}
+              title="Export JSON benchmark report"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-[#182030] hover:bg-[#1f293d] border border-[#2b364d] text-slate-200 rounded whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              JSON
+            </button>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void onRefresh()}
-            className="p-1.5 text-slate-400 hover:text-slate-100 border border-[#252d3d] rounded"
-            title="Refresh workspace"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-          </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onRefresh()}
+              className="p-1.5 text-slate-400 hover:text-slate-100 border border-[#252d3d] rounded shrink-0"
+              title="Refresh workspace"
+              aria-label="Refresh token benchmark workspace"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -511,8 +516,10 @@ export function TokenBenchmarkWorkspace({
                           <td className="px-4 py-2 text-slate-200">{t.metric}</td>
                           <td className="px-4 py-2 font-mono text-slate-400">{t.target}</td>
                           <td className="px-4 py-2 font-mono text-slate-100">{t.measured}</td>
-                          <td className="px-4 py-2">
-                            <span className={`px-1.5 py-0.5 text-[10px] font-mono border rounded ${prov.cls}`}>
+                          <td className="px-4 py-2 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono border rounded whitespace-nowrap ${prov.cls}`}
+                            >
                               {prov.text}
                             </span>
                           </td>
@@ -616,8 +623,10 @@ export function TokenBenchmarkWorkspace({
                               {row.scenarioId} · {row.suiteId}
                             </div>
                           </td>
-                          <td className="px-3 py-2.5">
-                            <span className={`px-1.5 py-0.5 text-[10px] font-mono border rounded ${prov.cls}`}>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono border rounded whitespace-nowrap ${prov.cls}`}
+                            >
                               {prov.text}
                             </span>
                           </td>

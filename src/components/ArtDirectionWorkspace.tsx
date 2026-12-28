@@ -43,6 +43,8 @@ import type {
   UpsertCharacterProfileInput,
 } from '../../shared/types';
 import { ContextualHelp } from './ContextualHelp';
+import { ScrollableTabBar } from './ScrollableTabBar';
+import { buildArtDirectionStatusSummary } from '../../shared/workspaceCapabilities';
 import type { DeferredCacheStatus } from '../hooks/useDeferredWorkspaceCache';
 
 export type ArtDirectionSubTab =
@@ -516,7 +518,7 @@ export function ArtDirectionWorkspace({
               <ContextualHelp
                 title="Project Art Direction Authority"
                 explanation="Defines the centralized, version-controlled Art Bible, Reference Library, Persistent Character Identities, Production Profiles, Basic Recipes, and Art Direction Compiler for this project."
-                warning="Mandatory Art Bible rules cannot be silently overridden. Modifying an Art Bible invalidates prior contract approvals without silently altering existing assets. Live Cloud Generation & Animation Art Studio execute in Global Phase 4+."
+                warning="Mandatory Art Bible rules cannot be silently overridden. Modifying an Art Bible invalidates prior contract approvals without silently altering existing assets. Animation Studio supports 2D Frame, 2D Skeletal, and 3D Character workflows locally; VFX & Environment remains Planned, and live Cloud Generation requires configured API credentials."
                 helpTopicId="chapter-f"
                 onOpenHelpTopic={onOpenHelpTopic}
               />
@@ -548,10 +550,18 @@ export function ArtDirectionWorkspace({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="hidden lg:inline-flex items-center gap-1 px-2 py-1 text-[10px] text-slate-300 bg-[#19202e] border border-[#252d3d] rounded">
-            <Lock className="w-3 h-3 text-slate-400" aria-hidden="true" />
-            Animation Studio & Cloud Jobs: Planned (Phase 4+)
-          </span>
+          {(() => {
+            const capSummary = buildArtDirectionStatusSummary();
+            return (
+              <span
+                title={capSummary.tooltip}
+                className="hidden xl:inline-flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-300 bg-[#19202e] border border-[#252d3d] rounded max-w-[380px] truncate"
+              >
+                <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span className="truncate">{capSummary.badgeText}</span>
+              </span>
+            );
+          })()}
           <button
             type="button"
             disabled={busy}
@@ -565,38 +575,22 @@ export function ArtDirectionWorkspace({
       </div>
 
       {/* Sub-navigation tabs */}
-      <div className="px-4 py-1.5 bg-[#12161f] border-b border-[#252d3d] flex items-center gap-1 overflow-x-auto shrink-0">
-        {(
-          [
-            { id: 'bible', label: 'Art Bible', icon: BookMarked, count: workspace?.versions.length ?? 0 },
-            { id: 'references', label: 'Reference Library', icon: ImageIcon, count: workspace?.references.length ?? 0 },
-            { id: 'characters', label: 'Characters', icon: UserCheck, count: workspace?.characters.length ?? 0 },
-            { id: 'profiles', label: 'Production Profiles', icon: Layers, count: workspace?.profiles.length ?? 0 },
-            { id: 'recipes', label: 'Recipes', icon: Sparkles, count: workspace?.recipes.length ?? 0 },
-            { id: 'compiler', label: 'Compiler & Contracts', icon: FileCode2, count: workspace?.contracts.length ?? 0 },
-            { id: 'impact', label: 'Impact & Versions', icon: History, count: workspace?.impactReports.length ?? 0 },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = subTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                active
-                  ? 'bg-[#1f293d] text-slate-100 border border-[#324361]'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-              {tab.label}
-              <span className="font-mono text-[10px] text-slate-400 tabular-nums">({tab.count})</span>
-            </button>
-          );
-        })}
-      </div>
+      <ScrollableTabBar
+        ariaLabel="Art Direction sections"
+        activeTab={subTab}
+        onSelectTab={setSubTab}
+        className="px-4 py-1.5 bg-[#12161f] border-b border-[#252d3d]"
+        tabClassName="px-2.5 py-1.5 text-xs font-medium rounded"
+        tabs={[
+          { id: 'bible', label: 'Art Bible', icon: BookMarked, count: workspace?.versions.length ?? 0 },
+          { id: 'references', label: 'Reference Library', icon: ImageIcon, count: workspace?.references.length ?? 0 },
+          { id: 'characters', label: 'Characters', icon: UserCheck, count: workspace?.characters.length ?? 0 },
+          { id: 'profiles', label: 'Production Profiles', icon: Layers, count: workspace?.profiles.length ?? 0 },
+          { id: 'recipes', label: 'Recipes', icon: Sparkles, count: workspace?.recipes.length ?? 0 },
+          { id: 'compiler', label: 'Compiler & Contracts', icon: FileCode2, count: workspace?.contracts.length ?? 0 },
+          { id: 'impact', label: 'Impact & Versions', icon: History, count: workspace?.impactReports.length ?? 0 },
+        ]}
+      />
 
       {/* Feedback Banners */}
       {errorBanner && (
@@ -727,6 +721,7 @@ export function ArtDirectionWorkspace({
                       <span className="text-[10px] text-slate-400">Overall Artistic Vision</span>
                       <textarea
                         rows={2}
+                        dir="auto"
                         value={bibleSections.globalArtDirection.overallVision}
                         onChange={(e) =>
                           setBibleSections((s) => ({
@@ -734,7 +729,7 @@ export function ArtDirectionWorkspace({
                             globalArtDirection: { ...s.globalArtDirection, overallVision: e.target.value },
                           }))
                         }
-                        className="w-full px-2 py-1 text-xs bg-[#141821] border border-[#252d3d] rounded"
+                        className="w-full px-2 py-1 text-xs bg-[#141821] border border-[#252d3d] rounded [unicode-bidi:plaintext]"
                       />
                     </label>
                   </div>

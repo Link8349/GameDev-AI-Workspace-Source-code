@@ -18,6 +18,7 @@ import { renderReferenceSpritePng } from '../backend/animation/pngCodec';
 import { GitService } from '../backend/git/gitService';
 import { RecoveryService } from '../backend/history/recoveryService';
 import type { Character3DFixtureScenario, Project } from '../shared/types';
+import { APP_VERSION_TAG } from '../shared/workspaceCapabilities';
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'backend', 'database', 'migrations');
 
@@ -776,7 +777,7 @@ test('Phase 6 Migration 010: upgrades a Phase 5 (001–009) SQLite DB without da
   }
 });
 
-test('Phase 6 Availability & User Guide v1.8.0-phase6: 3D Character active, VFX remains 501 Planned', () => {
+test(`Phase 6 Availability & User Guide ${APP_VERSION_TAG}: 3D Character active, VFX remains 501 Planned`, () => {
   const h = createPhase6Harness();
   try {
     const ws = h.animService.getWorkspace(h.project.id);
@@ -805,7 +806,7 @@ test('Phase 6 Availability & User Guide v1.8.0-phase6: 3D Character active, VFX 
     );
 
     const guide = fs.readFileSync(path.resolve(process.cwd(), 'docs', 'USER_GUIDE.md'), 'utf8');
-    assert.match(guide, /v1\.8\.0-phase6/);
+    assert.ok(guide.includes(APP_VERSION_TAG), `Expected docs/USER_GUIDE.md to include ${APP_VERSION_TAG}`);
     assert.match(guide, /local_motion_3d_authoring/);
     assert.match(guide, /char3d_motion_naturalness_subjective/);
     assert.match(guide, /_Unity3DAvatarSetup\.json/);

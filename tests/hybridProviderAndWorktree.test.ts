@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { WorkspaceDatabase } from '../backend/database/sqliteDatabase';
+import { APP_VERSION_TAG } from '../shared/workspaceCapabilities';
 import {
   DeterministicExecutionController,
   DiskExecutionFileAccessor,
@@ -656,7 +657,7 @@ test('Standalone User Guide exists with version header, feature availability lab
   assert.equal(fs.existsSync(guidePath), true, 'docs/USER_GUIDE.md must exist');
   const content = fs.readFileSync(guidePath, 'utf8');
 
-  assert.match(content, /v1\.8\.0-phase6/i);
+  assert.ok(content.includes(APP_VERSION_TAG), `Expected docs/USER_GUIDE.md to include ${APP_VERSION_TAG}`);
   assert.match(content, /Feature Availability Matrix/i);
   assert.match(content, /Available with limitations/i);
   assert.match(content, /Planned \/ Not yet implemented/i);

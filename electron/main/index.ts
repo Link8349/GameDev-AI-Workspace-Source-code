@@ -18,6 +18,9 @@ import { ArtDirectionService } from '../../backend/art/artDirectionService';
 import { AnimationStudioService } from '../../backend/animation/animationStudioService';
 import { TeamCollaborationService } from '../../backend/team/teamService';
 import { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
+import { UnityBuildTestService } from '../../backend/unity/unityBuildTestService';
+import { UnityCliAdapter } from '../../backend/unity/unityCliAdapter';
+import { UnityEnvironmentService } from '../../backend/unity/unityEnvironmentService';
 import { registerWorkspaceIpcHandlers } from './ipcHandlers';
 import {
   bootstrapElectronStorageAndLock,
@@ -28,6 +31,7 @@ import { runPortableLegacyMigrationGate } from './legacyMigrationPrompt';
 let mainWindow: BrowserWindow | null = null;
 let database: WorkspaceDatabase | null = null;
 let geminiAdapter: LocalGeminiCliAdapter | null = null;
+let unityCliAdapter: UnityCliAdapter | null = null;
 
 // W-04B Early Initialization: resolve distribution, validate data root, set userData & sessionData,
 // and acquire data-root-scoped single-instance lock BEFORE app.whenReady().
@@ -69,6 +73,9 @@ if (storageBootstrap.ok) {
   const shutdownController = createSafeShutdownController({
     getDatabase: () => database,
     getGeminiAdapter: () => geminiAdapter,
+    onStopConsumers: () => {
+      unityCliAdapter?.cancelAllJobs();
+    },
   });
 
   app.on('second-instance', () => {
@@ -171,6 +178,15 @@ if (storageBootstrap.ok) {
       workspaceRootDir: path.resolve(__dirname, '../..'),
     });
 
+    unityCliAdapter = new UnityCliAdapter();
+    const unityEnvironmentService = new UnityEnvironmentService({
+      adapter: unityCliAdapter,
+      db: database,
+      recoveryService,
+      runtime: 'electron-desktop',
+    });
+    const unityBuildTestService = new UnityBuildTestService(unityEnvironmentService, database);
+
     // Crash recovery on startup: detect any interrupted in-progress tasks (legacy + deterministic)
     recoveryService.recoverInterruptedTasks();
     executionController.recoverInterruptedExecutionTasks();
@@ -188,6 +204,8 @@ if (storageBootstrap.ok) {
       artDirectionService,
       animationStudioService,
       tokenEfficiencyService,
+      unityEnvironmentService,
+      unityBuildTestService,
       appVersion: app.getVersion(),
       getWindow: () => mainWindow,
       dialog,

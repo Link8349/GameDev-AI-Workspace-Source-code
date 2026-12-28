@@ -353,14 +353,16 @@ export function TeamWorkspace({
               · {onlineAgentsCount}/{snapshot.members.length} agents active
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 truncate mt-0.5">
-            Centralized branch: <span className="font-mono text-slate-300">{team.defaultBranch}</span>
+          <p className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+            <span>
+              Centralized branch: <span className="font-mono text-slate-300">{team.defaultBranch}</span>
+            </span>
             {team.hostedRepoUrl && (
               <>
-                <span aria-hidden="true" className="mx-1.5">
-                  ·
+                <span aria-hidden="true" className="text-slate-600">
+                  {' · '}
                 </span>
-                <span className="font-mono text-slate-400">{team.hostedRepoUrl}</span>
+                <span className="font-mono text-slate-400 break-all">{team.hostedRepoUrl}</span>
               </>
             )}
           </p>
@@ -1000,6 +1002,7 @@ export function TeamWorkspace({
                   <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" aria-hidden="true" />
                   <input
                     type="text"
+                    dir="auto"
                     value={knowledgeQuery}
                     onChange={(e) => setKnowledgeQuery(e.target.value)}
                     placeholder="Search shared architecture, gameplay rules, tags, files..."
@@ -1044,7 +1047,9 @@ export function TeamWorkspace({
                               <span className="font-mono text-emerald-400">· Pinned to Agent Context</span>
                             )}
                           </div>
-                          <h4 className="mt-1 text-xs font-semibold text-slate-100">{entry.title}</h4>
+                          <h4 dir="auto" className="mt-1 text-xs font-semibold text-slate-100 [unicode-bidi:plaintext]">
+                            {entry.title}
+                          </h4>
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
@@ -1072,7 +1077,9 @@ export function TeamWorkspace({
                         </div>
                       </div>
 
-                      <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">{entry.content}</p>
+                      <p dir="auto" className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap [unicode-bidi:plaintext]">
+                        {entry.content}
+                      </p>
 
                       {(entry.relatedFiles.length > 0 || entry.tags.length > 0) && (
                         <div className="pt-2 border-t border-[#1e2533] flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -1081,8 +1088,9 @@ export function TeamWorkspace({
                               <button
                                 key={fp}
                                 type="button"
+                                dir="ltr"
                                 onClick={() => onOpenFile(fp)}
-                                className="inline-flex items-center gap-1 font-mono text-blue-400 hover:text-blue-300"
+                                className="inline-flex items-center gap-1 font-mono text-blue-400 hover:text-blue-300 [unicode-bidi:isolate]"
                               >
                                 <FileCode2 className="w-3 h-3" aria-hidden="true" />
                                 {fp}
@@ -1116,10 +1124,11 @@ export function TeamWorkspace({
                   <input
                     id="know-title"
                     type="text"
+                    dir="auto"
                     value={knowTitle}
                     onChange={(e) => setKnowTitle(e.target.value)}
                     placeholder="e.g. FixedUpdate physics contract for CharacterMotor"
-                    className="w-full px-2.5 py-1.5 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100 placeholder:text-slate-500"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100 placeholder:text-slate-500 [unicode-bidi:plaintext]"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -1162,10 +1171,11 @@ export function TeamWorkspace({
                   <textarea
                     id="know-content"
                     rows={4}
+                    dir="auto"
                     value={knowContent}
                     onChange={(e) => setKnowContent(e.target.value)}
                     placeholder="Document architecture constraints, Unity prefab conventions, or verified agent findings..."
-                    className="w-full px-2.5 py-1.5 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100 placeholder:text-slate-500 resize-none"
+                    className="w-full px-2.5 py-1.5 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100 placeholder:text-slate-500 resize-none [unicode-bidi:plaintext]"
                   />
                 </div>
                 <div>

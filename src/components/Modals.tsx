@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Download, FolderOpen, X } from 'lucide-react';
 import type { EngineType, RuntimeEnvironment } from '../../shared/types';
+import { DestructiveExecutionLock, type DestructiveActionRequest } from './destructiveActionConfirm';
+import { APP_VERSION } from '../../shared/workspaceCapabilities';
+import { SQLITE_MIGRATION_COUNT, SQLITE_MIGRATION_RANGE_LABEL } from '../../shared/migrationRegistry';
 
 function useEscapeToClose(open: boolean, onClose: () => void) {
   useEffect(() => {
@@ -329,6 +332,169 @@ export function ConfirmDeleteModal({ targetPath, onClose, onConfirm }: ConfirmDe
   );
 }
 
+interface ConfirmDestructiveActionModalProps {
+  request: DestructiveActionRequest | null;
+  onCancel: () => void;
+  onConfirm: (request: DestructiveActionRequest) => Promise<void>;
+}
+
+export function ConfirmDestructiveActionModal({
+  request,
+  onCancel,
+  onConfirm,
+}: ConfirmDestructiveActionModalProps) {
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lockRef = useRef(new DestructiveExecutionLock());
+
+  useEffect(() => {
+    setError(null);
+    setConfirming(false);
+    if (request) {
+      // Cancel is always the safe default focus target.
+      cancelButtonRef.current?.focus();
+    }
+  }, [request]);
+
+  useEffect(() => {
+    if (!request) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !lockRef.current.isRunning()) {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [request, onCancel]);
+
+  if (!request) return null;
+
+  const handleConfirmClick = async () => {
+    setError(null);
+    const result = await lockRef.current.runOnce(async () => {
+      setConfirming(true);
+      try {
+        await onConfirm(request);
+      } finally {
+        setConfirming(false);
+      }
+    });
+    if (!result.executed) return;
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="destructive-confirm-title"
+      data-testid="destructive-confirm-modal"
+      onClick={(e) => {
+        // Clicking outside cancels safely (never confirms) when not already executing.
+        if (e.target === e.currentTarget && !lockRef.current.isRunning()) {
+          onCancel();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+    >
+      <div className="w-full max-w-lg bg-[#141821] border border-amber-800/70 rounded-lg shadow-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#252d3d] flex items-center justify-between gap-2 bg-amber-950/25">
+          <div className="flex items-center gap-2 text-amber-400 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <h2 id="destructive-confirm-title" className="text-sm font-semibold text-slate-100 truncate">
+              {request.title}
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={confirming}
+            onClick={onCancel}
+            aria-label="Cancel and close confirmation dialog"
+            className="p-1 text-slate-400 hover:text-slate-100 disabled:opacity-40 rounded"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 text-xs">
+          <p className="text-slate-200 leading-relaxed">{request.summary}</p>
+
+          <dl className="divide-y divide-[#1f2737] border border-[#252d3d] rounded bg-[#0e1116]">
+            {request.details.map((item) => (
+              <div key={item.label} className="px-3 py-2 flex items-start justify-between gap-3">
+                <dt className="text-[11px] font-medium text-slate-400 shrink-0">{item.label}</dt>
+                <dd
+                  className={`text-right text-slate-200 break-all ${
+                    item.mono ? 'font-mono text-[11px]' : ''
+                  }`}
+                >
+                  {item.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+
+          {request.affectedFiles.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-slate-300">
+                Affected Files ({request.affectedFiles.length})
+              </div>
+              <ul className="max-h-28 overflow-y-auto px-3 py-2 bg-[#0e1116] border border-[#252d3d] rounded font-mono text-[11px] text-slate-300 space-y-1">
+                {request.affectedFiles.map((filePath) => (
+                  <li key={filePath} className="break-all">
+                    {filePath}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {request.warnings.length > 0 && (
+            <div className="p-3 bg-amber-950/30 border border-amber-800/60 rounded space-y-1 text-[11px] text-amber-200 leading-relaxed">
+              {request.warnings.map((warning, idx) => (
+                <p key={idx}>{warning}</p>
+              ))}
+            </div>
+          )}
+
+          {error && (
+            <p role="alert" className="text-xs text-red-400">
+              {error}
+            </p>
+          )}
+
+          <div className="pt-1 flex items-center justify-end gap-2">
+            <button
+              ref={cancelButtonRef}
+              type="button"
+              disabled={confirming}
+              onClick={onCancel}
+              data-testid="destructive-confirm-cancel"
+              className="px-3.5 py-2 text-xs font-medium text-slate-200 hover:text-white bg-[#1a2232] hover:bg-[#232e44] border border-[#324058] disabled:opacity-40 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={confirming}
+              onClick={() => {
+                handleConfirmClick().catch((err) => {
+                  setError(err instanceof Error ? err.message : 'Operation failed.');
+                });
+              }}
+              data-testid="destructive-confirm-proceed"
+              className="px-4 py-2 text-xs font-medium text-white bg-amber-600 hover:bg-amber-500 disabled:opacity-50 rounded focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              {confirming ? 'Executing...' : request.confirmLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface RuntimeGuideModalProps {
   open: boolean;
   runtime: RuntimeEnvironment;
@@ -400,11 +566,11 @@ export function RuntimeGuideModal({
             <div># 1. Unzip GameDev-AI-Workspace-Windows11.zip on Windows 11</div>
             <div># 2. Double-click build-windows-exe.bat (auto-checks Git &amp; builds .exe)</div>
             <div># Outputs in release\:</div>
-            <div>#  - GameDev-AI-Workspace-Portable-1.2.0.exe</div>
-            <div>#  - GameDev-AI-Workspace-Setup-1.2.0.exe (upgrades earlier versions in-place)</div>
+            <div>#  - GameDev-AI-Workspace-Portable-{APP_VERSION}.exe</div>
+            <div>#  - GameDev-AI-Workspace-Setup-{APP_VERSION}.exe (upgrades earlier versions in-place)</div>
           </div>
           <p className="text-slate-400">
-            Installing over earlier versions automatically migrates your local SQLite database (Migrations 001–010) while preserving all existing projects, chats, snapshots, and Git history. Full setup notes are in <span className="font-mono">docs/WINDOWS_SETUP.md</span>.
+            Installing over earlier versions automatically migrates your local SQLite database ({SQLITE_MIGRATION_RANGE_LABEL}, {SQLITE_MIGRATION_COUNT} migrations) while preserving all existing projects, chats, snapshots, and Git history. Full setup notes are in <span className="font-mono">docs/WINDOWS_SETUP.md</span>.
           </p>
           <div className="pt-1 flex justify-end">
             <button type="button" onClick={onClose} className="px-4 py-1.5 text-xs font-medium text-slate-200 border border-[#252d3d] hover:bg-[#1f293d] rounded">

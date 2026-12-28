@@ -14,6 +14,7 @@ import {
 } from '../backend/art/artDirectionCompiler';
 import { ArtDirectionService } from '../backend/art/artDirectionService';
 import type { Project } from '../shared/types';
+import { APP_VERSION_TAG } from '../shared/workspaceCapabilities';
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'backend', 'database', 'migrations');
 
@@ -951,11 +952,11 @@ test('Migration 007 upgrades a real Phase-2 (001–006) SQLite database cleanly 
   }
 });
 
-test('User Guide v1.8.0-phase6 documents implemented Chapters F, G, H, I, J, K, L, Tutorials 6-12, 2D Skeletal & 3D Character Active, and keeps VFX Planned', () => {
+test(`User Guide ${APP_VERSION_TAG} documents implemented Chapters F, G, H, I, J, K, L, Tutorials 6-12, 2D Skeletal & 3D Character Active, and keeps VFX Planned`, () => {
   const guidePath = path.resolve(process.cwd(), 'docs', 'USER_GUIDE.md');
   const content = fs.readFileSync(guidePath, 'utf8');
 
-  assert.match(content, /v1\.8\.0-phase6/i);
+  assert.ok(content.includes(APP_VERSION_TAG), `Expected docs/USER_GUIDE.md to include ${APP_VERSION_TAG}`);
   assert.match(content, /## Chapter F — Project Art Direction System/);
   assert.match(content, /## Chapter G — Animation Art Studio/);
   assert.match(content, /## Chapter H — Asset Production Recipes \(Basic Version\)/);
