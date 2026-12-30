@@ -40,7 +40,17 @@ export function RegisterProjectModal({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  useEscapeToClose(open, onClose);
+  useEffect(() => {
+    if (open) {
+      setName('');
+      setRootPath('');
+      setEngineType('unity');
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [open]);
+
+  useEscapeToClose(open && !submitting, onClose);
 
   if (!open) return null;
 
@@ -86,7 +96,7 @@ export function RegisterProjectModal({
       aria-modal="true"
       aria-labelledby="register-project-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !submitting) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
     >
@@ -97,9 +107,10 @@ export function RegisterProjectModal({
           </h2>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1 text-slate-400 hover:text-slate-100 rounded"
+            className="p-1 text-slate-400 hover:text-slate-100 disabled:opacity-40 rounded"
           >
             <X className="w-4 h-4" />
           </button>
@@ -171,8 +182,9 @@ export function RegisterProjectModal({
           <div className="pt-2 flex items-center justify-end gap-2">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="px-3.5 py-2 text-xs text-slate-300 hover:text-white border border-[#252d3d] rounded"
+              className="px-3.5 py-2 text-xs text-slate-300 hover:text-white border border-[#252d3d] disabled:opacity-40 rounded"
             >
               Cancel
             </button>
@@ -213,23 +225,36 @@ export function TextPromptModal({
 }: TextPromptModalProps) {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  useEscapeToClose(open, onClose);
+  useEffect(() => {
+    if (open) {
+      setValue(initialValue);
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [open, initialValue]);
+
+  useEscapeToClose(open && !submitting, onClose);
 
   if (!open) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     if (!value.trim()) {
       setError('Value cannot be empty.');
       return;
     }
+    setSubmitting(true);
     try {
       await onConfirm(value.trim());
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Operation failed.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -238,14 +263,20 @@ export function TextPromptModal({
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !submitting) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
     >
       <div className="w-full max-w-md bg-[#141821] border border-[#252d3d] rounded-lg shadow-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#252d3d] flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-100">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Close modal" className="p-1 text-slate-400 hover:text-slate-100">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label="Close modal"
+            className="p-1 text-slate-400 hover:text-slate-100 disabled:opacity-40"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -260,8 +291,9 @@ export function TextPromptModal({
               value={value}
               onChange={(e) => setValue(e.target.value)}
               placeholder={placeholder}
+              disabled={submitting}
               autoFocus
-              className="w-full px-3 py-2 text-xs font-mono bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100"
+              className="w-full px-3 py-2 text-xs font-mono bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-100 disabled:opacity-60"
             />
           </div>
           {error && (
@@ -270,11 +302,20 @@ export function TextPromptModal({
             </p>
           )}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="px-3.5 py-2 text-xs text-slate-300 border border-[#252d3d] rounded">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="px-3.5 py-2 text-xs text-slate-300 border border-[#252d3d] disabled:opacity-40 rounded"
+            >
               Cancel
             </button>
-            <button type="submit" className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded">
-              {confirmLabel}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded"
+            >
+              {submitting ? 'Working...' : confirmLabel}
             </button>
           </div>
         </form>
@@ -290,15 +331,40 @@ interface ConfirmDeleteModalProps {
 }
 
 export function ConfirmDeleteModal({ targetPath, onClose, onConfirm }: ConfirmDeleteModalProps) {
-  useEscapeToClose(Boolean(targetPath), onClose);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const lockRef = useRef(new DestructiveExecutionLock());
+
+  useEffect(() => {
+    setError(null);
+    setDeleting(false);
+  }, [targetPath]);
+
+  useEscapeToClose(Boolean(targetPath) && !deleting, onClose);
 
   if (!targetPath) return null;
+
+  const handleConfirmDelete = async () => {
+    setError(null);
+    await lockRef.current.runOnce(async () => {
+      setDeleting(true);
+      try {
+        await onConfirm();
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to delete file.');
+      } finally {
+        setDeleting(false);
+      }
+    });
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !deleting) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
     >
@@ -311,19 +377,27 @@ export function ConfirmDeleteModal({ targetPath, onClose, onConfirm }: ConfirmDe
           <p className="text-xs text-slate-300 leading-relaxed">
             Are you sure you want to delete <span className="font-mono text-slate-100">{targetPath}</span>? This action will be recorded in the project Activity Log.
           </p>
+          {error && (
+            <p role="alert" className="text-xs text-red-400">
+              {error}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="px-3.5 py-2 text-xs text-slate-300 border border-[#252d3d] rounded">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={onClose}
+              className="px-3.5 py-2 text-xs text-slate-300 border border-[#252d3d] disabled:opacity-40 rounded"
+            >
               Cancel
             </button>
             <button
               type="button"
-              onClick={async () => {
-                await onConfirm();
-                onClose();
-              }}
-              className="px-4 py-2 text-xs font-medium text-white bg-red-600 hover:bg-red-500 rounded"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+              className="px-4 py-2 text-xs font-medium text-white bg-red-600 hover:bg-red-500 disabled:opacity-50 rounded"
             >
-              Delete File
+              {deleting ? 'Deleting...' : 'Delete File'}
             </button>
           </div>
         </div>

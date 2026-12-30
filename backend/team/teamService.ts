@@ -24,6 +24,14 @@ export interface SyncExecutionContext {
   pendingApprovalPaths?: string[];
 }
 
+const DEMO_SAMPLE_PROJECT_IDS = new Set(['proj_unity_chronostride', 'proj_unreal_valkyrie']);
+
+export interface TeamInitProjectMeta {
+  projectName?: string;
+  engineType?: string;
+  defaultBranch?: string;
+}
+
 /**
  * Multi-Agent Team Collaboration service operating directly on the existing SQLite
  * WorkspaceDatabase (Migration 002) and optional GitService.
@@ -41,14 +49,16 @@ export class TeamCollaborationService {
   /**
    * Loads the active team workspace snapshot for a project, seeding an initial
    * deterministic team workspace on first access if none exists yet for that project.
+   * Built-in demo sample projects receive sample teammates/knowledge; user-registered
+   * projects receive a clean, isolated project-scoped team without ChronoStride data.
    */
   public getOrInitWorkspace(
     projectId: string,
-    options: { pendingApprovalPaths?: string[]; activeMemberId?: string | null } = {},
+    options: { pendingApprovalPaths?: string[]; activeMemberId?: string | null } & TeamInitProjectMeta = {},
   ): TeamWorkspaceSnapshot {
     let teams = this.db.listTeamsForProject(projectId);
     if (teams.length === 0) {
-      this.seedInitialTeamForProject(projectId);
+      this.seedInitialTeamForProject(projectId, options);
       teams = this.db.listTeamsForProject(projectId);
     }
 
@@ -96,7 +106,7 @@ export class TeamCollaborationService {
       role: 'owner',
       specialty: 'Lead Gameplay Engineer',
       agentName: `${input.ownerDisplayName.trim().split(/\s+/)[0]}-Gemini`,
-      agentModel: 'gemini-2.5-pro',
+      agentModel: 'gemini-3.8-flash',
       agentStatus: 'idle',
       activeBranch: team.defaultBranch,
       activeTask: 'Workspace initialized',
@@ -593,14 +603,72 @@ export class TeamCollaborationService {
     };
   }
 
-  private seedInitialTeamForProject(projectId: string): void {
-    const isUnreal = projectId.includes('unreal');
+  private seedInitialTeamForProject(projectId: string, meta: TeamInitProjectMeta = {}): void {
     const now = new Date().toISOString();
-    const t1 = new Date(Date.now() - 1000 * 60 * 18).toISOString();
-    const t2 = new Date(Date.now() - 1000 * 60 * 7).toISOString();
     const cleanProjPrefix = projectId.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16);
     const projHash = crypto.createHash('sha256').update(projectId).digest('hex').slice(0, 8);
     const teamId = `team_${cleanProjPrefix}_${projHash}`;
+
+    // Only built-in demo sample projects receive sample ChronoStride / Valkyrie team fixtures.
+    if (!DEMO_SAMPLE_PROJECT_IDS.has(projectId)) {
+      const existingProject = this.db.getProject(projectId);
+      const projectName = meta.projectName?.trim() || existingProject?.name?.trim() || 'Project';
+      const engineType = meta.engineType?.trim() || existingProject?.engineType || 'custom';
+      const defaultBranch = meta.defaultBranch?.trim() || existingProject?.gitBranch?.trim() || 'main';
+      const teamName = projectName.toLowerCase().endsWith('team') ? projectName : `${projectName} Team`;
+
+      const team: Team = {
+        id: teamId,
+        name: teamName,
+        description: `Project-scoped team workspace for ${projectName} (${engineType}). Configure your Git remote and invite teammates to coordinate shared knowledge and file claims.`,
+        projectId,
+        hostedRepoUrl: '',
+        defaultBranch,
+        syncHubUrl: '',
+        autoSyncEnabled: true,
+        requireLockForSceneAssets: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.db.upsertTeam(team);
+
+      const ownerId = `mem_${teamId}_owner`;
+      const owner: TeamMember = {
+        id: ownerId,
+        teamId,
+        displayName: 'Workspace Owner',
+        email: 'owner@workspace.local',
+        role: 'owner',
+        specialty: 'Project Owner',
+        agentName: 'Owner-Gemini-CLI',
+        agentModel: 'gemini-3.8-flash',
+        agentStatus: 'idle',
+        activeBranch: defaultBranch,
+        activeTask: 'Workspace initialized',
+        claimedFiles: [],
+        lastSeenAt: now,
+        createdAt: now,
+      };
+      this.db.upsertTeamMember(owner);
+
+      this.db.insertTeamActivity({
+        id: `tact_${teamId}_init`,
+        teamId,
+        projectId,
+        memberId: ownerId,
+        memberName: owner.displayName,
+        agentName: owner.agentName,
+        eventType: 'team_created',
+        summary: `Initialized clean project-scoped team workspace "${team.name}" on branch "${defaultBranch}".`,
+        severity: 'info',
+        createdAt: now,
+      });
+      return;
+    }
+
+    const isUnreal = projectId === 'proj_unreal_valkyrie';
+    const t1 = new Date(Date.now() - 1000 * 60 * 18).toISOString();
+    const t2 = new Date(Date.now() - 1000 * 60 * 7).toISOString();
 
     const team: Team = {
       id: teamId,
@@ -634,7 +702,7 @@ export class TeamCollaborationService {
         role: 'owner',
         specialty: 'Lead Gameplay Programmer',
         agentName: 'Alex-Gemini-CLI',
-        agentModel: 'gemini-2.5-pro',
+        agentModel: 'gemini-3.8-flash',
         agentStatus: 'proposing',
         activeBranch: team.defaultBranch,
         activeTask: isUnreal
@@ -654,7 +722,7 @@ export class TeamCollaborationService {
         role: 'lead',
         specialty: 'Technical Artist & Level Systems',
         agentName: 'Maya-Gemini-CLI',
-        agentModel: 'gemini-2.5-flash',
+        agentModel: 'gemini-3.5-flash-lite',
         agentStatus: 'analyzing',
         activeBranch: isUnreal ? 'feat/lighting-pass' : 'feat/gym-blockout',
         activeTask: isUnreal
@@ -674,7 +742,7 @@ export class TeamCollaborationService {
         role: 'developer',
         specialty: 'Input & Combat Systems',
         agentName: 'Devon-Gemini-CLI',
-        agentModel: 'gemini-2.5-pro',
+        agentModel: 'gemini-3.8-flash',
         agentStatus: 'idle',
         activeBranch: isUnreal ? 'feat/input-buffer' : 'feat/input-buffering',
         activeTask: isUnreal

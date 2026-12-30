@@ -72,32 +72,14 @@ export function BottomPanel({
           { id: 'output', label: 'Output', icon: Terminal, count: outputLines.length },
         ]}
         rightSlot={
-          <>
-            {!collapsed && activeTab === 'activity' && (
-              <div className="hidden 2xl:flex items-center gap-0.5 text-[11px]">
-                {(['all', 'agent', 'user', 'snapshot'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setLogFilter(f)}
-                    className={`px-1.5 py-0.5 rounded capitalize ${
-                      logFilter === f ? 'bg-[#1f293d] text-slate-100' : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {f}
-                  </button>
-                ))}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={onToggleCollapsed}
-              aria-label={collapsed ? 'Expand bottom panel' : 'Collapse bottom panel'}
-              className="p-1 text-slate-400 hover:text-slate-100 rounded shrink-0"
-            >
-              {collapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={onToggleCollapsed}
+            aria-label={collapsed ? 'Expand bottom panel' : 'Collapse bottom panel'}
+            className="p-1 text-slate-400 hover:text-slate-100 rounded shrink-0"
+          >
+            {collapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
         }
       />
 
@@ -105,10 +87,38 @@ export function BottomPanel({
       {!collapsed && (
         <div className="flex-1 overflow-auto bg-[#0e1116]">
           {activeTab === 'activity' && (
-            filteredLogs.length === 0 ? (
-              <p className="px-4 py-6 text-xs text-slate-500">No recorded operations match this filter.</p>
-            ) : (
-              <table className="w-full min-w-[540px] text-left border-collapse text-xs">
+            <div className="flex flex-col min-h-full">
+              <div
+                role="group"
+                aria-label="Filter activity log by actor"
+                className="px-3 py-1.5 bg-[#11151d] border-b border-[#1f2737] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
+              >
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-500 mr-1">Actor:</span>
+                  {(['all', 'agent', 'user', 'snapshot'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      aria-pressed={logFilter === f}
+                      onClick={() => setLogFilter(f)}
+                      className={`px-2 py-0.5 rounded capitalize transition-colors ${
+                        logFilter === f
+                          ? 'bg-[#1f293d] text-slate-100 border border-[#324361]'
+                          : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  Showing {filteredLogs.length} of {activityLogs.length}
+                </span>
+              </div>
+              {filteredLogs.length === 0 ? (
+                <p className="px-4 py-6 text-xs text-slate-500">No recorded operations match this filter.</p>
+              ) : (
+                <table className="w-full min-w-[540px] text-left border-collapse text-xs">
                 <thead className="sticky top-0 bg-[#141821] text-[11px] text-slate-400 border-b border-[#252d3d]">
                   <tr>
                     <th className="py-1.5 px-3 font-medium w-24">Time</th>
@@ -144,7 +154,8 @@ export function BottomPanel({
                   ))}
                 </tbody>
               </table>
-            )
+              )}
+            </div>
           )}
 
           {activeTab === 'team' && (
@@ -267,24 +278,46 @@ export function BottomPanel({
                 <p className="text-slate-400">Git is not initialized for this project. Use the Git sidebar to initialize a repository.</p>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center gap-4 text-slate-300">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-slate-300">
                     <span>
                       Branch: <strong className="font-mono text-slate-100">{gitState.currentBranch}</strong>
                     </span>
+                    {gitState.remoteSync?.remoteUrl && (
+                      <span className="font-mono tabular-nums text-slate-300">
+                        Sync: <strong className="text-blue-300">{gitState.remoteSync.ahead}</strong> ahead ·{' '}
+                        <strong className={gitState.remoteSync.behind > 0 ? 'text-amber-300' : 'text-slate-200'}>
+                          {gitState.remoteSync.behind}
+                        </strong>{' '}
+                        behind
+                      </span>
+                    )}
                     <span>
                       Version: <span className="font-mono text-slate-400">{gitState.gitVersion}</span>
                     </span>
                     <span>
                       Merge Conflicts:{' '}
                       <span className={gitState.hasMergeConflicts ? 'text-red-400 font-medium' : 'text-emerald-400'}>
-                        {gitState.hasMergeConflicts ? `${gitState.conflictFiles.length} conflict(s)` : 'None'}
+                        {gitState.hasMergeConflicts
+                          ? `${gitState.conflictFiles.length} conflict(s)`
+                          : gitState.mergeInProgress
+                            ? 'Merge in progress (commit to finish)'
+                            : 'None'}
                       </span>
                     </span>
                   </div>
                   {gitState.remotes.length > 0 && (
                     <p className="text-[11px] text-slate-400 font-mono">
                       Remote: {gitState.remotes.map((r) => `${r.name} (${r.url})`).join(', ')}
+                      {gitState.remoteSync?.lastFetchedAt && (
+                        <>
+                          {' · '}
+                          Checked {new Date(gitState.remoteSync.lastFetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </>
+                      )}
                     </p>
+                  )}
+                  {gitState.remoteSync?.statusMessage && (
+                    <p className="text-[11px] text-slate-400">{gitState.remoteSync.statusMessage}</p>
                   )}
                 </>
               )}

@@ -28,11 +28,21 @@
       }
     ]
   },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "Link8349",
+      "repo": "GameDev-AI-Workspace-Source-code",
+      "releaseType": "release",
+      "vPrefixedTagName": true
+    }
+  ],
   "portable": {
     "artifactName": "GameDev-AI-Workspace-Portable-${version}.exe"
   },
   "nsis": {
     "artifactName": "GameDev-AI-Workspace-Setup-${version}.exe",
+    "differentialPackage": true,
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,

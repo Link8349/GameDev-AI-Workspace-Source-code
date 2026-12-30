@@ -50,6 +50,46 @@ export function createLazyAdapterProxy(
   return new Proxy({} as WorkspaceBridgeApi, {
     get(_target, prop) {
       if (prop === 'pickLocalDirectory' || prop === 'then') return undefined;
+      if (prop === 'subscribeAgentStream') {
+        return (listener: (event: import('../../shared/types').AgentStreamEventPayload) => void) => {
+          let active = true;
+          let innerUnsub: (() => void) | null = null;
+          void ensureAdapter()
+            .then((adapter) => {
+              if (!active || !adapter.subscribeAgentStream) return;
+              innerUnsub = adapter.subscribeAgentStream(listener);
+            })
+            .catch(() => {
+              // Adapter load errors are surfaced by the primary RPC call
+            });
+          return () => {
+            active = false;
+            if (innerUnsub) {
+              innerUnsub();
+              innerUnsub = null;
+            }
+          };
+        };
+      }
+      if (prop === 'subscribeAppUpdate') {
+        return (listener: (state: import('../../shared/types').AppUpdateState) => void) => {
+          let active = true;
+          let innerUnsub: (() => void) | null = null;
+          void ensureAdapter()
+            .then((adapter) => {
+              if (!active || !adapter.subscribeAppUpdate) return;
+              innerUnsub = adapter.subscribeAppUpdate(listener);
+            })
+            .catch(() => {});
+          return () => {
+            active = false;
+            if (innerUnsub) {
+              innerUnsub();
+              innerUnsub = null;
+            }
+          };
+        };
+      }
       if (typeof prop !== 'string') return undefined;
       return async (...args: unknown[]) => {
         const adapter = await ensureAdapter();

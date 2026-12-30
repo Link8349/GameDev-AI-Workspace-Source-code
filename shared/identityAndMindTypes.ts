@@ -292,12 +292,25 @@ export interface SharedMindRetrievedContext {
   summaryText: string;
 }
 
+export interface SharedMindCurrentUserAccess {
+  authenticated: boolean;
+  accountId: string | null;
+  email: string | null;
+  displayName: string | null;
+  role: TeamRole | null;
+  membershipStatus: 'active' | 'invited' | 'revoked' | null;
+  canPropose: boolean;
+  canVerifyCanonical: boolean;
+  canManageMembers: boolean;
+}
+
 export interface SharedMindWorkspaceSnapshot {
   projectId: string;
   teamId: string;
   canonicalSeq: number;
   lastSyncedAt: string | null;
   authStatus: OidcProviderConfigurationStatus;
+  currentUser?: SharedMindCurrentUserAccess;
   entries: SharedMindEntry[];
   recentEvents: SharedMindEventRecord[];
   cursors: SharedMindSyncCursor[];

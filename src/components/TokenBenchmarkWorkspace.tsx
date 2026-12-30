@@ -97,6 +97,7 @@ export function TokenBenchmarkWorkspace({
   const [selectedSuite, setSelectedSuite] = useState<BenchmarkSuiteId>('all');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusIsError, setStatusIsError] = useState(false);
   const [customComparison, setCustomComparison] = useState<BenchmarkComparisonReport | null>(null);
   const [compareBaseId, setCompareBaseId] = useState<string>('');
   const [compareOptId, setCompareOptId] = useState<string>('');
@@ -187,6 +188,7 @@ export function TokenBenchmarkWorkspace({
   const handleRunSuite = async (mode: 'optimized' | 'both', scenarioIds?: string[]) => {
     setBusy(true);
     setStatusMsg(null);
+    setStatusIsError(false);
     try {
       await onRunBenchmark({
         projectId: project.id,
@@ -201,6 +203,7 @@ export function TokenBenchmarkWorkspace({
           : `Completed ${selectedSuite === 'all' ? 'full benchmark suite' : selectedSuite} (${mode}).`,
       );
     } catch (err) {
+      setStatusIsError(true);
       setStatusMsg(err instanceof Error ? err.message : 'Benchmark execution failed.');
     } finally {
       setBusy(false);
@@ -213,11 +216,13 @@ export function TokenBenchmarkWorkspace({
     if (!bId || !oId) return;
     setBusy(true);
     setStatusMsg(null);
+    setStatusIsError(false);
     try {
       const report = await onCompareRuns(bId, oId);
       setCustomComparison(report);
       setStatusMsg(`Compared ${report.baselineLabel} vs ${report.optimizedLabel} (v${report.benchmarkVersion}).`);
     } catch (err) {
+      setStatusIsError(true);
       setStatusMsg(err instanceof Error ? err.message : 'Comparison failed.');
     } finally {
       setBusy(false);
@@ -227,6 +232,7 @@ export function TokenBenchmarkWorkspace({
   const handlePreviewContext = async () => {
     setBusy(true);
     setStatusMsg(null);
+    setStatusIsError(false);
     try {
       const res = await onPreviewContext({
         projectId: project.id,
@@ -238,6 +244,7 @@ export function TokenBenchmarkWorkspace({
       });
       setLabResult(res);
     } catch (err) {
+      setStatusIsError(true);
       setStatusMsg(err instanceof Error ? err.message : 'Context preview failed.');
     } finally {
       setBusy(false);
@@ -247,6 +254,7 @@ export function TokenBenchmarkWorkspace({
   const handleSaveBudget = async () => {
     setBusy(true);
     setStatusMsg(null);
+    setStatusIsError(false);
     try {
       await onUpdateBudgetPolicy({
         projectId: project.id,
@@ -260,6 +268,7 @@ export function TokenBenchmarkWorkspace({
       });
       setStatusMsg(`Updated warning-only token budget policy for ${budgetScope}:${budgetKey}.`);
     } catch (err) {
+      setStatusIsError(true);
       setStatusMsg(err instanceof Error ? err.message : 'Failed to save budget policy.');
     } finally {
       setBusy(false);
@@ -268,12 +277,30 @@ export function TokenBenchmarkWorkspace({
 
   const handleExport = async (format: 'json' | 'markdown') => {
     setBusy(true);
+    setStatusMsg(null);
+    setStatusIsError(false);
     try {
       const exported = await onExportReport(format);
       triggerFileDownload(exported.filename, exported.mimeType, exported.content);
       setStatusMsg(`Exported ${exported.filename}.`);
     } catch (err) {
+      setStatusIsError(true);
       setStatusMsg(err instanceof Error ? err.message : 'Export failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    setStatusIsError(false);
+    try {
+      await onRefresh();
+      setStatusMsg('Refreshed token efficiency workspace.');
+    } catch (err) {
+      setStatusIsError(true);
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to refresh token efficiency workspace.');
     } finally {
       setBusy(false);
     }
@@ -363,8 +390,8 @@ export function TokenBenchmarkWorkspace({
             <button
               type="button"
               disabled={busy}
-              onClick={() => void onRefresh()}
-              className="p-1.5 text-slate-400 hover:text-slate-100 border border-[#252d3d] rounded shrink-0"
+              onClick={() => void handleRefresh()}
+              className="p-1.5 text-slate-400 hover:text-slate-100 disabled:opacity-45 border border-[#252d3d] rounded shrink-0"
               title="Refresh workspace"
               aria-label="Refresh token benchmark workspace"
             >
@@ -375,9 +402,23 @@ export function TokenBenchmarkWorkspace({
       </div>
 
       {statusMsg && (
-        <div className="shrink-0 px-5 py-2 bg-[#131c2b] border-b border-[#24324a] text-xs text-sky-300 flex items-center justify-between">
+        <div
+          role={statusIsError ? 'alert' : 'status'}
+          className={`shrink-0 px-5 py-2 border-b text-xs flex items-center justify-between gap-3 ${
+            statusIsError
+              ? 'bg-red-950/60 border-red-800/70 text-red-200'
+              : 'bg-[#131c2b] border-[#24324a] text-sky-300'
+          }`}
+        >
           <span>{statusMsg}</span>
-          <button type="button" onClick={() => setStatusMsg(null)} className="text-slate-400 hover:text-slate-200">
+          <button
+            type="button"
+            onClick={() => {
+              setStatusMsg(null);
+              setStatusIsError(false);
+            }}
+            className="text-slate-400 hover:text-slate-200 shrink-0"
+          >
             Dismiss
           </button>
         </div>

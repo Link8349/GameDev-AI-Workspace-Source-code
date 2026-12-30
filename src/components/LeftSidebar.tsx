@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   ChevronDown,
   ChevronRight,
   FileCode2,
@@ -13,6 +16,7 @@ import {
   GitCommitHorizontal,
   History,
   Layers,
+  Link2,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -27,6 +31,7 @@ import {
   Brain,
   Cloud,
   Bot,
+  Check,
 } from 'lucide-react';
 import type {
   ContentSearchMatch,
@@ -75,11 +80,18 @@ interface LeftSidebarProps {
   onSearchCode: (query: string) => Promise<ContentSearchMatch[]>;
   // Git
   gitState: GitRepoState | null;
+  gitSyncBusy?: boolean;
   onInitGit: () => Promise<void>;
-  onGitCommit: (message: string) => Promise<void>;
+  onGitCommit: (message: string, files?: string[]) => Promise<boolean | void>;
   onGitCreateBranch: (name: string) => Promise<void>;
   onGitCheckoutBranch: (name: string) => Promise<void>;
   onGitRevertCommit: (hash: string) => Promise<void>;
+  onGitSetRemote?: (remoteName: string, remoteUrl: string) => Promise<void>;
+  onGitFetch?: () => Promise<void>;
+  onRequestGitPull?: () => void;
+  onRequestGitPush?: () => void;
+  onGitMarkConflictResolved?: (relativePath: string) => Promise<void>;
+  onRequestGitAbortMerge?: () => void;
   // Conversations
   conversations: Conversation[];
   activeConversationId: string | null;
@@ -110,11 +122,18 @@ export function LeftSidebar({
   onRequestRenameFile,
   onSearchCode,
   gitState,
+  gitSyncBusy = false,
   onInitGit,
   onGitCommit,
   onGitCreateBranch,
   onGitCheckoutBranch,
   onGitRevertCommit,
+  onGitSetRemote,
+  onGitFetch,
+  onRequestGitPull,
+  onRequestGitPush,
+  onGitMarkConflictResolved,
+  onRequestGitAbortMerge,
   conversations,
   activeConversationId,
   onSelectConversation,
@@ -131,13 +150,54 @@ export function LeftSidebar({
   const [codeQuery, setCodeQuery] = useState('');
   const [codeMatches, setCodeMatches] = useState<ContentSearchMatch[]>([]);
   const [searchingCode, setSearchingCode] = useState(false);
+  const [hasSearchedCode, setHasSearchedCode] = useState(false);
+  const [codeSearchError, setCodeSearchError] = useState<string | null>(null);
 
   // Git local form state
   const [commitMessage, setCommitMessage] = useState('');
   const [commitError, setCommitError] = useState<string | null>(null);
+  const [selectedCommitFiles, setSelectedCommitFiles] = useState<Set<string>>(() => new Set());
+  const [selectionCustomized, setSelectionCustomized] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [branchError, setBranchError] = useState<string | null>(null);
+  const [editingRemote, setEditingRemote] = useState(false);
+  const [remoteUrlInput, setRemoteUrlInput] = useState('');
+  const [remoteError, setRemoteError] = useState<string | null>(null);
   const [gitBusy, setGitBusy] = useState(false);
+
+  const changedFilePathsKey = useMemo(
+    () => (gitState?.changedFiles ?? []).map((f) => f.relativePath).join('\n'),
+    [gitState?.changedFiles],
+  );
+
+  useEffect(() => {
+    const paths = (gitState?.changedFiles ?? []).map((f) => f.relativePath);
+    if (!selectionCustomized) {
+      setSelectedCommitFiles(new Set(paths));
+    } else {
+      setSelectedCommitFiles((prev) => {
+        const available = new Set(paths);
+        const retained = new Set<string>();
+        for (const p of prev) {
+          if (available.has(p)) retained.add(p);
+        }
+        return retained;
+      });
+    }
+    if (paths.length === 0) {
+      setSelectionCustomized(false);
+    }
+  }, [changedFilePathsKey, selectionCustomized, gitState?.changedFiles]);
+
+  useEffect(() => {
+    setCodeQuery('');
+    setCodeMatches([]);
+    setHasSearchedCode(false);
+    setCodeSearchError(null);
+    setEditingRemote(false);
+    setRemoteError(null);
+    setSelectionCustomized(false);
+  }, [activeProject?.id]);
 
   useEffect(() => {
     if (!activeFilePath) return;
@@ -190,14 +250,23 @@ export function LeftSidebar({
 
   const handleRunCodeSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!codeQuery.trim()) {
+    const trimmed = codeQuery.trim();
+    if (!trimmed) {
       setCodeMatches([]);
+      setHasSearchedCode(false);
+      setCodeSearchError(null);
       return;
     }
     setSearchingCode(true);
+    setCodeSearchError(null);
     try {
-      const results = await onSearchCode(codeQuery.trim());
+      const results = await onSearchCode(trimmed);
       setCodeMatches(results);
+      setHasSearchedCode(true);
+    } catch (err) {
+      setCodeMatches([]);
+      setHasSearchedCode(true);
+      setCodeSearchError(err instanceof Error ? err.message : 'Code search failed.');
     } finally {
       setSearchingCode(false);
     }
@@ -210,12 +279,47 @@ export function LeftSidebar({
       setCommitError('Enter a commit message before committing.');
       return;
     }
+    const allPaths = (gitState?.changedFiles ?? []).map((f) => f.relativePath);
+    const chosen = selectionCustomized
+      ? allPaths.filter((p) => selectedCommitFiles.has(p))
+      : allPaths;
+    if (chosen.length === 0) {
+      setCommitError('Select at least one changed file to commit.');
+      return;
+    }
     setGitBusy(true);
     try {
-      await onGitCommit(commitMessage.trim());
-      setCommitMessage('');
+      const committed = await onGitCommit(
+        commitMessage.trim(),
+        chosen.length === allPaths.length ? undefined : chosen,
+      );
+      if (committed !== false) {
+        setCommitMessage('');
+        setSelectionCustomized(false);
+      }
     } catch (err) {
       setCommitError(err instanceof Error ? err.message : 'Commit failed');
+    } finally {
+      setGitBusy(false);
+    }
+  };
+
+  const handleConnectRemoteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onGitSetRemote) return;
+    setRemoteError(null);
+    const trimmed = remoteUrlInput.trim();
+    if (!trimmed) {
+      setRemoteError('Enter a remote Git repository URL.');
+      return;
+    }
+    setGitBusy(true);
+    try {
+      await onGitSetRemote('origin', trimmed);
+      setEditingRemote(false);
+      setRemoteUrlInput('');
+    } catch (err) {
+      setRemoteError(err instanceof Error ? err.message : 'Failed to connect remote.');
     } finally {
       setGitBusy(false);
     }
@@ -453,16 +557,25 @@ export function LeftSidebar({
                   <input
                     type="text"
                     value={codeQuery}
-                    onChange={(e) => setCodeQuery(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setCodeQuery(next);
+                      setHasSearchedCode(false);
+                      setCodeSearchError(null);
+                      if (!next.trim()) {
+                        setCodeMatches([]);
+                      }
+                    }}
                     placeholder="Search in C#, JSON..."
                     aria-label="Search within project source code"
                     className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-[#0e1116] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-200 placeholder:text-slate-500"
                   />
                   <button
                     type="submit"
-                    className="px-2.5 py-1.5 text-xs font-medium bg-[#1f293d] hover:bg-[#2a3854] text-slate-100 rounded shrink-0"
+                    disabled={searchingCode || !codeQuery.trim()}
+                    className="px-2.5 py-1.5 text-xs font-medium bg-[#1f293d] hover:bg-[#2a3854] disabled:opacity-45 disabled:cursor-not-allowed text-slate-100 rounded shrink-0"
                   >
-                    Find
+                    {searchingCode ? '...' : 'Find'}
                   </button>
                 </form>
               )}
@@ -477,6 +590,10 @@ export function LeftSidebar({
                 )
               ) : searchingCode ? (
                 <p className="px-3 py-4 text-xs text-slate-400">Searching source files...</p>
+              ) : codeSearchError ? (
+                <p role="alert" className="px-3 py-4 text-xs text-red-400 text-center">
+                  {codeSearchError}
+                </p>
               ) : codeMatches.length > 0 ? (
                 <div className="divide-y divide-[#1f2633]">
                   {codeMatches.map((m, idx) => (
@@ -496,7 +613,11 @@ export function LeftSidebar({
                 </div>
               ) : (
                 <p className="px-3 py-6 text-xs text-slate-500 text-center">
-                  {codeQuery ? 'No source matches found.' : 'Search symbols or text across project scripts.'}
+                  {hasSearchedCode
+                    ? 'No source matches found.'
+                    : codeQuery.trim()
+                      ? 'Press Enter or click Find to search project scripts.'
+                      : 'Search symbols or text across project scripts.'}
                 </p>
               )}
             </div>
@@ -601,10 +722,203 @@ export function LeftSidebar({
                 </div>
               ) : (
                 <>
+                  {/* Remote Sync Card */}
+                  <div className="p-2.5 bg-[#0e1116] border border-[#252d3d] rounded space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-blue-400 shrink-0" aria-hidden="true" />
+                        Remote Sync
+                      </span>
+                      {gitState.remoteSync?.remoteUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRemoteUrlInput(gitState.remoteSync?.remoteUrl ?? '');
+                            setRemoteError(null);
+                            setEditingRemote((v) => !v);
+                          }}
+                          className="text-[10px] text-slate-400 hover:text-slate-200"
+                        >
+                          {editingRemote ? 'Cancel' : 'Edit'}
+                        </button>
+                      )}
+                    </div>
+
+                    {!gitState.remoteSync?.remoteUrl || editingRemote ? (
+                      <form onSubmit={handleConnectRemoteSubmit} className="space-y-1.5">
+                        <label htmlFor="git-remote-url-input" className="block text-[10px] text-slate-400">
+                          Remote URL (origin)
+                        </label>
+                        <input
+                          id="git-remote-url-input"
+                          type="text"
+                          value={remoteUrlInput}
+                          onChange={(e) => setRemoteUrlInput(e.target.value)}
+                          placeholder="https://github.com/org/repo.git"
+                          className="w-full px-2 py-1 text-[11px] font-mono bg-[#141821] border border-[#252d3d] focus:border-blue-500 focus:outline-none rounded text-slate-200 placeholder:text-slate-500"
+                        />
+                        {remoteError && (
+                          <p role="alert" className="text-[10px] text-red-400">
+                            {remoteError}
+                          </p>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={gitBusy || gitSyncBusy || !onGitSetRemote}
+                          className="w-full py-1 px-2 text-[11px] font-medium bg-[#1f293d] hover:bg-[#2a3854] text-slate-100 disabled:opacity-40 rounded transition-colors"
+                        >
+                          {gitBusy ? 'Saving...' : 'Connect Remote'}
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <p className="font-mono text-[10px] text-slate-400 truncate" title={gitState.remoteSync.remoteUrl}>
+                          {gitState.remoteSync.remoteName} · {gitState.remoteSync.remoteUrl}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                          <span className="text-slate-300">
+                            <span className="text-blue-400">{gitState.remoteSync.ahead}</span> ahead
+                            <span aria-hidden="true" className="text-slate-600 mx-1">·</span>
+                            <span className={gitState.remoteSync.behind > 0 ? 'text-amber-400 font-semibold' : 'text-slate-300'}>
+                              {gitState.remoteSync.behind}
+                            </span>{' '}
+                            behind
+                          </span>
+                          {gitState.remoteSync.lastFetchedAt && (
+                            <span className="text-[10px] text-slate-500">
+                              {new Date(gitState.remoteSync.lastFetchedAt).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-400 leading-snug">
+                          {gitState.remoteSync.statusMessage}
+                        </p>
+                        <div className="grid grid-cols-3 gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={gitSyncBusy || gitBusy || !onGitFetch}
+                            onClick={() => void onGitFetch?.()}
+                            title="Read-only fetch to check remote commits"
+                            className="inline-flex items-center justify-center gap-1 py-1 px-1.5 text-[11px] font-medium bg-[#141821] hover:bg-[#1f293d] border border-[#252d3d] text-slate-200 disabled:opacity-40 rounded transition-colors whitespace-nowrap"
+                          >
+                            <RefreshCw className={`w-3 h-3 shrink-0 ${gitSyncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                            Fetch
+                          </button>
+                          <button
+                            type="button"
+                            disabled={gitSyncBusy || gitBusy || !onRequestGitPull || gitState.hasMergeConflicts}
+                            onClick={() => onRequestGitPull?.()}
+                            title={
+                              gitState.hasMergeConflicts
+                                ? 'Resolve active merge conflicts first'
+                                : 'Review and approve safe pull with pre-pull checkpoint'
+                            }
+                            className={`inline-flex items-center justify-center gap-1 py-1 px-1.5 text-[11px] font-medium border disabled:opacity-40 rounded transition-colors whitespace-nowrap ${
+                              gitState.remoteSync.behind > 0
+                                ? 'bg-amber-950/40 hover:bg-amber-900/50 border-amber-700/70 text-amber-200'
+                                : 'bg-[#141821] hover:bg-[#1f293d] border-[#252d3d] text-slate-200'
+                            }`}
+                          >
+                            <ArrowDownToLine className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            Pull
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              gitSyncBusy ||
+                              gitBusy ||
+                              !onRequestGitPush ||
+                              gitState.hasMergeConflicts ||
+                              Boolean(gitState.mergeInProgress) ||
+                              gitState.remoteSync.behind > 0
+                            }
+                            onClick={() => onRequestGitPush?.()}
+                            title={
+                              gitState.remoteSync.behind > 0
+                                ? 'Branch is behind remote — pull remote changes before pushing'
+                                : gitState.hasMergeConflicts
+                                  ? 'Resolve merge conflicts before pushing'
+                                  : 'Review and approve push (no force-push)'
+                            }
+                            className={`inline-flex items-center justify-center gap-1 py-1 px-1.5 text-[11px] font-medium border disabled:opacity-40 rounded transition-colors whitespace-nowrap ${
+                              gitState.remoteSync.ahead > 0 && gitState.remoteSync.behind === 0
+                                ? 'bg-blue-600 hover:bg-blue-500 border-blue-500 text-white'
+                                : 'bg-[#141821] hover:bg-[#1f293d] border-[#252d3d] text-slate-200'
+                            }`}
+                          >
+                            <ArrowUpFromLine className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            Push
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Merge Conflicts Banner */}
+                  {(gitState.hasMergeConflicts || gitState.mergeInProgress) && (
+                    <div role="alert" className="p-2.5 bg-red-950/35 border border-red-800/70 rounded space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-red-200 flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" aria-hidden="true" />
+                          {gitState.hasMergeConflicts
+                            ? `Merge Conflicts (${gitState.conflictFiles.length})`
+                            : 'Merge Ready to Commit'}
+                        </span>
+                        {onRequestGitAbortMerge && (
+                          <button
+                            type="button"
+                            disabled={gitSyncBusy || gitBusy}
+                            onClick={onRequestGitAbortMerge}
+                            className="text-[10px] font-medium text-red-300 hover:text-white underline shrink-0"
+                          >
+                            Abort Merge
+                          </button>
+                        )}
+                      </div>
+                      {gitState.conflictFiles.length > 0 ? (
+                        <div className="space-y-1">
+                          {gitState.conflictFiles.map((cf) => (
+                            <div
+                              key={cf}
+                              className="flex items-center justify-between gap-1.5 px-2 py-1 bg-[#0e1116] border border-red-900/60 rounded text-[11px]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onOpenFile(cf)}
+                                title={`Open conflicted file ${cf}`}
+                                className="font-mono text-red-200 hover:text-white truncate text-left flex-1"
+                              >
+                                {cf.split('/').pop()}
+                              </button>
+                              {onGitMarkConflictResolved && (
+                                <button
+                                  type="button"
+                                  disabled={gitSyncBusy || gitBusy}
+                                  onClick={() => void onGitMarkConflictResolved(cf)}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 border border-emerald-800/70 hover:bg-emerald-950/50 rounded shrink-0"
+                                >
+                                  <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                                  Resolved
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[10px] text-emerald-200">
+                          All conflict markers resolved. Enter a commit message below to complete the merge.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Commit Box */}
-                  <form onSubmit={handleCommitSubmit} className="space-y-2">
+                  <form onSubmit={handleCommitSubmit} className="space-y-2 pt-2 border-t border-[#252d3d]">
                     <label htmlFor="git-commit-msg" className="block text-[11px] font-medium text-slate-300">
-                      Commit Working Changes ({gitState.changedFiles.length})
+                      Commit Working Changes ({selectionCustomized ? selectedCommitFiles.size : gitState.changedFiles.length}/{gitState.changedFiles.length})
                     </label>
                     <input
                       id="git-commit-msg"
@@ -625,19 +939,28 @@ export function LeftSidebar({
                       </p>
                     )}
                     {(() => {
-                      const canCommit = canSubmitGitCommit({
-                        message: commitMessage,
-                        changedFilesCount: gitState.changedFiles.length,
-                        isRepository: gitState.isRepository,
-                        busy: gitBusy,
-                      });
-                      const disabledReason = gitBusy
-                        ? 'Commit in progress...'
-                        : gitState.changedFiles.length === 0
-                          ? 'Working tree is clean — no changes to commit'
-                          : commitMessage.trim().length === 0
-                            ? 'Enter a commit message before committing'
-                            : undefined;
+                      const selectedCount = selectionCustomized
+                        ? selectedCommitFiles.size
+                        : gitState.changedFiles.length;
+                      const canCommit =
+                        !gitState.hasMergeConflicts &&
+                        canSubmitGitCommit({
+                          message: commitMessage,
+                          changedFilesCount: selectedCount,
+                          isRepository: gitState.isRepository,
+                          busy: gitBusy || gitSyncBusy,
+                        });
+                      const disabledReason = gitState.hasMergeConflicts
+                        ? 'Resolve merge conflicts before committing'
+                        : gitBusy || gitSyncBusy
+                          ? 'Git operation in progress...'
+                          : gitState.changedFiles.length === 0
+                            ? 'Working tree is clean — no changes to commit'
+                            : selectedCount === 0
+                              ? 'Select at least one changed file to commit'
+                              : commitMessage.trim().length === 0
+                                ? 'Enter a commit message before committing'
+                                : undefined;
                       return (
                         <button
                           type="submit"
@@ -645,7 +968,7 @@ export function LeftSidebar({
                           title={disabledReason}
                           className="w-full py-1.5 px-3 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed rounded transition-colors"
                         >
-                          {gitBusy ? 'Committing...' : 'Commit Changes'}
+                          {gitBusy ? 'Preparing Approval...' : 'Review & Commit'}
                         </button>
                       );
                     })()}
@@ -663,35 +986,59 @@ export function LeftSidebar({
                       <div className="space-y-1">
                         {gitState.changedFiles.map((cf) => {
                           const isDeleted = cf.status === 'D';
+                          const isChecked = !selectionCustomized || selectedCommitFiles.has(cf.relativePath);
                           return (
-                            <button
+                            <div
                               key={cf.relativePath}
-                              type="button"
-                              disabled={isDeleted}
-                              onClick={() => !isDeleted && onOpenFile(cf.relativePath)}
-                              title={isDeleted ? `${cf.relativePath} (deleted)` : cf.relativePath}
-                              className={`w-full flex items-center gap-2 py-1 px-1.5 text-left rounded text-xs ${
-                                isDeleted ? 'opacity-65 cursor-default' : 'hover:bg-[#191f2b]'
+                              className={`w-full flex items-center gap-1.5 py-1 px-1.5 rounded text-xs ${
+                                isDeleted ? 'opacity-65' : 'hover:bg-[#191f2b]'
                               }`}
                             >
-                              <span
-                                className={`font-mono text-[11px] shrink-0 ${
-                                  cf.status === 'M' || cf.status === 'R'
-                                    ? 'text-amber-400'
-                                    : cf.status === 'D'
-                                      ? 'text-red-400'
-                                      : 'text-emerald-400'
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                aria-label={`Include ${cf.relativePath} in commit`}
+                                onChange={(e) => {
+                                  const next = new Set(
+                                    selectionCustomized
+                                      ? selectedCommitFiles
+                                      : gitState.changedFiles.map((item) => item.relativePath),
+                                  );
+                                  if (e.target.checked) next.add(cf.relativePath);
+                                  else next.delete(cf.relativePath);
+                                  setSelectionCustomized(true);
+                                  setSelectedCommitFiles(next);
+                                }}
+                                className="w-3 h-3 rounded border-[#252d3d] bg-[#0e1116] text-blue-500 focus:ring-blue-500 shrink-0"
+                              />
+                              <button
+                                type="button"
+                                disabled={isDeleted}
+                                onClick={() => !isDeleted && onOpenFile(cf.relativePath)}
+                                title={isDeleted ? `${cf.relativePath} (deleted)` : cf.relativePath}
+                                className={`flex-1 min-w-0 flex items-center gap-2 text-left ${
+                                  isDeleted ? 'cursor-default' : ''
                                 }`}
                               >
-                                {cf.status}
-                              </span>
-                              <span className={`truncate flex-1 ${isDeleted ? 'line-through text-slate-400' : 'text-slate-200'}`}>
-                                {cf.relativePath.split('/').pop()}
-                              </span>
-                              <span className="text-[10px] text-slate-400 shrink-0">
-                                {cf.origin === 'agent' ? 'Agent' : 'User'}
-                              </span>
-                            </button>
+                                <span
+                                  className={`font-mono text-[11px] shrink-0 ${
+                                    cf.status === 'M' || cf.status === 'R'
+                                      ? 'text-amber-400'
+                                      : cf.status === 'D' || cf.status === 'U'
+                                        ? 'text-red-400'
+                                        : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {cf.status}
+                                </span>
+                                <span className={`truncate flex-1 ${isDeleted ? 'line-through text-slate-400' : 'text-slate-200'}`}>
+                                  {cf.relativePath.split('/').pop()}
+                                </span>
+                                <span className="text-[10px] text-slate-400 shrink-0">
+                                  {cf.origin === 'agent' ? 'Agent' : 'User'}
+                                </span>
+                              </button>
+                            </div>
                           );
                         })}
                       </div>

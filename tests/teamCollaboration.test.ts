@@ -79,12 +79,16 @@ test('Migration 002 upgrades an existing v1.0.0 SQLite DB without losing any exi
     assert.equal(v11Db.listMessages('conv_v1')[0]?.content, 'Analyze CharacterMotor.cs');
     assert.equal(v11Db.getSetting('active_gemini_model'), 'gemini-2.5-pro');
 
-    // Verify new Migration 002 team tables work on the upgraded database
+    // Verify new Migration 002 team tables work on the upgraded database with clean project-scoped seeding
     const teamService = new TeamCollaborationService(v11Db);
     const snap = teamService.getOrInitWorkspace('proj_v1_user');
     assert.equal(snap.team.projectId, 'proj_v1_user');
-    assert.ok(snap.members.length >= 3);
-    assert.ok(snap.knowledge.length >= 1);
+    assert.equal(snap.team.name, 'ChronoStride Legacy Team');
+    assert.equal(snap.team.hostedRepoUrl, '');
+    assert.equal(snap.team.defaultBranch, 'main');
+    assert.equal(snap.members.length, 1);
+    assert.equal(snap.members[0].role, 'owner');
+    assert.equal(snap.knowledge.length, 0);
   } catch (err) {
     testError = err;
     throw err;
@@ -268,10 +272,35 @@ test('TeamCollaborationService enforces RBAC roles, claims, knowledge pinning, h
   try {
     db = new WorkspaceDatabase(':memory:', MIGRATIONS_DIR);
     const svc = new TeamCollaborationService(db);
-    const initial = svc.getOrInitWorkspace('proj_test_team');
+    const initial = svc.getOrInitWorkspace('proj_test_team', {
+      projectName: 'Test Studio Project',
+      engineType: 'unity',
+      defaultBranch: 'main',
+    });
     const owner = initial.members.find((m) => m.role === 'owner')!;
-    const dev = initial.members.find((m) => m.role === 'developer')!;
-    assert.ok(owner && dev);
+    assert.ok(owner);
+    assert.equal(initial.team.hostedRepoUrl, '');
+    assert.equal(initial.members.length, 1);
+
+    // Owner invites a developer and claims CharacterMotor.cs for conflict testing
+    const withDev = svc.addMember({
+      teamId: initial.team.id,
+      actorMemberId: owner.id,
+      displayName: 'Devon Brooks',
+      email: 'devon@teststudio.local',
+      role: 'developer',
+      specialty: 'Gameplay',
+      agentName: 'Devon-CLI',
+      agentModel: 'gemini-3.8-flash',
+    });
+    const dev = withDev.members.find((m) => m.role === 'developer')!;
+    assert.ok(dev);
+    svc.setFileClaim({
+      teamId: initial.team.id,
+      memberId: owner.id,
+      relativePath: 'Assets/Scripts/Movement/CharacterMotor.cs',
+      action: 'claim',
+    });
 
     // Developer cannot add a member or change hosting config
     assert.throws(() => {
@@ -316,7 +345,7 @@ test('TeamCollaborationService enforces RBAC roles, claims, knowledge pinning, h
     const jordan = afterAdd.members.find((m) => m.email === 'jordan@chronostride.studio')!;
     assert.ok(jordan);
 
-    // Jordan claims CharacterMotor.cs (already claimed by Alex) -> triggers overlap warning
+    // Jordan claims CharacterMotor.cs (already claimed by owner) -> triggers overlap warning
     const afterOverlap = svc.setFileClaim({
       teamId: initial.team.id,
       memberId: jordan.id,

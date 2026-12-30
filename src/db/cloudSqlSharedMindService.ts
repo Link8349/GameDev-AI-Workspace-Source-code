@@ -781,11 +781,35 @@ export class CloudSqlSharedMindService {
       const teamId = `team_${projectId}`;
 
       // If signed in, synchronize user account and ensure active membership + Personal Agent
+      let currentUser: SharedMindWorkspaceSnapshot['currentUser'] = {
+        authenticated: false,
+        accountId: null,
+        email: null,
+        displayName: null,
+        role: null,
+        membershipStatus: null,
+        canPropose: false,
+        canVerifyCanonical: false,
+        canManageMembers: false,
+      };
       if (actor.firebaseUser) {
-        await this.database.transaction(async (tx) => {
+        const resolved = await this.database.transaction(async (tx) => {
           const account = await this.syncFirebaseUserAccount(actor.firebaseUser!, tx);
-          await this.ensureOrResolveMembership(tx, projectId, teamId, account);
+          const { membership } = await this.ensureOrResolveMembership(tx, projectId, teamId, account);
+          return { account, membership };
         });
+        const isActive = resolved.membership.status === 'active';
+        currentUser = {
+          authenticated: true,
+          accountId: resolved.account.id,
+          email: resolved.account.email,
+          displayName: resolved.account.displayName,
+          role: resolved.membership.role,
+          membershipStatus: resolved.membership.status,
+          canPropose: isActive,
+          canVerifyCanonical: isActive && CANONICAL_WRITER_ROLES.has(resolved.membership.role),
+          canManageMembers: isActive && ADMIN_ROLES.has(resolved.membership.role),
+        };
       }
 
       const [
@@ -875,6 +899,7 @@ export class CloudSqlSharedMindService {
         canonicalSeq,
         lastSyncedAt: recentEvents[0]?.createdAt ?? null,
         authStatus: this.getAuthConfigurationStatus(),
+        currentUser,
         entries,
         recentEvents,
         cursors,

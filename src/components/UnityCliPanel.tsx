@@ -812,6 +812,42 @@ export function UnityCliPanel({
             </label>
           </div>
 
+          {selectedProfileInfo?.moduleInstalled === false && (
+            <div
+              role="alert"
+              className="px-3 py-2 bg-amber-950/40 border border-amber-800/70 rounded text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span>
+                  Build support module for <strong className="text-amber-100">{selectedProfileInfo.name}</strong>
+                  {selectedProfileInfo.requiredModuleId ? (
+                    <>
+                      {' '}
+                      (<code className="font-mono">{selectedProfileInfo.requiredModuleId}</code>)
+                    </>
+                  ) : null}{' '}
+                  is not installed for the active Unity Editor.
+                </span>
+              </span>
+              {selectedProfileInfo.requiredModuleId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInstallModulesText(selectedProfileInfo.requiredModuleId ?? '');
+                    if (inspection?.requiredUnityVersion) {
+                      setInstallVersion(inspection.requiredUnityVersion);
+                    }
+                    setShowInstallForm(true);
+                  }}
+                  className="px-2 py-0.5 text-[11px] font-medium bg-amber-900/50 hover:bg-amber-800/60 border border-amber-700/70 text-amber-100 rounded shrink-0"
+                >
+                  Prepare Module Install
+                </button>
+              )}
+            </div>
+          )}
+
           <label className="block space-y-1 text-[11px] text-slate-400">
             <span>Relative Output Path (inside project)</span>
             <input

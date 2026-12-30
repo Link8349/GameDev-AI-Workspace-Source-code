@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -15,10 +16,12 @@ import {
   Monitor,
   MoreHorizontal,
   Palette,
+  RefreshCw,
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import type { Project, RuntimeEnvironment } from '../../shared/types';
+import type { AppUpdateState, Project, RuntimeEnvironment } from '../../shared/types';
+import { getTopBarUpdateBadge } from '../utils/appUpdateSafety';
 
 export type CenterMode =
   | 'editor'
@@ -43,6 +46,8 @@ interface TopBarProps {
   onDownloadWindowsPackage: () => void;
   onOpenRegisterProject: () => void;
   onOpenRuntimeGuide: () => void;
+  updateState?: AppUpdateState | null;
+  onOpenUpdateModal?: () => void;
 }
 
 interface NavItemConfig {
@@ -66,6 +71,8 @@ export function TopBar({
   onDownloadWindowsPackage,
   onOpenRegisterProject,
   onOpenRuntimeGuide,
+  updateState = null,
+  onOpenUpdateModal,
 }: TopBarProps) {
   const navRef = useRef<HTMLElement | null>(null);
   const viewsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -140,7 +147,7 @@ export function TopBar({
       window.removeEventListener('resize', updateOverflowState);
       observer?.disconnect();
     };
-  }, [updateOverflowState, pendingApprovalCount, activeExecutionCount, teamConflictCount, runtime]);
+  }, [updateOverflowState, pendingApprovalCount, activeExecutionCount, teamConflictCount, runtime, updateState?.status]);
 
   useEffect(() => {
     if (!viewsMenuOpen) return;
@@ -338,6 +345,46 @@ export function TopBar({
             </span>
           </button>
         )}
+
+        {onOpenUpdateModal && (() => {
+          const badge = getTopBarUpdateBadge(updateState);
+          const toneClass =
+            badge.tone === 'ready'
+              ? 'text-emerald-200 bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-700/80'
+              : badge.tone === 'attention'
+                ? 'text-blue-200 bg-blue-950/60 hover:bg-blue-900/70 border-blue-700/80'
+                : badge.tone === 'info'
+                  ? 'text-sky-200 bg-sky-950/50 hover:bg-sky-900/60 border-sky-800/70'
+                  : badge.tone === 'error'
+                    ? 'text-amber-200 bg-amber-950/50 hover:bg-amber-900/60 border-amber-800/70'
+                    : 'text-slate-300 hover:text-white border-[#252d3d] hover:border-slate-600';
+          return (
+            <button
+              type="button"
+              onClick={onOpenUpdateModal}
+              data-testid="topbar-update-button"
+              title={badge.tooltip}
+              aria-label={`Desktop Updates: ${badge.label}`}
+              className={`relative inline-flex items-center gap-1 px-2 py-1.5 text-xs border rounded transition-colors whitespace-nowrap shrink-0 ${toneClass}`}
+            >
+              {badge.spinning ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span className="hidden 2xl:inline tabular-nums">{badge.label}</span>
+              <span className="2xl:hidden tabular-nums">{badge.compactLabel}</span>
+              {badge.highlightDot && (
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    badge.tone === 'ready' ? 'bg-emerald-400' : 'bg-blue-400'
+                  }`}
+                />
+              )}
+            </button>
+          );
+        })()}
 
         <button
           type="button"

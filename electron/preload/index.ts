@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { WorkspaceBridgeApi } from '../../shared/types';
+import type { AgentStreamEventPayload, AppUpdateState, WorkspaceBridgeApi } from '../../shared/types';
 
 /**
  * Secure preload bridge: exposes only explicitly allowlisted IPC methods.
@@ -7,6 +7,20 @@ import type { WorkspaceBridgeApi } from '../../shared/types';
  */
 const api: WorkspaceBridgeApi = {
   getRuntimeInfo: () => ipcRenderer.invoke('workspace:runtime-info'),
+  getAppUpdateState: () => ipcRenderer.invoke('update:get-state'),
+  checkForAppUpdates: (options) => ipcRenderer.invoke('update:check', options ?? { manual: true }),
+  downloadAppUpdate: (input) => ipcRenderer.invoke('update:download', input),
+  installAppUpdate: (input) => ipcRenderer.invoke('update:install', input),
+  openAppUpdateReleasePage: (url) => ipcRenderer.invoke('update:open-release-page', { url }),
+  subscribeAppUpdate: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, state: AppUpdateState) => {
+      listener(state);
+    };
+    ipcRenderer.on('workspace:update-state', wrapped);
+    return () => {
+      ipcRenderer.removeListener('workspace:update-state', wrapped);
+    };
+  },
   listProjects: () => ipcRenderer.invoke('projects:list'),
   registerProject: (input) => ipcRenderer.invoke('projects:register', input),
   removeProject: (projectId) => ipcRenderer.invoke('projects:remove', { projectId }),
@@ -31,6 +45,15 @@ const api: WorkspaceBridgeApi = {
   getMessages: (conversationId) => ipcRenderer.invoke('conversations:messages', conversationId),
   sendMessage: (input) => ipcRenderer.invoke('agent:send', input),
   cancelActiveTask: (projectId) => ipcRenderer.invoke('agent:cancel', { projectId }),
+  subscribeAgentStream: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: AgentStreamEventPayload) => {
+      listener(payload);
+    };
+    ipcRenderer.on('workspace:agent-stream', wrapped);
+    return () => {
+      ipcRenderer.removeListener('workspace:agent-stream', wrapped);
+    };
+  },
 
   listApprovalBatches: (projectId) => ipcRenderer.invoke('approvals:list', { projectId }),
   decideApprovalOperation: (operationId, decision) =>
@@ -47,6 +70,23 @@ const api: WorkspaceBridgeApi = {
     ipcRenderer.invoke('git:checkout-branch', { projectId, branchName }),
   gitRevertCommit: (projectId, commitHash) =>
     ipcRenderer.invoke('git:revert-commit', { projectId, commitHash }),
+  gitSetRemote: (projectId, remoteName, remoteUrl) =>
+    ipcRenderer.invoke('git:set-remote', { projectId, remoteName, remoteUrl }),
+  gitFetch: (projectId, remoteName) =>
+    ipcRenderer.invoke('git:fetch', { projectId, remoteName }),
+  gitPull: (projectId, options) =>
+    ipcRenderer.invoke('git:pull', { projectId, remoteName: options?.remoteName, approved: options?.approved }),
+  gitPush: (projectId, options) =>
+    ipcRenderer.invoke('git:push', {
+      projectId,
+      remoteName: options?.remoteName,
+      setUpstream: options?.setUpstream,
+      approved: options?.approved,
+    }),
+  gitMarkConflictResolved: (projectId, relativePath) =>
+    ipcRenderer.invoke('git:mark-conflict-resolved', { projectId, relativePath }),
+  gitAbortMerge: (projectId, approved) =>
+    ipcRenderer.invoke('git:abort-merge', { projectId, approved }),
 
   listActivityLogs: (projectId) => ipcRenderer.invoke('history:logs', { projectId }),
   listSnapshots: (projectId) => ipcRenderer.invoke('history:snapshots', { projectId }),

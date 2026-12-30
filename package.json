@@ -4,6 +4,10 @@
   "version": "1.2.0",
   "description": "Local-first Windows desktop IDE connecting Gemini CLI to Unity and Unreal Engine projects with Multi-Agent Team Collaboration and Deterministic Agent Execution.",
   "author": "GameDev AI Workspace",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Link8349/GameDev-AI-Workspace-Source-code.git"
+  },
   "type": "module",
   "main": "dist-electron/main/index.cjs",
   "scripts": {
@@ -13,8 +17,10 @@
     "build:zip": "node scripts/build-windows-zip.mjs",
     "build:electron": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron.mjs",
     "gen:dev-context": "node scripts/generate-dev-context.mjs",
-    "package:win": "npm run build && npm run build:electron && electron-builder --config electron/electron-builder.json --win --x64",
-    "package:win:portable": "npm run build && npm run build:electron && electron-builder --config electron/electron-builder.json --win portable --x64",
+    "package:win": "npm run build && npm run build:electron && electron-builder --config electron/electron-builder.json --win --x64 --publish never",
+    "package:win:portable": "npm run build && npm run build:electron && electron-builder --config electron/electron-builder.json --win portable --x64 --publish never",
+    "verify:release-tag": "node scripts/verify-release-tag.mjs",
+    "verify:release-artifacts": "node scripts/verify-release-artifacts.mjs",
     "test": "tsx --test tests/*.test.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-electron release server.js",
@@ -31,6 +37,7 @@
     "dotenv": "^17.2.3",
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",
+    "electron-updater": "^6.8.11",
     "express": "^4.21.2",
     "firebase": "^13.5.1",
     "firebase-admin": "^14.7.0",

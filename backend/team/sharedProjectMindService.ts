@@ -1466,8 +1466,9 @@ export class SharedProjectMindService {
     projectId: string,
     actor?: SharedMindActorContext,
   ): SharedMindWorkspaceSnapshot {
+    let resolvedActor: ReturnType<SharedProjectMindService['resolveActor']> | null = null;
     if (actor) {
-      this.resolveActor(projectId, actor, 'read');
+      resolvedActor = this.resolveActor(projectId, actor, 'read');
     } else if (this.identityService.listProjectMemberships(projectId).length > 0) {
       throw new SharedMindSecurityError(
         'AUTHENTICATION_REQUIRED',
@@ -1520,12 +1521,38 @@ export class SharedProjectMindService {
       }
     }
 
+    const authStatus = this.identityService.getAuthConfigurationStatus();
+    const currentUser: SharedMindWorkspaceSnapshot['currentUser'] = resolvedActor?.accountId
+      ? {
+          authenticated: true,
+          accountId: resolvedActor.accountId,
+          email: null,
+          displayName: resolvedActor.displayName,
+          role: resolvedActor.role,
+          membershipStatus: 'active',
+          canPropose: true,
+          canVerifyCanonical: CANONICAL_WRITER_ROLES.has(resolvedActor.role),
+          canManageMembers: resolvedActor.role === 'owner' || resolvedActor.role === 'lead',
+        }
+      : {
+          authenticated: false,
+          accountId: null,
+          email: null,
+          displayName: null,
+          role: authStatus.configured ? null : (resolvedActor?.role ?? null),
+          membershipStatus: null,
+          canPropose: !authStatus.configured,
+          canVerifyCanonical: !authStatus.configured && Boolean(resolvedActor && CANONICAL_WRITER_ROLES.has(resolvedActor.role)),
+          canManageMembers: !authStatus.configured && Boolean(resolvedActor && (resolvedActor.role === 'owner' || resolvedActor.role === 'lead')),
+        };
+
     return {
       projectId,
       teamId,
       canonicalSeq,
       lastSyncedAt: recentEvents[0]?.createdAt ?? null,
-      authStatus: this.identityService.getAuthConfigurationStatus(),
+      authStatus,
+      currentUser,
       entries,
       recentEvents,
       cursors,

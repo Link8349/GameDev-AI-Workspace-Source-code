@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import type { IpcMain, BrowserWindow, Dialog, Shell } from 'electron';
 import {
   AddTeamMemberSchema,
+  AppUpdateCheckSchema,
+  AppUpdateDownloadSchema,
+  AppUpdateInstallSchema,
+  AppUpdateOpenReleasePageSchema,
   ApproveArtBibleVersionSchema,
   ApproveAssetContractSchema,
   ApproveAnimationJobSchema,
@@ -25,10 +29,16 @@ import {
   EditCharacter3DClipRevisionSchema,
   EditSkeletalClipRevisionSchema,
   ExecuteExecutionTaskSchema,
+  GitAbortMergeSchema,
   GitCheckoutBranchSchema,
   GitCommitSchema,
   GitCreateBranchSchema,
+  GitFetchSchema,
+  GitMarkConflictResolvedSchema,
+  GitPullSchema,
+  GitPushSchema,
   GitRevertSchema,
+  GitSetRemoteSchema,
   KnowledgeActionSchema,
   PlanUnityImportSchema,
   ProjectIdSchema,
@@ -89,7 +99,9 @@ import {
   UpsertCharacterProfileSchema,
 } from '../../shared/ipcSchemas';
 import { assertTrustedIpcSender } from './ipcSecurity';
-import type { ApprovalBatch, ChatMessage, Conversation } from '../../shared/types';
+import type { DesktopUpdateService } from './updateService';
+import type { AppUpdateState, ApprovalBatch, ChatMessage, Conversation } from '../../shared/types';
+import { GITHUB_UPDATE_REPO, isAllowedUpdateReleaseUrl } from '../../shared/updateConfig';
 import { TrustedIdentityService } from '../../backend/auth/identityService';
 import { buildEngineeredContext, updateConversationSummaryIncrementally } from '../../backend/tokens/contextEngineering';
 import { evaluateModelGateAndRoute } from '../../backend/tokens/orchestrationOptimizer';
@@ -127,6 +139,7 @@ export interface MainServices {
   tokenEfficiencyService: TokenEfficiencyService;
   unityEnvironmentService?: UnityEnvironmentService;
   unityBuildTestService?: UnityBuildTestService;
+  updateService?: DesktopUpdateService;
   appVersion: string;
   getWindow: () => BrowserWindow | null;
   dialog: Dialog;
@@ -151,6 +164,7 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     artDirectionService,
     animationStudioService,
     tokenEfficiencyService,
+    updateService,
     appVersion,
     getWindow,
     dialog,
@@ -164,11 +178,79 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     }
   });
 
+  if (updateService) {
+    updateService.onStateChange((state) => {
+      const win = getWindow();
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('workspace:update-state', state);
+      }
+    });
+  }
+
+  const fallbackUpdateState = (): AppUpdateState => ({
+    status: 'unsupported',
+    distribution: 'dev_unpacked',
+    autoUpdateSupported: false,
+    currentVersion: appVersion,
+    availableVersion: null,
+    releaseName: null,
+    releaseDate: null,
+    releaseNotes: null,
+    releaseUrl: GITHUB_UPDATE_REPO.releasesUrl,
+    codeSigningStatus: 'unsigned_qa',
+    downloadProgress: null,
+    backupPathBeforeInstall: null,
+    lastCheckedAt: null,
+    statusMessage: 'Automatic updates are disabled in this runtime.',
+    errorMessage: null,
+  });
+
   ipcMain.handle('workspace:runtime-info', async () => ({
     runtime: 'electron-desktop' as const,
     platform: process.platform,
     appVersion,
   }));
+
+  // --- Desktop Auto-Updater IPC Handlers ---
+  ipcMain.handle('update:get-state', async (ev) => {
+    assertTrustedIpcSender(ev, getWindow);
+    return updateService ? updateService.getState() : fallbackUpdateState();
+  });
+
+  ipcMain.handle('update:check', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const { manual } = AppUpdateCheckSchema.parse(rawInput ?? {});
+    return updateService ? updateService.checkForUpdates(manual) : fallbackUpdateState();
+  });
+
+  ipcMain.handle('update:download', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = AppUpdateDownloadSchema.parse(rawInput);
+    if (!updateService) {
+      throw new Error('Desktop updater is not initialized in this runtime.');
+    }
+    return updateService.downloadUpdate(input);
+  });
+
+  ipcMain.handle('update:install', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = AppUpdateInstallSchema.parse(rawInput);
+    if (!updateService) {
+      throw new Error('Desktop updater is not initialized in this runtime.');
+    }
+    return updateService.installUpdate(input);
+  });
+
+  ipcMain.handle('update:open-release-page', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const { url } = AppUpdateOpenReleasePageSchema.parse(rawInput ?? {});
+    if (updateService) {
+      return updateService.openReleasePage(url);
+    }
+    const safeUrl = url && isAllowedUpdateReleaseUrl(url) ? url : GITHUB_UPDATE_REPO.releasesUrl;
+    await shell.openExternal(safeUrl);
+    return { opened: true, url: safeUrl };
+  });
 
   // --- Projects ---
   ipcMain.handle('projects:list', async () => projectService.listProjects());
@@ -676,6 +758,112 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
       result: 'success',
     });
     return gitService.getRepoState(project.rootPath);
+  });
+
+  ipcMain.handle('git:set-remote', async (_ev, rawInput) => {
+    const { projectId, remoteName, remoteUrl } = GitSetRemoteSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    await gitService.setRemoteUrl(project.rootPath, remoteName, remoteUrl);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Configured Git remote "${remoteName}"`,
+      result: 'success',
+    });
+    const repoState = await gitService.getRepoState(project.rootPath);
+    return {
+      operation: 'set_remote' as const,
+      status: 'success' as const,
+      message: `Connected remote "${remoteName}".`,
+      repoState,
+    };
+  });
+
+  ipcMain.handle('git:fetch', async (_ev, rawInput) => {
+    const { projectId, remoteName } = GitFetchSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    return gitService.fetchRemote(project.rootPath, remoteName);
+  });
+
+  ipcMain.handle('git:pull', async (_ev, rawInput) => {
+    const { projectId, remoteName } = GitPullSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const { result, checkpoint } = await gitService.pullRemoteSafe(project.rootPath, projectId, remoteName);
+    if (checkpoint) {
+      db.insertGitCheckpoint(checkpoint);
+    }
+    await projectService.refreshProject(projectId);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Approved Git pull (${remoteName}): ${result.message}`,
+      result: result.status === 'success' || result.status === 'up_to_date' ? 'success' : 'error',
+    });
+    teamService.recordExternalWorkspaceEvent({
+      projectId,
+      memberName: 'Local Operator',
+      agentName: null,
+      eventType: 'git_pull',
+      summary: result.message,
+      severity: result.status === 'conflict' ? 'warning' : result.status === 'error' ? 'error' : 'success',
+    });
+    return result;
+  });
+
+  ipcMain.handle('git:push', async (_ev, rawInput) => {
+    const { projectId, remoteName, setUpstream } = GitPushSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const result = await gitService.pushRemoteSafe(project.rootPath, remoteName, setUpstream);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Approved Git push (${remoteName}): ${result.message}`,
+      result: result.status === 'success' || result.status === 'up_to_date' ? 'success' : 'error',
+    });
+    if (result.status === 'success') {
+      teamService.recordExternalWorkspaceEvent({
+        projectId,
+        memberName: 'Local Operator',
+        agentName: null,
+        eventType: 'git_push',
+        summary: result.message,
+        severity: 'success',
+      });
+    }
+    return result;
+  });
+
+  ipcMain.handle('git:mark-conflict-resolved', async (_ev, rawInput) => {
+    const { projectId, relativePath } = GitMarkConflictResolvedSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const result = await gitService.markConflictResolved(project.rootPath, relativePath);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: result.message,
+      targetPath: relativePath,
+      result: result.status === 'success' ? 'success' : 'error',
+    });
+    return result;
+  });
+
+  ipcMain.handle('git:abort-merge', async (_ev, rawInput) => {
+    const { projectId } = GitAbortMergeSchema.parse(rawInput);
+    const project = projectService.getProject(projectId);
+    const result = await gitService.abortMergeSafe(project.rootPath);
+    await projectService.refreshProject(projectId);
+    recoveryService.logActivity({
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Approved Git merge abort: ${result.message}`,
+      result: result.status === 'success' ? 'success' : 'error',
+    });
+    return result;
   });
 
   // --- History & Recovery ---

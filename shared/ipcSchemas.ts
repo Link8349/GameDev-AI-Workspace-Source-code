@@ -94,12 +94,89 @@ export const GitRevertSchema = z.object({
   commitHash: z.string().regex(/^[0-9a-f]{7,40}$/i, 'Invalid commit hash'),
 });
 
+const safeGitRemoteName = z
+  .string()
+  .trim()
+  .min(1, 'Remote name is required')
+  .max(64)
+  .regex(/^[a-zA-Z0-9._-]+$/, 'Remote name may only contain letters, numbers, dots, underscores, and hyphens');
+
+export const GitSetRemoteSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  remoteName: safeGitRemoteName.default('origin'),
+  remoteUrl: z
+    .string()
+    .trim()
+    .min(1, 'Remote URL is required')
+    .max(500)
+    .refine((val) => !val.includes('\0'), 'Remote URL contains invalid characters')
+    .refine((val) => !val.startsWith('-'), 'Remote URL cannot start with a hyphen'),
+});
+
+export const GitFetchSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  remoteName: safeGitRemoteName.optional().default('origin'),
+});
+
+export const GitPullSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  remoteName: safeGitRemoteName.optional().default('origin'),
+  approved: z.literal(true, {
+    message: 'Explicit user approval is required before running git pull.',
+  }),
+});
+
+export const GitPushSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  remoteName: safeGitRemoteName.optional().default('origin'),
+  setUpstream: z.boolean().optional().default(true),
+  approved: z.literal(true, {
+    message: 'Explicit user approval is required before running git push.',
+  }),
+});
+
+export const GitMarkConflictResolvedSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  relativePath: safeRelativePath,
+});
+
+export const GitAbortMergeSchema = z.object({
+  projectId: z.string().min(1).max(128),
+  approved: z.literal(true, {
+    message: 'Explicit user approval is required before aborting a merge.',
+  }),
+});
+
 export const RestoreSnapshotSchema = z.object({
   snapshotId: z.string().min(1).max(128),
 });
 
 export const RestoreTaskSchema = z.object({
   taskId: z.string().min(1).max(128),
+});
+
+// --- Desktop Auto-Updater Schemas (Explicit Approval Required for Download & Install) ---
+
+export const AppUpdateCheckSchema = z.object({
+  manual: z.boolean().optional().default(true),
+});
+
+export const AppUpdateDownloadSchema = z.object({
+  approved: z.literal(true, {
+    message: 'Explicit user approval is required before downloading an application update.',
+  }),
+});
+
+export const AppUpdateInstallSchema = z.object({
+  approved: z.literal(true, {
+    message: 'Explicit user approval is required before installing an application update.',
+  }),
+  mode: z.enum(['restart_now', 'install_on_quit']).optional().default('restart_now'),
+  createDbBackup: z.boolean().optional().default(true),
+});
+
+export const AppUpdateOpenReleasePageSchema = z.object({
+  url: z.string().trim().max(500).optional(),
 });
 
 // --- Multi-Agent Team Collaboration Schemas ---

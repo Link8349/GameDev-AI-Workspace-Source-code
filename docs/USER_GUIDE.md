@@ -29,7 +29,7 @@
 14. [Chapter M — Token Benchmark & Context Engineering Lab](#chapter-m--token-benchmark--context-engineering-lab)
 15. [Chapter N — Native Unity CLI & Optional Unity Pipeline](#chapter-n--native-unity-cli--optional-unity-pipeline)
 16. [Chapter O — Help, Settings, Modals, Utilities & Status Indicators](#chapter-o--help-settings-modals-utilities--status-indicators)
-17. [Practical Tutorials and End-to-End Workflows (Tutorials 1–14)](#practical-tutorials-and-end-to-end-workflows)
+17. [Practical Tutorials and End-to-End Workflows (Tutorials 1–15)](#practical-tutorials-and-end-to-end-workflows)
    - [Tutorial 1: Connecting a New Unity Project and Asking the Agent to Analyze It](#tutorial-1-connecting-a-new-unity-project-and-asking-the-agent-to-analyze-it)
    - [Tutorial 2: Asking the Agent to Implement a Gameplay Feature with Approval and Verification](#tutorial-2-asking-the-agent-to-implement-a-gameplay-feature-with-approval-and-verification)
    - [Tutorial 3: Reviewing an Execution Plan and Safely Approving File Modifications](#tutorial-3-reviewing-an-execution-plan-and-safely-approving-file-modifications)
@@ -44,6 +44,7 @@
    - [Tutorial 12: Replaying a Previous Processing Workflow Without Repeating Cloud Generation](#tutorial-12-replaying-a-previous-processing-workflow-without-repeating-cloud-generation)
    - [Tutorial 13: Checking Unity CLI Diagnostics, Running Edit Mode Tests, and Safely Building a Unity Project](#tutorial-13-checking-unity-cli-diagnostics-running-edit-mode-tests-and-safely-building-a-unity-project)
    - [Tutorial 14: Complete Beginner Quickstart — First Launch to Safe Code Edit and Snapshot Recovery](#tutorial-14-complete-beginner-quickstart--first-launch-to-safe-code-edit-and-snapshot-recovery)
+   - [Tutorial 15: Full Git Remote Sync, Selective Commits, and Conflict Resolution](#tutorial-15-full-git-remote-sync-selective-commits-and-conflict-resolution)
 18. [Plain-English Beginner Glossary](#plain-english-beginner-glossary)
 19. [Beginner Troubleshooting & Safe Recovery Playbook](#beginner-troubleshooting--safe-recovery-playbook)
 
@@ -61,7 +62,8 @@
 | Deterministic Agent Execution Framework (Flexible / Controlled / Strict) | **Available** | Full state machine, plan hashing, RBAC, path boundary enforcement, verification, rollback, replay. |
 | Managed Git Worktrees & Safe Removal | **Available with limitations** | Real Git worktrees run on Electron Desktop local Git repositories; dirty worktrees are protected from deletion. |
 | Team Workspace, RBAC Roles, Shared Knowledge & File Claims | **Available** | Persisted in SQLite; personal chats and credentials remain strictly private. |
-| Local Git Integration (Branches, Commits, Safe Revert, Checkpoints) | **Available with limitations** | Local Git works on Desktop; remote push/pull relies on workstation Git credentials. |
+| Git Integration & Remote Sync (Fetch, Pull, Push, Conflicts, Checkpoints) | **Available with limitations** | Full remote sync (Connect Remote, automatic read-only Fetch, approval-gated selective Commit/Pull/Push/Abort Merge, pre-pull checkpoints, and Conflict Resolution) works on Desktop; remote auth uses workstation SSH/GCM credentials. |
+| Live Agent Activity Card (Gemini Agent Tab) | **Available** | Displays real observed execution phases, elapsed timer, expandable steps, live streaming preview, Stop/Approval actions at the bottom of chat, then replaces with the final response + collapsible completed summary bar. |
 | In-App Help & Documentation + Contextual Help Tooltips | **Available** | Searchable guide, Markdown export, Print/PDF, and contextual popovers. |
 | Project Art Direction System (Chapter F) | **Available** | Versioned Project Art Bible (7 categories, 5 rule tiers), Reference Library & 8 explicit roles with SHA-256 hashing, Persistent Character Identity, 8 Production Profiles, Art Direction Compiler, Asset Production Contracts, Change Impact Analysis, and backend enforcement. |
 | Asset Production Recipes — Basic System (Chapter H) | **Available** | Create, edit, version, save, and reuse Recipes bound to an Art Bible & Production Profile; reuse always compiles a new contract requiring explicit approval. |
@@ -79,7 +81,7 @@
 | Token Benchmark & Context Engineering Lab (Chapter M) | **Available with limitations** | Runs reproducible Benchmark Suites (A–H; Suite D Blender is explicitly Deferred), compares context-engineering strategies in the Context Engineering Lab, enforces token Governance & Budgets, exports JSON/Markdown reports, and distinguishes `Provider-Reported`, `Locally Estimated`, and `Workflow Proxy` provenance without fabricating provider metrics. |
 | Native Unity CLI & Optional Unity Pipeline Integration (Chapter N) | **Available with limitations** *(Requires external configuration or credentials)* | Official standalone `unity` CLI detection (`GAMEDEV_UNITY_CLI_BIN` → `UNITY_CLI_PATH` → `PATH`), dynamic `--help` & per-subcommand capability probing, installed Editor & `ProjectVersion.txt` compatibility, main-process persisted RBAC approval authority (`Owner`/`Lead`/`Developer`; `Reviewer` rejected), local-only project profiles (`--no-cloud --bare` default vs `--no-cloud`), collision-checked Builds, Edit/Play Mode NUnit Tests, Optional Unity Pipeline (`com.unity.pipeline >= 0.8.0`, Unity 6.0+ / `6000.0+`, OS-verified `127.0.0.1` localhost-only, `unity auth` preflight, Agent Skill consent, pre-change `Packages/manifest.json` snapshot, `unity command script eval` permanently disabled), and 5 Gemini Agent Unity proposal presets. Requires user-installed `unity` CLI & Unity Editor on Windows 11 Desktop; Browser Preview honestly reports `Not Detected`. |
 | Help, Settings, Modals, Utilities & Status Indicators (Chapter O) | **Available** | Beginner-friendly searchable manual (`v1.2.0`), category filters, Glossary, Troubleshooting Playbook, Contextual Help tooltips, Destructive Action confirmation modals (Cancel focused by default), Markdown export, and Print/PDF. |
-| Production Desktop Auto-Updater | **Planned / Not yet implemented** | Deferred pending Authenticode code-signing credentials and separate release approval. |
+| Desktop Auto-Updater (Windows 11) | **Available with limitations** | Full Windows 11 auto-update pipeline implemented: `electron-updater` service, Top Bar status indicator, Desktop Updates modal (`Top Bar → Updates`), approval-gated download progress, pre-install safety guards, pre-update SQLite backup, and GitHub Actions `v*` tag release workflow (`.github/workflows/release.yml` publishing NSIS Setup, `.blockmap`, `latest.yml`, Portable `.exe`, and `SHA256SUMS.txt`; see `docs/RELEASE_AND_AUTO_UPDATE.md`). Releases ship as `Unsigned QA Build` until Windows Authenticode secrets (`WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD`) are configured in GitHub Actions, and live Windows 11 installer verification requires a real `v*` tag release on Windows 11. |
 
 ---
 
@@ -90,7 +92,7 @@
 ### A.1 Desktop Application vs Browser Preview
 GameDev AI Workspace runs in two environments:
 1. **Electron Desktop Application (Windows 11 / macOS / Linux)**: Full access to local Unity/Unreal directories on disk, local Git repositories, Git Worktrees, SQLite persistence in Electron `userData`, and your local `@google/gemini-cli` binary.
-2. **Browser Preview (Express Hub)**: Interactive preview backed by the local Express Hub and SQLite database (`.data/gamedev-team-hub.sqlite`). File operations run inside a virtual project boundary, while Deterministic Execution, Team Collaboration, RBAC, and Approval enforcement run on the real backend.
+2. **Browser Preview (Express Hub)**: Interactive preview backed by the Express Hub (Cloud SQL PostgreSQL when configured, or local SQLite fallback `.data/gamedev-team-hub.sqlite`). File operations run inside a virtual project boundary whose custom registered projects, edits, Git branches, and conversations persist in browser `localStorage` across page reloads, while Deterministic Execution, Team Collaboration, Individual Accounts (Firebase Sign-In), Shared Project Mind, RBAC, and Approval enforcement run on the real backend.
 
 To verify your runtime, look at the status button in the top-right corner of the **Top Bar** (`Electron Desktop` or `Browser Preview`). Click it anytime to view setup instructions or download the Windows 11 desktop package (`.zip`).
 
@@ -139,10 +141,11 @@ To verify your runtime, look at the status button in the top-right corner of the
 - All filesystem operations enforce a strict project-root path boundary that blocks `../` path traversal and symlink escapes.
 - Saving a file validates its expected SHA-256 hash so external disk edits are never silently clobbered.
 
-### B.2 Gemini Agent Conversation & Project Context
+### B.2 Gemini Agent Conversation, Live Activity & Project Context
 - Switch to **Top Bar → Gemini Agent**.
 - Attach specific scripts using the file selector chips or by clicking **Attach to Chat** from the Right Inspector while reading a file.
 - The backend automatically combines your explicitly attached files, project metadata, recent activity summaries, pinned **Team Shared Knowledge**, active team file claims, and active **Execution Mode** into a structured prompt preamble.
+- **Live Agent Activity Card (AI Studio-style)**: While a prompt is running, a live activity card appears directly at the bottom of the chat timeline displaying observed phases (`Preparing` → `Running` → `Using Tool` → `Streaming` → `Awaiting Approval`), a live elapsed timer, expandable step history, live streaming text preview, and a **Stop** button. When the turn finishes, the live card is replaced cleanly by the final assistant/system message with a collapsible completed-steps summary bar (`Completed in X.Xs · N steps`).
 
 ### B.3 How Approval Works Before Modifying Files
 - Agent file proposals never write directly to disk without authorization.
@@ -232,11 +235,13 @@ Open **Top Bar → Team** to manage collaborative multi-agent workflows:
 
 Open **Left Sidebar → Git** to:
 - Initialize a Git repository in an unversioned project folder.
-- View current branch, working tree status (`M`, `A`, `D`, `?`), and recent commit history.
-- Create and switch branches safely.
-- Commit changes with a descriptive message.
-- Run **Safe Revert** on any commit (creates a clean inverse commit via `git revert --no-edit`; never rewrites shared history or force-pushes).
-- Review non-destructive **Git Checkpoints** (`refs/gamedev-ai/checkpoints/<taskId>`) alongside **File Recovery Snapshots** in **Bottom Panel → Recovery**.
+- **Connect / Edit Remote (`origin`)**: Configure the remote URL (any embedded userinfo credentials are automatically stripped before display or logging).
+- **Automatic Read-Only Status Checks (`Fetch`)**: Automatically runs non-mutating `git fetch` on project load, window focus (throttled), and every 2 minutes to display up-to-date `ahead · behind` counts in **Left Sidebar → Git** and **Bottom Panel → Git Status**.
+- **Selective File Commits with Explicit Approval**: Select individual changed files via checkboxes, enter a commit message, click **Review & Commit**, and confirm in the **Approve Git Commit** modal.
+- **Safe Pull with Pre-Pull Checkpoint**: Click **Pull** and confirm in **Approve Git Pull**. The backend captures a non-destructive pre-pull Git checkpoint (`refs/gamedev-ai/checkpoints/...`) before running `--ff-only` (falling back to a standard merge without discarding local edits).
+- **Safe Push (Never Force-Pushes)**: Click **Push** and confirm in **Approve Git Push**. Push automatically configures upstream tracking (`-u`) for new branches, blocks pushing when behind remote, and never uses `--force`.
+- **Conflict Resolution Workflow**: When a merge conflict occurs, inspect conflicted files in the red **Merge Conflicts** banner, click **Open** to resolve markers in Monaco Editor, click **Resolved** (verified free of `<<<<<<<` / `=======` / `>>>>>>>` markers before staging), or click **Abort Merge** (requires explicit approval).
+- Create and switch branches safely, run **Safe Revert** (`git revert --no-edit`), and inspect **Git Checkpoints** alongside **File Recovery Snapshots** in **Bottom Panel → Recovery**.
 
 > **Limitation:** Remote Git authentication (SSH keys / HTTPS credential helpers for GitHub/GitLab) is managed outside the app via your workstation's local Git configuration (**Requires external configuration or credentials**).
 
@@ -538,7 +543,7 @@ Unity Pipeline (`com.unity.pipeline`) is an **optional** advanced package for se
 
 ### N.6 Privileged Editor-Connected Agents, Gemini CLI & Orca Boundaries
 An AI Agent with live Unity Editor or shell access is a **privileged operator** running with your OS user permissions; hiding MCP tools or UI controls alone is never sufficient security.
-- **Five Implemented Gemini Agent Unity Proposal Presets**: When a Unity project is active in **Top Bar → Gemini Agent**, the **Unity Context Bar** lets you click **Propose Unity Action** to stage one of exactly five presets: **Run Edit Mode Tests**, **Recompile Scripts**, **Build Windows x64**, **Open Unity Editor**, or **Install Pipeline (6.0+)**. Every proposal requires explicit human approval through the main-process `UnityApprovalAuthority`.
+- **Five Implemented Gemini Agent Unity Proposal Presets**: When a Unity project is active in **Top Bar → Gemini Agent**, the **Unity Context Bar** lets you click **Propose Unity Action** to stage one of exactly five presets: **Run Edit Mode Tests**, **Recompile Scripts**, **Build Windows x64**, **Open Unity Editor**, or **Install Pipeline (6.0+)**. Every proposal requires explicit human approval through the main-process `UnityApprovalAuthority`. In Browser Preview (or when standalone `unity` CLI is not detected), these 5 presets are safely disabled with inline desktop setup guidance.
 - **Gemini CLI Shell Restriction Boundary**: GameDev AI Workspace never reads or mutates `~/.gemini/settings.json`. Unless an isolated settings file with shell execution disabled is explicitly configured via `GAMEDEV_GEMINI_ISOLATED_SETTINGS`, `shellRestrictionVerified` remains `false` (fail-closed) and autonomous Pipeline-connected Agent execution stays disallowed.
 - **Orca Trust Boundary**: Orca CLI lacks verified Unity approval/mutation interception hooks, so Unity CLI and Unity Pipeline execution via Orca is explicitly denied (`ORCA_UNITY_EXECUTION_FORBIDDEN`).
 - **Generic Execution & `command_test`**: Generic tool execution and `command_test` verification reject raw shell interpreters (`sh`, `bash`, `cmd.exe`, `powershell`, `pwsh`), `--yolo`, non-localhost bind flags, and `unity command script eval`. Flexible Mode never auto-authorizes tasks with `command_test` or `Assets/Editor/**/*.cs` edits.
@@ -555,17 +560,19 @@ An AI Agent with live Unity Editor or shell access is a **privileged operator** 
 **Status:** Available
 
 ### O.1 Help & Documentation Controls
-- **Search Bar**: Filters all Chapters (A–O), Tutorials (1–14), Glossary entries, and Troubleshooting tips live.
-- **Category Filter Tabs & Quick-Jump Buttons**: Jump directly to **5-Min Quickstart**, **Unity CLI Guide (Chapter N)**, **Glossary**, or **Troubleshooting**.
+- **Search Bar**: Filters all Chapters (A–O), Tutorials (1–15), Glossary entries, and Troubleshooting tips live.
+- **Category Filter Tabs & Quick-Jump Buttons**: Jump directly to **5-Min Quickstart**, **Git Sync Guide (Tutorial 15)**, **Unity CLI Guide (Chapter N)**, **Glossary**, or **Troubleshooting**.
 - **Contextual Help (`?`) Buttons**: Inline popovers across Execution, Unity CLI, Art Direction, and Animation Studio with direct links into the matching chapter.
 - **Export `.md` & Print / PDF**: Export the complete `v1.2.0` manual to Markdown or save as PDF.
 
 ### O.2 Modals & Dialogs Reference
-1. **Register Local Game Project** (`Top Bar → Register Project`): Registers a local disk folder (Desktop) or virtual sample project (Browser Preview) with Unity, Unreal, or Custom engine selection.
-2. **Text Prompt Modal**: Creates files, folders, renames, or Git branches; `Escape` cancels safely.
-3. **Confirm File Deletion Modal**: Requires confirmation before deleting any file from Explorer and records the deletion in Activity Log.
+1. **Register Local Game Project** (`Top Bar → Register Project`): Registers a local disk folder (Desktop) or virtual project (Browser Preview, persisted in `localStorage` across reloads) with Unity, Unreal, or Custom engine selection. Inputs and errors reset cleanly on reopen.
+2. **Text Prompt Modal**: Creates files, folders, renames, or Git branches; inputs reset on reopen, duplicate submissions are locked, and `Escape` cancels safely.
+3. **Confirm File Deletion Modal**: Requires confirmation before deleting any file from Explorer, locks against duplicate clicks, displays inline errors on failure, and records the deletion in Activity Log.
 4. **Confirm Destructive Action Modal**: Protects Snapshot Restore, Task Rollback, and Git Safe Revert. **Cancel is focused by default**, `Escape` or outside click cancels safely, affected files and warnings are displayed, and a single-execution lock blocks accidental double-clicks.
-5. **Desktop Runtime & Windows 11 Download Modal** (`Top Bar → Desktop/Preview`): Displays current runtime, automatic SQLite schema upgrade coverage (`Migrations 001–012, 12 migrations`), and Windows 11 package download in Browser Preview.
+5. **Git Sync Approval Modal** (`Left Sidebar → Git`): Guards mutating Git actions (**Commit**, **Pull**, **Push**, and **Abort Merge**) with branch/remote/file summaries, pre-pull checkpoint disclosure, and explicit human confirmation.
+6. **Desktop Updates Modal** (`Top Bar → Updates`): Displays current version, distribution, signing status (`Authenticode Signed` vs `Unsigned QA Build`), sanitized release notes, manual **Check for Updates**, explicit-approval **Download Update** progress, **Pre-Install Safety Guards** (pausing immediate restart when unsaved tabs, active agent/execution/Unity jobs, or active Git merge conflicts exist), optional pre-update SQLite backup, and **Restart & Install** / **Install on Quit** controls.
+7. **Desktop Runtime & Windows 11 Download Modal** (`Top Bar → Desktop/Preview`): Displays current runtime, automatic SQLite schema upgrade coverage (`Migrations 001–013, 13 migrations`), and Windows 11 package download in Browser Preview.
 
 ### O.3 Status Badges, Shortcuts & Language Support
 - **Top Bar Counters**: Blue `(N)` on `Execution` = active tasks; Amber `(N)` on `Approvals` = pending operations; Amber `(N)` on `Team` = conflict alerts.
@@ -578,7 +585,7 @@ An AI Agent with live Unity Editor or shell access is a **privileged operator** 
 
 ## Practical Tutorials and End-to-End Workflows
 
-> **Note:** Tutorials 1–14 cover all verified workflows implemented through v1.2.0 (Project Setup, Deterministic Execution, Approvals, Recovery, Team Collaboration, Art Direction, 2D/Skeletal/3D Animation Studio, Unity Export, Asset Lineage, Recipes, Local Operation Replay, Native Unity CLI & Pipeline, and the 5-Minute Beginner Quickstart). VFX & Environment Animation remains **Planned / Not yet implemented** for Global Phase 7.
+> **Note:** Tutorials 1–15 cover all verified workflows implemented through v1.2.0 (Project Setup, Deterministic Execution, Approvals, Recovery, Team Collaboration, Art Direction, 2D/Skeletal/3D Animation Studio, Unity Export, Asset Lineage, Recipes, Local Operation Replay, Native Unity CLI & Pipeline, 5-Minute Beginner Quickstart, and Full Git Remote Sync & Conflict Resolution). VFX & Environment Animation remains **Planned / Not yet implemented** for Global Phase 7.
 
 ### Tutorial 1: Connecting a New Unity Project and Asking the Agent to Analyze It
 
@@ -989,6 +996,55 @@ An AI Agent with live Unity Editor or shell access is a **privileged operator** 
 
 ---
 
+### Tutorial 15: Full Git Remote Sync, Selective Commits, and Conflict Resolution
+
+**Status:** Available with limitations *(Requires external configuration or credentials for real remotes on Desktop)*
+
+**What This Feature Does**
+The **Git Remote Sync** workflow in **Left Sidebar → Git** keeps your local game project synchronized with a remote repository (GitHub, GitLab, or Bitbucket) while enforcing the workspace's approval and recovery safeguards:
+- **Automatic Read-Only Fetch**: Checks remote tracking status on project open, window focus, and every 2 minutes to refresh `↑ ahead · ↓ behind` counts without changing local files.
+- **Selective File Commits**: Lets you check or uncheck individual changed files (`M`, `A`, `D`, `?`) before opening **Review & Commit**.
+- **Explicit Approval Gates**: **Commit**, **Pull**, **Push**, and **Abort Merge** always pause inside the **Git Sync Approval Modal** before mutating your repository or remote.
+- **Pre-Pull Safety Checkpoint**: Automatically records a non-destructive Git checkpoint (`refs/gamedev-ai/checkpoints/...`) before running `git pull`.
+- **Safe Push & Guided Conflict Resolution**: Never uses `--force`, blocks pushing while behind remote, opens conflicted files directly in the Code Editor, verifies `<<<<<<<` / `=======` / `>>>>>>>` markers are cleared before staging **Resolved**, and offers approval-gated **Abort Merge**.
+
+**Prerequisites**
+- **Electron Desktop**: Git installed on your workstation (`git --version` works in PowerShell or Terminal).
+- **Remote Authentication**: SSH keys or Git Credential Manager configured on your machine for your remote host (Git runs non-interactively with `GIT_TERMINAL_PROMPT=0`; embedded URL credentials are automatically redacted before display or logging).
+- **Initialized Repository**: Folder initialized with Git (or click **Initialize Git Repository** in **Left Sidebar → Git**).
+- **Browser Preview**: Includes an interactive simulated `origin` repository (Fetch, Pull, Push, and Merge Conflict flows) persisted in `localStorage` for safe practice.
+
+**Exact Navigation Steps — Daily Remote Sync**
+1. Open **Left Sidebar → Git**. Click **Initialize Git Repository** if Git is not initialized yet.
+2. In the **Remote Sync** card, click **Connect Remote** (or **Edit**), enter `origin` and your repository HTTPS/SSH URL, and save.
+3. Click **Fetch** (or wait for the automatic read-only check) and inspect the `↑ ahead · ↓ behind` counters.
+4. In **Changed Files**, select only the files you want to include in this commit, enter a clear commit message, click **Review & Commit**, and confirm in the **Git Sync Approval Modal**.
+5. If `↓ behind > 0`, click **Pull** and confirm in the approval modal. Confirm the pre-pull checkpoint is logged in **Bottom Panel → Recovery / Output**.
+6. Once `↓ behind = 0` and `↑ ahead > 0`, click **Push** and confirm in the approval modal (upstream tracking `-u` is configured automatically on first push).
+
+**Exact Navigation Steps — Resolving Merge Conflicts**
+1. When a Pull reports conflicting edits, locate the **Merge Conflicts** banner in **Left Sidebar → Git**.
+2. Click **Open** next to each conflicted file to jump directly to it in the **Code Editor**.
+3. Keep the intended code, delete all `<<<<<<<`, `=======`, and `>>>>>>>` marker lines, and save with `Ctrl+S` (or `Cmd+S`).
+4. Click **Resolved** next to the file in **Left Sidebar → Git** (the workspace validates zero conflict markers remain on disk before staging it).
+5. After all conflicts are resolved, approve **Review & Commit** to finish the merge — or click **Abort Merge** and confirm in the approval modal to cancel cleanly back to your pre-pull state.
+
+**Common Issues & Resolutions**
+- *`Review & Commit` disabled*: Select at least one changed file and enter a non-empty commit message.
+- *`Push` blocked while behind remote*: Run **Pull** first (creating an automatic pre-pull checkpoint), resolve any conflicts, then push.
+- *`Resolved` rejected ("Conflict markers still present")*: Delete remaining `<<<<<<<` / `=======` / `>>>>>>>` lines, save the file with `Ctrl+S`, and click **Resolved** again.
+- *Authentication / SSH error during Fetch, Pull, or Push*: Authenticate once in PowerShell/Terminal via Git Credential Manager or verify your SSH key (`ssh -T git@github.com`), then retry.
+- *Pull blocked by uncommitted local files*: Commit your local changes first so incoming remote commits cannot overwrite unsaved edits.
+
+**Success Checklist**
+- [ ] Remote `origin` configured with sanitized URL displayed.
+- [ ] Read-only Fetch refreshed `ahead · behind` counts without altering local files.
+- [ ] Selective commit approved via the Git Sync Approval Modal.
+- [ ] Pull recorded a pre-pull checkpoint and Push completed without `--force`.
+- [ ] Merge conflict resolved with zero remaining markers or safely aborted.
+
+---
+
 ## Plain-English Beginner Glossary
 
 - **Project Root**: The top folder of your game project (for Unity, the folder directly containing `Assets/` and `ProjectSettings/`).
@@ -1015,7 +1071,10 @@ An AI Agent with live Unity Editor or shell access is a **privileged operator** 
 | Editor save reports a SHA-256 conflict | Another program (Unity/VS Code/Git) modified the file on disk | Copy your unsaved lines, reload the file, and re-apply cleanly so external edits are not overwritten. |
 | Execution task enters `BLOCKED` | File drifted after approval, teammate claimed the file, or verification tool unavailable | Click **Check External Changes**, inspect diffs/claims, then click **Revalidate & Rebaseline** or **Cancel**. |
 | Approve button disabled | Active role is read-only `Reviewer`, sensitive checkbox unchecked, or Validator `canApprove = false` | Switch to an authorized role, inspect sensitive warnings, or fix critical validation failures first. |
-| Git `Commit Changes` disabled | No changed files or blank/whitespace commit message | Enter a clear non-empty commit message describing your changes. |
+| Git `Review & Commit` disabled | No changed files selected or blank/whitespace commit message | Check at least one file in Changed Files and enter a clear non-empty commit message. |
+| Git `Push` blocked while behind remote | Remote has newer commits (`↓ behind > 0`) and safe push never uses `--force` | Click **Pull** (records a pre-pull checkpoint), resolve any conflicts, and then click **Push**. |
+| Git `Resolved` rejected on conflicted file | `<<<<<<<`, `=======`, or `>>>>>>>` conflict markers remain in the saved file | Open the file in Editor, remove all conflict markers, save (`Ctrl+S`), and click **Resolved** again (or click **Abort Merge**). |
+| Git Fetch / Pull / Push auth or credential error | Non-interactive Git (`GIT_TERMINAL_PROMPT=0`) cannot prompt for passwords in background | Sign in once via Git Credential Manager or verify your SSH key (`ssh -T git@github.com`) in PowerShell/Terminal, then retry **Fetch**. |
 | Unity CLI shows `Not Detected` | Official standalone `unity` CLI missing from PATH or Browser Preview active | Install standalone `unity` CLI on Windows 11, verify `unity --version` (or set `GAMEDEV_UNITY_CLI_BIN` preferred / `UNITY_CLI_PATH` fallback), and click **Refresh Unity Diagnostics**. |
 | Unity Build stops with overwrite warning | Existing files detected at target output path | Pick a new output folder or explicitly confirm overwrite if you intend to replace the previous build. |
 | Unity Test run ended early / Editor crashed | Compilation error, timeout, or Editor crash before NUnit completed | Inspect the preserved raw log and C# Compiler Diagnostics in **Execution → Unity CLI**; never treat an incomplete run as passed. |

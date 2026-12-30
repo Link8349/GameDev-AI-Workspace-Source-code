@@ -26,6 +26,8 @@ import type {
   UnityWorkspaceSnapshot,
 } from '../../shared/types';
 import { tokenizeProseWithTechnicalIsolates } from '../utils/bidiText';
+import type { AgentLiveRunState, CompletedAgentRunSummary } from '../utils/agentLiveActivity';
+import { AgentLiveActivityCard, CompletedRunSummaryBar } from './AgentLiveActivityCard';
 
 interface AgentWorkspaceProps {
   geminiStatus: GeminiCliStatus | null;
@@ -53,6 +55,9 @@ interface AgentWorkspaceProps {
   onInspectApprovalBatch: (batchId: string) => void;
   onOpenFile: (relativePath: string) => void;
   onOpenRuntimeGuide: () => void;
+  liveRun?: AgentLiveRunState | null;
+  completedRunSummaries?: Record<string, CompletedAgentRunSummary>;
+  onDismissLiveRun?: () => void;
 }
 
 function renderMessageContent(content: string, onCopyCode: (text: string, idx: number) => void, copiedIdx: number | null) {
@@ -154,6 +159,9 @@ export function AgentWorkspace({
   onInspectApprovalBatch,
   onOpenFile,
   onOpenRuntimeGuide,
+  liveRun = null,
+  completedRunSummaries = {},
+  onDismissLiveRun,
 }: AgentWorkspaceProps) {
   const [prompt, setPrompt] = useState('');
   const [sending, setSending] = useState(false);
@@ -163,15 +171,30 @@ export function AgentWorkspace({
     Array<{ proposal: UnityAgentToolProposal; status: 'pending' | 'approved' | 'rejected' | 'error'; resultNote?: string }>
   >([]);
   const [unityBusyId, setUnityBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
 
   const unityInspection = unityWorkspace?.diagnostics.projectInspection ?? null;
   const unityPipeline = unityWorkspace?.diagnostics.pipelineStatus ?? null;
   const isUnityProject = Boolean(unityInspection?.isUnityProject);
+  const unityCliReady = Boolean(
+    unityWorkspace?.diagnostics.detected && unityWorkspace?.diagnostics.runtime === 'electron-desktop',
+  );
 
   const handleStageUnityProposal = async (kind: UnityOperationKind) => {
     if (!onProposeUnityAction) return;
+    if (!unityCliReady) {
+      setActionError(
+        unityWorkspace?.diagnostics.runtime === 'browser-preview'
+          ? 'Local Unity CLI actions are unavailable in Browser Preview. Use Windows 11 Electron Desktop with the standalone `unity` CLI installed.'
+          : 'Official standalone `unity` CLI was not detected. Open Execution → Unity CLI to run diagnostics first.',
+      );
+      return;
+    }
+    setActionError(null);
     const presetMap: Record<
       string,
       { title: string; rationale: string; parameters: Record<string, string | number | boolean | null>; affectedFiles?: string[] }
@@ -205,14 +228,18 @@ export function AgentWorkspace({
     };
     const preset = presetMap[kind];
     if (!preset) return;
-    const proposal = await onProposeUnityAction({
-      operationKind: kind,
-      title: preset.title,
-      rationale: preset.rationale,
-      parameters: preset.parameters,
-      affectedFiles: preset.affectedFiles,
-    });
-    setUnityProposals((prev) => [{ proposal, status: 'pending' }, ...prev]);
+    try {
+      const proposal = await onProposeUnityAction({
+        operationKind: kind,
+        title: preset.title,
+        rationale: preset.rationale,
+        parameters: preset.parameters,
+        affectedFiles: preset.affectedFiles,
+      });
+      setUnityProposals((prev) => [{ proposal, status: 'pending' }, ...prev]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to stage Unity action proposal.');
+    }
   };
 
   const handleApproveProposalCard = async (proposal: UnityAgentToolProposal) => {
@@ -240,9 +267,17 @@ export function AgentWorkspace({
     }
   };
 
+  const handleTimelineScroll = () => {
+    const el = timelineContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinnedToBottomRef.current = distanceFromBottom <= 72;
+  };
+
   useEffect(() => {
+    if (!pinnedToBottomRef.current) return;
     timelineEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length]);
+  }, [messages.length, liveRun?.phase, liveRun?.steps.length, liveRun?.streamedText.length]);
 
   const handleCopy = (text: string, idx: number) => {
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -315,7 +350,13 @@ export function AgentWorkspace({
               <select
                 id="agent-execution-mode-select"
                 value={executionMode}
-                onChange={(e) => onChangeExecutionMode(e.target.value as ExecutionMode)}
+                onChange={(e) => {
+                  const nextMode = e.target.value as ExecutionMode;
+                  setActionError(null);
+                  void Promise.resolve(onChangeExecutionMode(nextMode)).catch((err) => {
+                    setActionError(err instanceof Error ? err.message : 'Failed to change execution mode.');
+                  });
+                }}
                 className="px-2 py-1 text-xs font-mono bg-[#0e1116] border border-[#252d3d] rounded text-blue-300 focus:border-blue-500 focus:outline-none"
                 title="Active Deterministic Execution Mode"
               >
@@ -342,7 +383,13 @@ export function AgentWorkspace({
           <select
             id="gemini-model-select"
             value={geminiStatus?.activeModel ?? 'gemini-3.8-flash'}
-            onChange={(e) => onChangeModel(e.target.value)}
+            onChange={(e) => {
+              const nextModel = e.target.value;
+              setActionError(null);
+              void Promise.resolve(onChangeModel(nextModel)).catch((err) => {
+                setActionError(err instanceof Error ? err.message : 'Failed to switch Gemini model.');
+              });
+            }}
             className="px-2.5 py-1 text-xs font-mono bg-[#0e1116] border border-[#252d3d] rounded text-slate-200 focus:border-blue-500 focus:outline-none"
           >
             {(
@@ -363,7 +410,12 @@ export function AgentWorkspace({
           {(sending || geminiStatus?.isRunning) && (
             <button
               type="button"
-              onClick={onCancelTask}
+              onClick={() => {
+                setActionError(null);
+                void Promise.resolve(onCancelTask()).catch((err) => {
+                  setActionError(err instanceof Error ? err.message : 'Failed to cancel active task.');
+                });
+              }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-300 border border-red-900/70 hover:bg-red-950/50 rounded"
             >
               <Square className="w-3 h-3" aria-hidden="true" />
@@ -372,6 +424,25 @@ export function AgentWorkspace({
           )}
         </div>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="px-4 py-2 bg-red-950/60 border-b border-red-800/70 flex items-center justify-between gap-3 text-xs text-red-200 shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" aria-hidden="true" />
+            <span className="break-words">{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-[11px] text-red-300 hover:text-white shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Honest Browser Preview Runtime Banner */}
       {geminiStatus?.runtime === 'browser-preview' && (
@@ -432,40 +503,68 @@ export function AgentWorkspace({
 
           {showUnityTools && (
             <div className="pt-2 border-t border-[#1e2638] space-y-2">
+              {!unityCliReady && (
+                <div className="p-2 rounded bg-amber-950/35 border border-amber-800/60 text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {unityWorkspace?.diagnostics.runtime === 'browser-preview'
+                      ? 'Unity CLI actions are disabled in Browser Preview because browsers cannot run local `unity` executables. Use the Windows 11 Electron Desktop app to stage and run real Unity CLI operations.'
+                      : 'Standalone `unity` CLI not detected. Open Execution → Unity CLI to verify your Unity CLI installation before staging actions.'}
+                  </span>
+                  {unityWorkspace?.diagnostics.runtime === 'browser-preview' && (
+                    <button
+                      type="button"
+                      onClick={onOpenRuntimeGuide}
+                      className="text-[11px] font-medium text-blue-300 hover:text-blue-200 underline shrink-0"
+                    >
+                      Windows Setup Guide
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span className="text-slate-400 mr-1">Stage approved-only Unity proposal:</span>
                 <button
                   type="button"
-                  onClick={() => handleStageUnityProposal('run_tests')}
-                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                  disabled={!unityCliReady}
+                  title={!unityCliReady ? 'Requires Windows 11 Electron Desktop with standalone Unity CLI detected.' : undefined}
+                  onClick={() => void handleStageUnityProposal('run_tests')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 disabled:opacity-45 disabled:cursor-not-allowed rounded"
                 >
                   Run Edit Mode Tests
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleStageUnityProposal('recompile_scripts')}
-                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                  disabled={!unityCliReady}
+                  title={!unityCliReady ? 'Requires Windows 11 Electron Desktop with standalone Unity CLI detected.' : undefined}
+                  onClick={() => void handleStageUnityProposal('recompile_scripts')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 disabled:opacity-45 disabled:cursor-not-allowed rounded"
                 >
                   Recompile Scripts
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleStageUnityProposal('build_player')}
-                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                  disabled={!unityCliReady}
+                  title={!unityCliReady ? 'Requires Windows 11 Electron Desktop with standalone Unity CLI detected.' : undefined}
+                  onClick={() => void handleStageUnityProposal('build_player')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 disabled:opacity-45 disabled:cursor-not-allowed rounded"
                 >
                   Build Windows x64
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleStageUnityProposal('open_project')}
-                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                  disabled={!unityCliReady}
+                  title={!unityCliReady ? 'Requires Windows 11 Electron Desktop with standalone Unity CLI detected.' : undefined}
+                  onClick={() => void handleStageUnityProposal('open_project')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 disabled:opacity-45 disabled:cursor-not-allowed rounded"
                 >
                   Open Unity Editor
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleStageUnityProposal('install_pipeline')}
-                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 rounded"
+                  disabled={!unityCliReady}
+                  title={!unityCliReady ? 'Requires Windows 11 Electron Desktop with standalone Unity CLI detected.' : undefined}
+                  onClick={() => void handleStageUnityProposal('install_pipeline')}
+                  className="px-2 py-1 bg-[#0e1116] hover:bg-[#19202e] border border-[#252d3d] text-slate-200 disabled:opacity-45 disabled:cursor-not-allowed rounded"
                 >
                   Install Pipeline (6.0+)
                 </button>
@@ -553,8 +652,12 @@ export function AgentWorkspace({
       )}
 
       {/* Conversation Timeline */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-        {messages.length === 0 ? (
+      <div
+        ref={timelineContainerRef}
+        onScroll={handleTimelineScroll}
+        className="flex-1 overflow-y-auto px-5 py-4 space-y-5"
+      >
+        {messages.length === 0 && !liveRun ? (
           <div className="max-w-xl mx-auto py-12 text-center space-y-2">
             <Terminal className="w-8 h-8 text-slate-600 mx-auto" aria-hidden="true" />
             <h3 className="text-sm font-semibold text-slate-200">Start Collaborating on This Project</h3>
@@ -565,6 +668,7 @@ export function AgentWorkspace({
         ) : (
           messages.map((msg) => {
             const cat = categoryLabel(msg.category);
+            const runSummary = completedRunSummaries[msg.id];
             return (
               <article
                 key={msg.id}
@@ -590,6 +694,8 @@ export function AgentWorkspace({
                     {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </time>
                 </div>
+
+                {runSummary && <CompletedRunSummaryBar summary={runSummary} />}
 
                 {renderMessageContent(msg.content, handleCopy, copiedIdx)}
 
@@ -661,6 +767,22 @@ export function AgentWorkspace({
             );
           })
         )}
+
+        {/* Live AI Studio-style Agent Activity Card at bottom of timeline */}
+        {liveRun && (!activeConversation || liveRun.conversationId === activeConversation.id) && (
+          <AgentLiveActivityCard
+            run={liveRun}
+            onCancel={() => {
+              setActionError(null);
+              void Promise.resolve(onCancelTask()).catch((err) => {
+                setActionError(err instanceof Error ? err.message : 'Failed to cancel active task.');
+              });
+            }}
+            onInspectApprovalBatch={onInspectApprovalBatch}
+            onDismissTerminal={onDismissLiveRun}
+          />
+        )}
+
         <div ref={timelineEndRef} />
       </div>
 

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import { LocalGeminiCliAdapter, normalizeGeminiCliModel } from '../../backend/agent/geminiAdapter';
 import { TrustedIdentityService } from '../../backend/auth/identityService';
 import { WorkspaceDatabase } from '../../backend/database/sqliteDatabase';
@@ -24,6 +25,7 @@ import { UnityBuildTestService } from '../../backend/unity/unityBuildTestService
 import { UnityCliAdapter } from '../../backend/unity/unityCliAdapter';
 import { UnityEnvironmentService } from '../../backend/unity/unityEnvironmentService';
 import { registerWorkspaceIpcHandlers } from './ipcHandlers';
+import { DesktopUpdateService } from './updateService';
 import {
   bootstrapElectronStorageAndLock,
   createSafeShutdownController,
@@ -34,6 +36,7 @@ let mainWindow: BrowserWindow | null = null;
 let database: WorkspaceDatabase | null = null;
 let geminiAdapter: LocalGeminiCliAdapter | null = null;
 let unityCliAdapter: UnityCliAdapter | null = null;
+let updateService: DesktopUpdateService | null = null;
 
 // W-04B Early Initialization: resolve distribution, validate data root, set userData & sessionData,
 // and acquire data-root-scoped single-instance lock BEFORE app.whenReady().
@@ -77,6 +80,7 @@ if (storageBootstrap.ok) {
     getGeminiAdapter: () => geminiAdapter,
     onStopConsumers: () => {
       unityCliAdapter?.cancelAllJobs();
+      updateService?.dispose();
     },
   });
 
@@ -209,6 +213,26 @@ if (storageBootstrap.ok) {
     recoveryService.recoverInterruptedTasks();
     executionController.recoverInterruptedExecutionTasks();
 
+    updateService = new DesktopUpdateService({
+      currentVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      portableExecutableDir:
+        resolvedPaths.mode === 'portable'
+          ? process.env.PORTABLE_EXECUTABLE_DIR || resolvedPaths.dataRoot
+          : null,
+      databasePath: resolvedPaths.databasePath,
+      backupDir: path.join(resolvedPaths.dataRoot, 'backups'),
+      resourcesPath: process.resourcesPath,
+      updater: app.isPackaged && resolvedPaths.mode !== 'portable' ? autoUpdater : null,
+      onPrepareShutdown: async () => {
+        await shutdownController.shutdown('update-install');
+      },
+      openExternalUrl: async (url) => {
+        await shell.openExternal(url);
+      },
+    });
+
     registerWorkspaceIpcHandlers(ipcMain, {
       db: database,
       projectService,
@@ -226,6 +250,7 @@ if (storageBootstrap.ok) {
       tokenEfficiencyService,
       unityEnvironmentService,
       unityBuildTestService,
+      updateService,
       appVersion: app.getVersion(),
       getWindow: () => mainWindow,
       dialog,
@@ -233,6 +258,7 @@ if (storageBootstrap.ok) {
     });
 
     mainWindow = createMainWindow();
+    updateService.startBackgroundChecks();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

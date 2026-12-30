@@ -695,7 +695,14 @@ async function startServer() {
         res.status(400).json({ error: 'projectId is required.' });
         return;
       }
-      const snapshot = teamService.getOrInitWorkspace(projectId);
+      const projectName = typeof req.query.projectName === 'string' ? req.query.projectName.trim().slice(0, 120) : undefined;
+      const engineType = typeof req.query.engineType === 'string' ? req.query.engineType.trim().slice(0, 40) : undefined;
+      const defaultBranch = typeof req.query.defaultBranch === 'string' ? req.query.defaultBranch.trim().slice(0, 120) : undefined;
+      const snapshot = teamService.getOrInitWorkspace(projectId, {
+        projectName: projectName || undefined,
+        engineType: engineType || undefined,
+        defaultBranch: defaultBranch || undefined,
+      });
       res.json(snapshot);
     } catch (err) {
       handleApiError(res, err);

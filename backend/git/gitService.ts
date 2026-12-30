@@ -8,7 +8,9 @@ import type {
   GitChangedFile,
   GitCheckpointRecord,
   GitCommitInfo,
+  GitRemoteSyncStatus,
   GitRepoState,
+  GitSyncOperationResult,
   GitWorktreeInfo,
 } from '../../shared/types';
 import { resolveWithinProject } from '../filesystem/pathBoundary';
@@ -19,21 +21,53 @@ interface GitExecResult {
   stderr: string;
 }
 
+const DEFAULT_GIT_TIMEOUT_MS = 45_000;
+
+/**
+ * Strips any embedded userinfo credentials (e.g. https://user:token@host/repo.git)
+ * before displaying remote URLs or error text in UI/logs.
+ */
+export function sanitizeGitRemoteDisplay(raw: string): string {
+  return raw.replace(/(https?:\/\/)([^/@\s]+)@/gi, '$1***@');
+}
+
 export class GitService {
+  private lastFetchByRoot = new Map<string, { at: string; reachable: boolean; message: string }>();
+
   /**
    * Executes Git strictly via spawn(..., { shell: false }) to prevent command injection.
+   * Disables interactive credential prompts and enforces a timeout so remote ops never hang.
    */
-  private runGit(args: string[], cwd?: string): Promise<GitExecResult> {
+  private runGit(args: string[], cwd?: string, timeoutMs = DEFAULT_GIT_TIMEOUT_MS): Promise<GitExecResult> {
     return new Promise((resolve) => {
       const child = spawn('git', args, {
         cwd,
         shell: false,
         windowsHide: true,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
       });
 
       let stdout = '';
       let stderr = '';
+      let settled = false;
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              try {
+                child.kill('SIGTERM');
+              } catch {
+                // Ignore kill errors if already exited
+              }
+              resolve({
+                exitCode: -1,
+                stdout,
+                stderr: `Git command timed out after ${Math.round(timeoutMs / 1000)}s.`,
+              });
+            }, timeoutMs)
+          : null;
+
       child.stdout.on('data', (chunk) => {
         stdout += String(chunk);
       });
@@ -41,9 +75,15 @@ export class GitService {
         stderr += String(chunk);
       });
       child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
         resolve({ exitCode: -1, stdout, stderr: err.message });
       });
       child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
         resolve({ exitCode: code ?? -1, stdout, stderr });
       });
     });
@@ -184,17 +224,112 @@ export class GitService {
       }
     }
 
+    const remotes = Array.from(remotesMap.entries()).map(([name, url]) => ({
+      name,
+      url: sanitizeGitRemoteDisplay(url),
+    }));
+
+    const mergeHeadCheck = await this.runGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], projectRoot);
+    const mergeInProgress = mergeHeadCheck.exitCode === 0;
+
+    const remoteSync = await this.computeLocalRemoteSyncStatus(projectRoot, currentBranch, remotes);
+
     return {
       gitInstalled: true,
       gitVersion: install.version,
       isRepository: true,
       currentBranch,
-      remotes: Array.from(remotesMap.entries()).map(([name, url]) => ({ name, url })),
+      remotes,
       changedFiles,
       commits,
       branches,
       hasMergeConflicts: conflictFiles.length > 0,
       conflictFiles,
+      mergeInProgress,
+      remoteSync,
+    };
+  }
+
+  /**
+   * Computes local ahead/behind & upstream tracking metadata without hitting the network.
+   */
+  private async computeLocalRemoteSyncStatus(
+    projectRoot: string,
+    currentBranch: string | null,
+    remotes: Array<{ name: string; url: string }>,
+    preferredRemote = 'origin',
+  ): Promise<GitRemoteSyncStatus> {
+    const cacheKey = path.resolve(projectRoot);
+    const cachedFetch = this.lastFetchByRoot.get(cacheKey);
+    const remoteEntry = remotes.find((r) => r.name === preferredRemote) ?? remotes[0] ?? null;
+
+    if (!remoteEntry) {
+      return {
+        remoteName: preferredRemote,
+        remoteUrl: null,
+        upstreamBranch: null,
+        reachable: false,
+        ahead: 0,
+        behind: 0,
+        hasUpstream: false,
+        lastFetchedAt: cachedFetch?.at ?? null,
+        statusMessage: 'No Git remote configured. Connect a remote URL to enable Fetch, Pull, and Push.',
+      };
+    }
+
+    const upstreamRes = await this.runGit(
+      ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
+      projectRoot,
+    );
+    let upstreamBranch = upstreamRes.exitCode === 0 ? upstreamRes.stdout.trim() : null;
+    let hasUpstream = Boolean(upstreamBranch);
+
+    // Fall back to checking if <remote>/<currentBranch> exists locally even before tracking is set
+    let compareRef = upstreamBranch;
+    if (!compareRef && currentBranch && currentBranch !== 'HEAD') {
+      const candidate = `${remoteEntry.name}/${currentBranch}`;
+      const verifyRef = await this.runGit(['rev-parse', '--verify', '--quiet', `refs/remotes/${candidate}`], projectRoot);
+      if (verifyRef.exitCode === 0) {
+        compareRef = candidate;
+      }
+    }
+
+    let ahead = 0;
+    let behind = 0;
+    if (compareRef) {
+      const countRes = await this.runGit(['rev-list', '--left-right', '--count', `${compareRef}...HEAD`], projectRoot);
+      if (countRes.exitCode === 0) {
+        const parts = countRes.stdout.trim().split(/\s+/);
+        behind = Number(parts[0] ?? 0) || 0;
+        ahead = Number(parts[1] ?? 0) || 0;
+      }
+    } else if (currentBranch && currentBranch !== 'HEAD') {
+      const localCount = await this.runGit(['rev-list', '--count', 'HEAD'], projectRoot);
+      if (localCount.exitCode === 0) {
+        ahead = Number(localCount.stdout.trim()) || 0;
+      }
+    }
+
+    const reachable = cachedFetch ? cachedFetch.reachable : true;
+    const statusMessage =
+      cachedFetch && !cachedFetch.reachable
+        ? cachedFetch.message
+        : !compareRef
+          ? `Branch "${currentBranch ?? 'HEAD'}" has not been published to ${remoteEntry.name} yet.`
+          : ahead === 0 && behind === 0
+            ? `Up to date with ${compareRef}.`
+            : `${ahead} commit(s) ahead, ${behind} commit(s) behind ${compareRef}.`;
+
+    return {
+      remoteName: remoteEntry.name,
+      remoteUrl: remoteEntry.url,
+      upstreamBranch: compareRef,
+      reachable,
+      ahead,
+      behind,
+      hasUpstream,
+      lastFetchedAt: cachedFetch?.at ?? null,
+      statusMessage,
     };
   }
 
@@ -407,6 +542,425 @@ export class GitService {
   }
 
   /**
+   * Read-only remote status check (`git fetch --prune`).
+   * Safe to run automatically without modifying working files or local branches.
+   */
+  public async fetchRemote(projectRoot: string, remoteName = 'origin'): Promise<GitSyncOperationResult> {
+    this.assertValidRemoteName(remoteName);
+    const now = new Date().toISOString();
+    const cacheKey = path.resolve(projectRoot);
+
+    if (!(await this.isGitRepository(projectRoot))) {
+      const repoState = await this.getRepoState(projectRoot);
+      return {
+        operation: 'fetch',
+        status: 'blocked',
+        message: 'Project is not initialized as a Git repository.',
+        repoState,
+      };
+    }
+
+    const remoteCheck = await this.runGit(['remote', 'get-url', remoteName], projectRoot);
+    if (remoteCheck.exitCode !== 0 || !remoteCheck.stdout.trim()) {
+      this.lastFetchByRoot.set(cacheKey, {
+        at: now,
+        reachable: false,
+        message: `Remote "${remoteName}" is not configured.`,
+      });
+      const repoState = await this.getRepoState(projectRoot);
+      return {
+        operation: 'fetch',
+        status: 'blocked',
+        message: `Remote "${remoteName}" is not configured. Add a remote URL first.`,
+        repoState,
+      };
+    }
+
+    const fetchRes = await this.runGit(['fetch', '--prune', remoteName], projectRoot);
+    if (fetchRes.exitCode !== 0) {
+      const detail = sanitizeGitRemoteDisplay((fetchRes.stderr || fetchRes.stdout || 'Remote unreachable').trim());
+      const authHint = /authentication failed|could not read username|permission denied|publickey/i.test(detail)
+        ? ' Verify your system Git credentials (SSH key or Git Credential Manager).'
+        : '';
+      const message = `Fetch from ${remoteName} failed: ${detail}${authHint}`;
+      this.lastFetchByRoot.set(cacheKey, { at: now, reachable: false, message });
+      const repoState = await this.getRepoState(projectRoot);
+      return {
+        operation: 'fetch',
+        status: 'error',
+        message,
+        repoState,
+      };
+    }
+
+    this.lastFetchByRoot.set(cacheKey, {
+      at: now,
+      reachable: true,
+      message: `Fetched ${remoteName} at ${new Date(now).toLocaleTimeString()}.`,
+    });
+    const repoState = await this.getRepoState(projectRoot);
+    const sync = repoState.remoteSync;
+    const summary = sync
+      ? sync.ahead === 0 && sync.behind === 0 && sync.upstreamBranch
+        ? `Fetched ${remoteName}: up to date with ${sync.upstreamBranch}.`
+        : sync.statusMessage
+      : `Fetched ${remoteName} successfully.`;
+
+    return {
+      operation: 'fetch',
+      status: 'success',
+      message: summary,
+      repoState,
+    };
+  }
+
+  /**
+   * Safe, approval-bound Git pull:
+   * 1. Creates a non-destructive Git checkpoint BEFORE mutating the working tree.
+   * 2. Fetches latest remote refs first.
+   * 3. Attempts fast-forward first (`--ff-only`); falls back to non-interactive merge (`--no-rebase --no-edit`).
+   * 4. Never force-resets or discards uncommitted user edits; surfaces conflicts clearly.
+   */
+  public async pullRemoteSafe(
+    projectRoot: string,
+    projectId: string,
+    remoteName = 'origin',
+  ): Promise<{ result: GitSyncOperationResult; checkpoint: GitCheckpointRecord | null }> {
+    this.assertValidRemoteName(remoteName);
+
+    const initialState = await this.getRepoState(projectRoot);
+    if (!initialState.isRepository || !initialState.currentBranch || initialState.currentBranch === 'HEAD') {
+      return {
+        checkpoint: null,
+        result: {
+          operation: 'pull',
+          status: 'blocked',
+          message: 'Cannot pull: repository is not initialized or is in a detached HEAD state.',
+          repoState: initialState,
+        },
+      };
+    }
+
+    if (initialState.hasMergeConflicts || initialState.mergeInProgress) {
+      return {
+        checkpoint: null,
+        result: {
+          operation: 'pull',
+          status: 'conflict',
+          message: 'Resolve existing merge conflicts or abort the active merge before pulling.',
+          conflictFiles: initialState.conflictFiles,
+          repoState: initialState,
+        },
+      };
+    }
+
+    const fetchResult = await this.fetchRemote(projectRoot, remoteName);
+    if (fetchResult.status === 'blocked' || fetchResult.status === 'error') {
+      return {
+        checkpoint: null,
+        result: {
+          operation: 'pull',
+          status: fetchResult.status,
+          message: fetchResult.message,
+          repoState: fetchResult.repoState,
+        },
+      };
+    }
+
+    const branchName = initialState.currentBranch;
+    const remoteBranchRef = `${remoteName}/${branchName}`;
+    const verifyRemoteBranch = await this.runGit(
+      ['rev-parse', '--verify', '--quiet', `refs/remotes/${remoteBranchRef}`],
+      projectRoot,
+    );
+    if (verifyRemoteBranch.exitCode !== 0) {
+      return {
+        checkpoint: null,
+        result: {
+          operation: 'pull',
+          status: 'up_to_date',
+          message: `Remote branch "${remoteBranchRef}" does not exist yet. Push your branch to publish it.`,
+          repoState: fetchResult.repoState,
+        },
+      };
+    }
+
+    if ((fetchResult.repoState.remoteSync?.behind ?? 0) === 0) {
+      return {
+        checkpoint: null,
+        result: {
+          operation: 'pull',
+          status: 'up_to_date',
+          message: `Already up to date with ${remoteBranchRef}.`,
+          repoState: fetchResult.repoState,
+        },
+      };
+    }
+
+    // Create a non-destructive checkpoint before attempting merge/pull
+    const checkpointTaskId = `git_pull_${Date.now()}`;
+    const checkpoint = await this.createNonDestructiveCheckpoint(
+      projectId,
+      projectRoot,
+      checkpointTaskId,
+      initialState.changedFiles.map((f) => f.relativePath),
+      `Pre-pull checkpoint before pulling ${remoteBranchRef}`,
+    );
+
+    // Try clean fast-forward first
+    const ffRes = await this.runGit(['merge', '--ff-only', remoteBranchRef], projectRoot);
+    if (ffRes.exitCode === 0) {
+      const updated = await this.getRepoState(projectRoot);
+      return {
+        checkpoint,
+        result: {
+          operation: 'pull',
+          status: 'success',
+          message: `Fast-forwarded "${branchName}" from ${remoteBranchRef}.`,
+          checkpointRef: checkpoint?.checkpointRef ?? null,
+          repoState: updated,
+        },
+      };
+    }
+
+    // Check if local dirty edits blocked fast-forward
+    const ffErr = sanitizeGitRemoteDisplay((ffRes.stderr || ffRes.stdout).trim());
+    if (/would be overwritten by merge|local changes to the following files/i.test(ffErr)) {
+      const updated = await this.getRepoState(projectRoot);
+      return {
+        checkpoint,
+        result: {
+          operation: 'pull',
+          status: 'blocked',
+          message: `Pull blocked to protect uncommitted local changes. Commit or stash your edits first. (${ffErr})`,
+          checkpointRef: checkpoint?.checkpointRef ?? null,
+          repoState: updated,
+        },
+      };
+    }
+
+    // Branches diverged -> perform safe non-interactive merge (never rebase shared history)
+    const mergeRes = await this.runGit(['merge', '--no-edit', remoteBranchRef], projectRoot);
+    const postState = await this.getRepoState(projectRoot);
+    if (mergeRes.exitCode === 0) {
+      return {
+        checkpoint,
+        result: {
+          operation: 'pull',
+          status: 'success',
+          message: `Merged updates from ${remoteBranchRef} into "${branchName}".`,
+          checkpointRef: checkpoint?.checkpointRef ?? null,
+          repoState: postState,
+        },
+      };
+    }
+
+    if (postState.hasMergeConflicts || postState.conflictFiles.length > 0) {
+      return {
+        checkpoint,
+        result: {
+          operation: 'pull',
+          status: 'conflict',
+          message: `Merge conflicts detected in ${postState.conflictFiles.length} file(s). Open each file to resolve conflicts, mark resolved, and commit — or abort the merge safely.`,
+          checkpointRef: checkpoint?.checkpointRef ?? null,
+          conflictFiles: postState.conflictFiles,
+          repoState: postState,
+        },
+      };
+    }
+
+    const mergeErr = sanitizeGitRemoteDisplay((mergeRes.stderr || mergeRes.stdout || 'Pull failed').trim());
+    const isDirtyBlock = /would be overwritten by merge|local changes to the following files/i.test(mergeErr);
+    return {
+      checkpoint,
+      result: {
+        operation: 'pull',
+        status: isDirtyBlock ? 'blocked' : 'error',
+        message: isDirtyBlock
+          ? `Pull blocked to protect uncommitted local changes. Commit your work before pulling. (${mergeErr})`
+          : `Pull failed: ${mergeErr}`,
+        checkpointRef: checkpoint?.checkpointRef ?? null,
+        repoState: postState,
+      },
+    };
+  }
+
+  /**
+   * Safe, approval-bound Git push:
+   * - Never uses `--force` or `-f`.
+   * - Checks remote status first and blocks push if local branch is behind remote.
+   * - Sets upstream tracking (`-u`) when publishing a new branch.
+   */
+  public async pushRemoteSafe(
+    projectRoot: string,
+    remoteName = 'origin',
+    setUpstream = true,
+  ): Promise<GitSyncOperationResult> {
+    this.assertValidRemoteName(remoteName);
+
+    const initialState = await this.getRepoState(projectRoot);
+    if (!initialState.isRepository || !initialState.currentBranch || initialState.currentBranch === 'HEAD') {
+      return {
+        operation: 'push',
+        status: 'blocked',
+        message: 'Cannot push: repository is not initialized or is in a detached HEAD state.',
+        repoState: initialState,
+      };
+    }
+
+    if (initialState.hasMergeConflicts || initialState.mergeInProgress) {
+      return {
+        operation: 'push',
+        status: 'blocked',
+        message: 'Cannot push while merge conflicts or an unfinished merge are active.',
+        conflictFiles: initialState.conflictFiles,
+        repoState: initialState,
+      };
+    }
+
+    const fetchResult = await this.fetchRemote(projectRoot, remoteName);
+    if (fetchResult.status === 'blocked' || fetchResult.status === 'error') {
+      return {
+        operation: 'push',
+        status: fetchResult.status,
+        message: fetchResult.message,
+        repoState: fetchResult.repoState,
+      };
+    }
+
+    const sync = fetchResult.repoState.remoteSync;
+    if ((sync?.behind ?? 0) > 0) {
+      return {
+        operation: 'push',
+        status: 'blocked',
+        message: `Push blocked: your branch is ${sync?.behind} commit(s) behind ${sync?.upstreamBranch ?? remoteName}. Pull remote changes first.`,
+        repoState: fetchResult.repoState,
+      };
+    }
+
+    if (sync?.hasUpstream && sync.ahead === 0) {
+      return {
+        operation: 'push',
+        status: 'up_to_date',
+        message: `Nothing to push: "${initialState.currentBranch}" is already up to date with ${sync.upstreamBranch}.`,
+        repoState: fetchResult.repoState,
+      };
+    }
+
+    const args =
+      setUpstream && !sync?.hasUpstream
+        ? ['push', '-u', remoteName, initialState.currentBranch]
+        : ['push', remoteName, initialState.currentBranch];
+
+    const pushRes = await this.runGit(args, projectRoot);
+    if (pushRes.exitCode !== 0) {
+      const detail = sanitizeGitRemoteDisplay((pushRes.stderr || pushRes.stdout || 'Push failed').trim());
+      const authHint = /authentication failed|could not read username|permission denied|publickey/i.test(detail)
+        ? ' Verify your system Git credentials (SSH key or Git Credential Manager).'
+        : '';
+      const updated = await this.getRepoState(projectRoot);
+      return {
+        operation: 'push',
+        status: 'error',
+        message: `Push to ${remoteName}/${initialState.currentBranch} failed: ${detail}${authHint}`,
+        repoState: updated,
+      };
+    }
+
+    // Update fetch cache and refresh state
+    const now = new Date().toISOString();
+    this.lastFetchByRoot.set(path.resolve(projectRoot), {
+      at: now,
+      reachable: true,
+      message: `Pushed to ${remoteName}/${initialState.currentBranch}.`,
+    });
+    const updated = await this.getRepoState(projectRoot);
+    return {
+      operation: 'push',
+      status: 'success',
+      message: `Pushed "${initialState.currentBranch}" to ${remoteName}/${initialState.currentBranch}.`,
+      repoState: updated,
+    };
+  }
+
+  /**
+   * Marks a conflicted file as resolved (`git add -- <path>`) ONLY after verifying
+   * no unresolved Git conflict markers remain in the file on disk.
+   */
+  public async markConflictResolved(projectRoot: string, relativePath: string): Promise<GitSyncOperationResult> {
+    const { absolutePath, normalizedRelative } = resolveWithinProject(projectRoot, relativePath);
+    if (fs.existsSync(absolutePath)) {
+      const content = fs.readFileSync(absolutePath, 'utf8');
+      if (/^<<<<<<<\s/m.test(content) || /^=======\s*$/m.test(content) || /^>>>>>>>\s/m.test(content)) {
+        const repoState = await this.getRepoState(projectRoot);
+        return {
+          operation: 'mark_resolved',
+          status: 'blocked',
+          message: `"${normalizedRelative}" still contains Git conflict markers (<<<<<<< / ======= / >>>>>>>). Remove them in the editor before marking resolved.`,
+          conflictFiles: repoState.conflictFiles,
+          repoState,
+        };
+      }
+    }
+
+    const addRes = await this.runGit(['add', '--', normalizedRelative], projectRoot);
+    const repoState = await this.getRepoState(projectRoot);
+    if (addRes.exitCode !== 0) {
+      return {
+        operation: 'mark_resolved',
+        status: 'error',
+        message: `Failed to stage resolved file "${normalizedRelative}": ${addRes.stderr}`,
+        repoState,
+      };
+    }
+
+    const remaining = repoState.conflictFiles.length;
+    return {
+      operation: 'mark_resolved',
+      status: 'success',
+      message:
+        remaining === 0
+          ? `Marked "${normalizedRelative}" resolved. All conflicts resolved — commit to finish the merge.`
+          : `Marked "${normalizedRelative}" resolved. ${remaining} conflicted file(s) remaining.`,
+      conflictFiles: repoState.conflictFiles,
+      repoState,
+    };
+  }
+
+  /**
+   * Safely aborts an in-progress merge (`git merge --abort`) and restores the pre-merge state.
+   */
+  public async abortMergeSafe(projectRoot: string): Promise<GitSyncOperationResult> {
+    const initialState = await this.getRepoState(projectRoot);
+    if (!initialState.mergeInProgress && !initialState.hasMergeConflicts) {
+      return {
+        operation: 'abort_merge',
+        status: 'blocked',
+        message: 'No active merge is in progress.',
+        repoState: initialState,
+      };
+    }
+
+    const abortRes = await this.runGit(['merge', '--abort'], projectRoot);
+    const repoState = await this.getRepoState(projectRoot);
+    if (abortRes.exitCode !== 0) {
+      return {
+        operation: 'abort_merge',
+        status: 'error',
+        message: `Failed to abort merge: ${abortRes.stderr || abortRes.stdout}`,
+        repoState,
+      };
+    }
+
+    return {
+      operation: 'abort_merge',
+      status: 'success',
+      message: 'Merge aborted safely. Working tree restored to pre-merge state.',
+      repoState,
+    };
+  }
+
+  /**
    * Lists all Git worktrees associated with a repository and checks each
    * worktree's uncommitted change state without modifying anything on disk.
    */
@@ -606,6 +1160,12 @@ export class GitService {
   private assertValidBranchName(branchName: string): void {
     if (!branchName || branchName.startsWith('-') || /\s|\.\.|~|\^|:|\?|\*|\[|\\/.test(branchName)) {
       throw new Error(`Invalid Git branch name: "${branchName}"`);
+    }
+  }
+
+  private assertValidRemoteName(remoteName: string): void {
+    if (!remoteName || !/^[a-zA-Z0-9._-]+$/.test(remoteName)) {
+      throw new Error(`Invalid Git remote name: "${remoteName}"`);
     }
   }
 }

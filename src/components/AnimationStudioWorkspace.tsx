@@ -67,6 +67,8 @@ import { ContextualHelp } from './ContextualHelp';
 import { ScrollableTabBar } from './ScrollableTabBar';
 import { Skeletal2DPreviewCanvas } from './Skeletal2DPreviewCanvas';
 import { Character3DPreviewCanvas } from './Character3DPreviewCanvas';
+import { getAnimationProviderCompatibility } from '../utils/animationProviderLabels';
+import { resolveActiveActorMemberId } from '../utils/actorIdentity';
 import type { DeferredCacheStatus } from '../hooks/useDeferredWorkspaceCache';
 
 export type AnimationStudioSubTab =
@@ -240,7 +242,7 @@ export function AnimationStudioWorkspace({
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
 
-  const actorId = activeMemberId ?? 'member_owner';
+  const actorId = resolveActiveActorMemberId(activeMemberId);
 
   // --- Create Animation Project Form ---
   const [projName, setProjName] = useState('Hero Locomotion & Combat Pack');
@@ -802,7 +804,7 @@ export function AnimationStudioWorkspace({
                   </h2>
                   <ContextualHelp
                     title="Four Animation Categories"
-                    explanation="All four animation categories are represented in the architecture. Global Phase 5 provides 2D Frame-by-Frame and structured 2D Skeletal Animation (Available with limitations). 3D Character and VFX & Environment remain honestly marked Planned / Not yet implemented and return HTTP 501 if requested."
+                    explanation="All four animation categories are represented in the architecture. 2D Frame-by-Frame, 2D Skeletal Animation, and 3D Character Animation (Unity .anim YAML + Rig JSON) are Available with limitations. VFX & Environment remains honestly marked Planned / Not yet implemented and returns HTTP 501 if requested."
                     helpTopicId="chapter-g"
                     onOpenHelpTopic={onOpenHelpTopic}
                   />
@@ -1047,24 +1049,11 @@ export function AnimationStudioWorkspace({
                       className="w-full px-2 py-1.5 bg-[#0e1116] border border-[#2a3346] rounded text-slate-100"
                     >
                       {(workspace?.providers ?? []).map((p) => {
-                        const supportsType = p.supportedAnimationTypes.includes(animationType);
-                        const rigCompatible =
-                          animationType !== '2d_skeletal' || Boolean(p.supportsStructuredSkeletalRig);
-                        const motion3dCompatible =
-                          animationType !== '3d_character' || Boolean(p.supportsStructured3DMotion);
-                        const selectable = supportsType && rigCompatible && motion3dCompatible && p.availability !== 'BLOCKED_BY_MISSING_CREDENTIALS';
+                        const { selectable, suffix } = getAnimationProviderCompatibility(p, animationType);
                         return (
                           <option key={p.providerId} value={p.providerId} disabled={!selectable}>
                             {p.displayName} [{p.availability}]
-                            {!motion3dCompatible
-                              ? ' — No Structured 3D Motion'
-                              : !rigCompatible
-                                ? ' — Raster Visual Only (No Structured Rig)'
-                                : !supportsType
-                                  ? ' — Unsupported Category'
-                                  : p.availability === 'BLOCKED_BY_MISSING_CREDENTIALS'
-                                    ? ' — Blocked (Missing Credentials)'
-                                    : ''}
+                            {suffix}
                           </option>
                         );
                       })}
@@ -1292,6 +1281,49 @@ export function AnimationStudioWorkspace({
                   Looping cycle (enables loop continuity check in Visual Consistency Validator)
                 </label>
 
+                {(!selectedAnimProjId || !selectedContractId || !taskTitle.trim()) && (
+                  <div className="p-2.5 bg-amber-950/35 border border-amber-800/60 rounded text-[11px] text-amber-200 space-y-1.5">
+                    <div className="font-medium text-amber-300">Complete prerequisites before staging an animation task:</div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-amber-200/90">
+                      {!selectedAnimProjId && (
+                        <li>
+                          {(workspace?.animationProjects ?? []).length === 0
+                            ? 'Create an Animation Project on the Dashboard tab first.'
+                            : 'Select an Animation Project above.'}
+                        </li>
+                      )}
+                      {!selectedContractId && (
+                        <li>
+                          {approvedContracts.length === 0
+                            ? 'Compile and approve an Asset Production Contract in Art Direction first.'
+                            : 'Select an Approved Art Direction Contract above.'}
+                        </li>
+                      )}
+                      {!taskTitle.trim() && <li>Enter a descriptive Task Title.</li>}
+                    </ul>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {(workspace?.animationProjects ?? []).length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSubTab('dashboard')}
+                          className="px-2 py-1 text-[11px] font-medium bg-[#141821] hover:bg-[#1d2534] border border-amber-700/70 text-amber-200 rounded"
+                        >
+                          Go to Dashboard
+                        </button>
+                      )}
+                      {approvedContracts.length === 0 && onSwitchToArtDirection && (
+                        <button
+                          type="button"
+                          onClick={onSwitchToArtDirection}
+                          className="px-2 py-1 text-[11px] font-medium bg-[#141821] hover:bg-[#1d2534] border border-amber-700/70 text-amber-200 rounded"
+                        >
+                          Open Art Direction
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <button
                     type="button"
@@ -1333,7 +1365,7 @@ export function AnimationStudioWorkspace({
                         'Staged animation task and job (awaiting explicit human approval).',
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium rounded"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium rounded"
                   >
                     <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                     Stage Animation Task

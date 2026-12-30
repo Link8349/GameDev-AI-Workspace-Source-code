@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Download,
+  GitBranch,
   HelpCircle,
   Info,
   LifeBuoy,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 
 import { APP_VERSION_TAG } from '../../shared/workspaceCapabilities';
+import { SQLITE_MIGRATION_COUNT, SQLITE_MIGRATION_RANGE_LABEL } from '../../shared/migrationRegistry';
 
 export type FeatureAvailabilityLabel =
   | 'Available'
@@ -205,6 +207,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
           'Context Attachment Chips: Click file chips (or use Right Inspector → Attach File to Agent Context) to send exact file contents. The app also injects project engine info, active team file claims, and pinned Shared Knowledge automatically.',
           'Model Selector: Lets you inspect or switch the Gemini CLI model used for responses (note: live model execution requires Desktop + authenticated Gemini CLI).',
           'Unity Context Bar & "Propose Unity Action" Drawer: When a Unity project is active, Gemini Agent shows the detected Unity version, CLI status, and Pipeline status, and lets you stage structured Unity proposals (Diagnostics, Run Edit/Play Tests, Build, Recompile) that ALWAYS require explicit human Approve & Execute.',
+          'Live Agent Activity Card (AI Studio-style): When you send a prompt in Gemini Agent, a live status card appears directly at the bottom of the conversation showing real observed phases (Preparing → Running → Using Tool → Streaming → Awaiting Approval), an elapsed timer, expandable steps, live streaming preview, and a Stop button. As soon as the agent finishes, the live card is replaced cleanly by the final response with a compact collapsible summary bar ("Completed in X.Xs · N steps").',
           'Persian / RTL & Mixed-Language Support: Writing prompts in Persian or Arabic automatically aligns paragraphs right-to-left while keeping code snippets, file paths (`Assets/Scripts/Player.cs`), and commands left-to-right so paths never get scrambled.',
         ],
       },
@@ -308,46 +311,57 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     category: 'chapters',
     availability: 'Available with limitations',
     summary:
-      'Use the built-in Git sidebar and Bottom Panel to initialize repositories, create branches, inspect changed files, write validated commits, run non-destructive Safe Reverts, and understand Git Checkpoints vs File Snapshots.',
+      'Use the built-in Git sidebar and Bottom Panel to initialize repositories, connect remotes, automatically check remote status (Fetch), approve selective Commits, Pulls, and Pushes, resolve merge conflicts safely, and run non-destructive Safe Reverts.',
     body: [
       {
         heading: 'A. What Is This Section & When to Use It?',
         paragraphs: [
-          'Git is your game project\'s permanent time machine. Open **Left Sidebar → Git** whenever you want to save a milestone commit, start a safe side branch for a new feature, or undo an earlier commit cleanly without losing history.',
+          'Git is your game project\'s permanent time machine and team synchronization engine. Open **Left Sidebar → Git** whenever you want to connect a remote repository, review incoming/outgoing commits (`ahead / behind`), commit selected files, pull updates with an automatic safety checkpoint, push to your team remote, or resolve merge conflicts.',
         ],
       },
       {
         heading: 'B. Before You Start',
         bullets: [
           'Electron Desktop requires Git installed on your workstation (`git --version`).',
-          'Browser Preview includes a simulated Git state for exploring branches and commits safely.',
-          'Pushing or pulling to remote hosts (GitHub, GitLab, Bitbucket) uses your workstation\'s existing SSH keys or Git Credential Manager (`Requires external configuration or credentials`).',
+          'Browser Preview includes an interactive simulated Git repository (`origin`, `ahead / behind`, Pull/Push/Conflict flows) so you can preview every workflow safely.',
+          'Remote Git authentication (GitHub, GitLab, Bitbucket) relies on your workstation\'s existing SSH keys or Git Credential Manager (`Requires external configuration or credentials`). Embedded URL credentials are automatically redacted before display or logging.',
         ],
       },
       {
-        heading: 'C. Step-by-Step: Branching, Committing & Safe Reverting',
+        heading: 'C. Step-by-Step: Remote Sync, Selective Commits & Explicit Approvals',
         steps: [
           'Click the "Git" tab in the Left Sidebar. If your folder is not a Git repository yet, click "Initialize Git Repository".',
-          'To test an idea safely without affecting `main`, click "Create Branch" and give it a clear name (for example `feature/dash-physics`).',
-          'Review modified files (`M` modified, `A` added, `D` deleted, `?` untracked) in the Changed Files list.',
-          'Type a clear commit message (blank or whitespace-only messages are intentionally disabled to prevent empty commits) and click "Commit Changes".',
-          'To undo an older commit safely, click "Safe Revert" next to that commit and confirm in the Destructive Action modal. This creates a clean inverse commit (`git revert --no-edit`) rather than erasing history.',
+          'In the Remote Sync card, click "Connect Remote" (or "Edit") to configure `origin`. Once connected, the workspace runs automatic read-only `git fetch` checks when opening the project, focusing the window, and every 2 minutes to keep `ahead · behind` counts fresh.',
+          'Review changed files (`M` modified, `A` added, `D` deleted, `?` untracked) and toggle checkboxes if you only want to commit specific files. Type a clear commit message and click "Review & Commit", then confirm inside the explicit Git Approval modal.',
+          'Click "Pull" to bring down remote commits. After your explicit approval, the workspace records a non-destructive pre-pull Git checkpoint (`refs/gamedev-ai/checkpoints/...`) before running a safe fast-forward or merge pull.',
+          'Click "Push" to publish your commits (with automatic `-u` upstream setup on new branches). Push is blocked if your branch is behind remote, and `--force` is never used.',
+          'To undo an older commit safely, click "Safe Revert" next to that commit and confirm in the Destructive Action modal (`git revert --no-edit`).',
         ],
         warning:
-          'GameDev AI Workspace NEVER runs automatic `git reset --hard`, `git clean -fd`, or `git push --force`. Your uncommitted edits and shared history are protected.',
+          'GameDev AI Workspace NEVER runs automatic `git reset --hard`, `git clean -fd`, or `git push --force`. Every Commit, Pull, Push, and Merge Abort requires your explicit human approval.',
       },
       {
-        heading: 'D. Git Checkpoints vs File Recovery Snapshots',
+        heading: 'D. Handling Merge Conflicts Safely',
+        steps: [
+          'If a Pull encounters conflicting edits, a red "Merge Conflicts" banner appears in Left Sidebar → Git and Bottom Panel → Git Status.',
+          'Click "Open" next to a conflicted file to edit it in Monaco Editor and remove all `<<<<<<<`, `=======`, and `>>>>>>>` markers, then save (`Ctrl+S`).',
+          'Click "Resolved" next to that file — the backend verifies no conflict markers remain before staging it (`git add`).',
+          'Once all conflicts are resolved, commit the merge. Or click "Abort Merge" (requires explicit approval) to cleanly cancel the merge and return to your pre-merge state.',
+        ],
+      },
+      {
+        heading: 'E. Git Checkpoints vs File Recovery Snapshots',
         bullets: [
-          'Non-Destructive Git Checkpoints: Stored under `refs/gamedev-ai/checkpoints/<taskId>` using `git stash create` + `git update-ref` without touching your working tree or staging area.',
+          'Non-Destructive Git Checkpoints: Stored under `refs/gamedev-ai/checkpoints/<taskId>` (including pre-pull checkpoints) using `git stash create` + `git update-ref` without touching your working tree or staging area.',
           'Pre-Change File Snapshots: Exact before/after file contents + SHA-256 hashes stored in SQLite for every file edited by an approved AI task or Unity package install — works even in projects without Git initialized.',
         ],
       },
       {
-        heading: 'E. Common Errors & Limitations',
+        heading: 'F. Common Errors & Limitations',
         bullets: [
-          '"Commit Changes" button is disabled: Either there are zero changed files, your commit message is blank/whitespace, or Git is not initialized yet.',
-          'Merge conflict alert in Bottom Panel → Git Status: Resolve conflicted files carefully in the Editor before committing; the app never silently auto-merges conflicts.',
+          '"Review & Commit" button is disabled: Either there are zero changed files selected, your commit message is blank/whitespace, or Git is not initialized yet.',
+          '"Mark Resolved" blocked: Conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) were still found in the saved file; remove all markers and save before marking resolved.',
+          'Push blocked while behind remote: Run Fetch and Pull first so you never overwrite teammate commits.',
         ],
       },
     ],
@@ -753,7 +767,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       {
         heading: 'H. Honest Limitations, Unverified Modes & Availability',
         bullets: [
-          'Native Unity CLI & Optional Pipeline: `Available with limitations` — real execution requires Windows 11 Electron Desktop + user-installed standalone `unity` CLI + Unity Editor. Browser Preview honestly reports `Not Detected` and does not simulate passing builds or tests.',
+          'Native Unity CLI & Optional Pipeline: `Available with limitations` — real execution requires Windows 11 Electron Desktop + user-installed standalone `unity` CLI + Unity Editor. Browser Preview honestly reports `Not Detected`, disables the 5 Gemini Agent Unity Action proposal presets with inline guidance, and does not simulate passing builds or tests.',
           'Windows 11 Live Verification Status: Automated security tests verify approval spoofing, IPC forgery, Pipeline version/localhost guards, and command safety using deterministic local fixtures; live end-to-end validation against a real Windows 11 Unity 6.0+ Editor requires testing on Windows 11 with Unity installed.',
           'Unverified / Unavailable Modes: Arbitrary `unity command script eval` is permanently disabled; Orca-managed Unity execution is blocked (`ORCA_UNITY_EXECUTION_FORBIDDEN`); unattended Gemini CLI Pipeline automation remains fail-closed unless an isolated shell-disabled policy is verified.',
         ],
@@ -773,7 +787,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         heading: 'A. Using the Help & Documentation Workspace',
         bullets: [
           'Search Bar: Type any word (for example `unity pipeline`, `rollback`, `SHA-256`, `Art Bible`, or `Ctrl+S`) to filter chapters, tutorials, glossary terms, and troubleshooting tips instantly.',
-          'Category Filter Tabs: Quickly switch between All sections, Operational Chapters (A–O), Practical Tutorials (1–14), Beginner Glossary & Troubleshooting, and Planned Roadmap.',
+          'Category Filter Tabs: Quickly switch between All sections, Operational Chapters (A–O), Practical Tutorials (1–15), Beginner Glossary & Troubleshooting, and Planned Roadmap — or use the Quick-Jump buttons (**5-Min Quickstart**, **Git Sync Guide**, **Unity CLI Guide**, **Glossary**, **Troubleshooting**).',
           'Contextual Help (`?`) Buttons: Found inside Execution, Unity CLI, Art Direction, and Animation Studio. Clicking a `?` tooltip gives a quick explanation and a direct link to open the matching Help chapter.',
           'Export `.md` & Print / PDF: Export the entire synchronized guide (`v1.2.0`) as a Markdown file or print/save it as a PDF for offline reading. The standalone file in the repository is `docs/USER_GUIDE.md`.',
         ],
@@ -781,11 +795,13 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       {
         heading: 'B. Every Application Modal Explained',
         bullets: [
-          'Register Local Game Project Modal (Top Bar → Register Project): Lets you pick a local folder (Desktop) or virtual path (Browser Preview), name the project, and choose Unity, Unreal, or Custom engine.',
-          'Text Prompt Modal: Used when creating a new file, creating a new folder, renaming an entry, or creating a new Git branch. Press `Escape` or click Cancel to abort safely.',
-          'Confirm File Deletion Modal: Appears before deleting any file from the Project Explorer, showing the exact path and logging the deletion in Activity Log.',
+          'Register Local Game Project Modal (Top Bar → Register Project): Lets you pick a local folder (Desktop) or virtual path (Browser Preview), name the project, and choose Unity, Unreal, or Custom engine. In Browser Preview, custom registered projects, virtual file edits, Git state, and conversations persist locally in browser `localStorage` across page reloads.',
+          'Text Prompt Modal: Used when creating a new file, creating a new folder, renaming an entry, or creating a new Git branch. Inputs and errors reset cleanly on reopen, and pressing `Escape` or clicking Cancel aborts safely.',
+          'Confirm File Deletion Modal: Appears before deleting any file from the Project Explorer, showing the exact path, locking against duplicate clicks, reporting any deletion errors inline, and logging the deletion in Activity Log.',
           'Confirm Destructive Action Modal: Appears before high-impact actions such as Snapshot Restore, Task Rollback, or Git Safe Revert. For your safety, **Cancel is focused by default**, pressing `Escape` or clicking outside cancels safely, affected files and warnings are listed clearly, and a single-execution lock prevents accidental double-clicks.',
-          'Desktop Runtime & Windows 11 Download Modal (Top Bar → Desktop/Preview button): Shows your current runtime (`Electron Desktop` vs `Browser Preview`), explains SQLite automatic upgrade migrations (`Migrations 001–012, 12 migrations`), and offers the Windows 11 package download in Browser Preview.',
+          'Git Sync Approval Modal (Left Sidebar → Git): Appears before mutating Git operations (**Commit**, **Pull**, **Push**, or **Abort Merge**), summarizing branch, remote, selected files, pre-pull checkpoint protection, and requiring explicit human approval.',
+          'Desktop Updates Modal (Top Bar → Updates): Shows current version, distribution (`Installed Windows 11 Setup`, `Windows Portable`, `Browser Preview`, or `Unpackaged Dev`), signing status (`Authenticode Signed` vs `Unsigned QA Build`), sanitized release notes, manual **Check for Updates**, explicit-approval **Download Update** with progress bar, **Pre-Install Safety Guards** (blocking immediate restart if unsaved editor tabs, active agent/execution/Unity tasks, or unfinished Git merges exist), optional automatic pre-update SQLite backup, and **Restart & Install** / **Install on Quit** controls.',
+          `Desktop Runtime & Windows 11 Download Modal (Top Bar → Desktop/Preview button): Shows your current runtime (\`Electron Desktop\` vs \`Browser Preview\`), explains SQLite automatic upgrade migrations (\`${SQLITE_MIGRATION_RANGE_LABEL}, ${SQLITE_MIGRATION_COUNT} migrations\`), and offers the Windows 11 package download in Browser Preview.`,
         ],
       },
       {
@@ -809,7 +825,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
   },
 
   // =========================================================================
-  // PRACTICAL TUTORIALS (1 – 14)
+  // PRACTICAL TUTORIALS (1 – 15)
   // =========================================================================
   {
     id: 'tutorial-1',
@@ -1302,6 +1318,83 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       },
     ],
   },
+  {
+    id: 'tutorial-15',
+    code: 'Tutorial 15',
+    title: 'Full Git Remote Sync, Selective Commits & Conflict Resolution',
+    category: 'tutorials',
+    availability: 'Available with limitations',
+    summary:
+      'Practical end-to-end guide for the Git Remote Sync workflow: connecting a remote, automatic Fetch status checks, selective file commits, approval-gated Pull & Push with automatic safety checkpoints, and guided Merge Conflict resolution.',
+    body: [
+      {
+        heading: 'What This Feature Does',
+        paragraphs: [
+          'The **Git Remote Sync** workflow in **Left Sidebar → Git** lets you keep your game project synchronized with a remote Git repository (such as GitHub, GitLab, or Bitbucket) without leaving the workspace or risking silent history overwrites. Read-only status checks (`git fetch`) run automatically, while every state-changing action (**Commit**, **Pull**, **Push**, and **Abort Merge**) pauses for explicit human confirmation inside the **Git Sync Approval Modal**.',
+        ],
+        bullets: [
+          '**Automatic Read-Only Fetch**: Checks remote tracking status on project open, when the window regains focus, and every 2 minutes, updating the `ahead · behind` counters without mutating your working tree.',
+          '**Selective Commits**: Check or uncheck individual changed files (`M`, `A`, `D`, `?`) before opening **Review & Commit** so unrelated local work stays untouched.',
+          '**Safe Pull with Pre-Pull Checkpoint**: Before running `git pull`, the backend records a non-destructive Git checkpoint (`refs/gamedev-ai/checkpoints/...`) so you always have a clean recovery anchor.',
+          '**Safe Push (No Force-Push)**: Pushes only the active branch (setting `-u` upstream automatically if needed), refuses to push when local history is behind remote, and never uses `--force`.',
+          '**Guided Conflict Resolution**: Detects unmerged paths, lets you open conflicted files straight in the Monaco editor, validates that `<<<<<<<`, `=======`, and `>>>>>>>` markers are actually removed before allowing **Resolved**, or lets you cancel cleanly with approval-gated **Abort Merge**.',
+        ],
+      },
+      {
+        heading: 'Prerequisites',
+        bullets: [
+          '**Electron Desktop**: Git installed and available on your system `PATH` (verify with `git --version` in PowerShell or Terminal).',
+          '**Remote Authentication** (`Requires external configuration or credentials`): Configure your workstation\'s SSH key or Git Credential Manager (`git credential-manager`) for GitHub/GitLab/Bitbucket before pulling or pushing. Embedded credentials inside remote URLs are redacted automatically before display or logging.',
+          '**Initialized Repository**: Your project folder must be a Git repository (click **Initialize Git Repository** in **Left Sidebar → Git** if it is not yet initialized).',
+          '**Browser Preview Note**: Browser Preview includes an interactive simulated Git repository (`origin`, `ahead / behind`, Pull, Push, and Merge Conflict simulation) persisted in `localStorage` so you can practice every step safely without touching a real remote.',
+        ],
+      },
+      {
+        heading: 'Step-by-Step: Daily Sync Workflow (Connect → Fetch → Commit → Pull → Push)',
+        steps: [
+          'Open **Left Sidebar → Git**. If your project is not yet a Git repository, click **Initialize Git Repository**.',
+          'In the **Remote Sync** card, click **Connect Remote** (or **Edit**), enter the remote name (`origin`) and repository HTTPS or SSH URL, and save. Confirm the sanitized URL appears in the card.',
+          'Click **Fetch** anytime for an immediate read-only refresh (or let the 2-minute / window-focus auto-fetch keep status current). Inspect the `↑ ahead · ↓ behind` counters to see whether your branch has outgoing or incoming commits.',
+          'In **Changed Files**, review modified (`M`), added (`A`), deleted (`D`), or untracked (`?`) entries. Toggle file checkboxes to choose exactly which files belong in this commit (or use **Select All** / **Clear**).',
+          'Type a clear commit message (for example `Fix player coyote-time jump reset`), click **Review & Commit**, verify the exact file list inside the **Git Sync Approval Modal**, and click **Approve & Commit**.',
+          'If your branch is behind remote (`↓ behind > 0`), click **Pull**, confirm inside the **Git Sync Approval Modal**, and verify the pre-pull checkpoint notice appears in **Bottom Panel → Recovery / Output**.',
+          'Once your branch is up to date with remote (`↓ behind = 0`) and has local commits (`↑ ahead > 0`), click **Push**, review the branch/remote summary in the approval modal, and click **Approve & Push**.',
+        ],
+      },
+      {
+        heading: 'Step-by-Step: Resolving a Merge Conflict Safely',
+        steps: [
+          'If a Pull encounters conflicting edits on the same lines, the **Merge Conflicts** banner appears automatically in **Left Sidebar → Git** listing every conflicted file.',
+          'Click **Open** next to a conflicted file to open it directly in the **Code Editor**.',
+          'Locate the Git conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`), keep the correct code, delete all marker lines, and save with `Ctrl+S` (or `Cmd+S`).',
+          'Return to **Left Sidebar → Git** and click **Resolved** next to that file. The workspace re-reads the file on disk and stages it ONLY if zero conflict markers remain.',
+          'After every conflicted file is resolved, enter a merge commit message and approve **Review & Commit** to complete the merge — OR click **Abort Merge** and confirm in the approval modal to cancel the merge cleanly and return to your pre-pull state.',
+        ],
+        warning:
+          'Never force-push or delete a dirty repository to bypass a merge conflict. If you are unsure how to merge a teammate\'s C# or Unity scene change, use **Abort Merge** first and coordinate in **Top Bar → Team**.',
+      },
+      {
+        heading: 'Common Issues & How to Fix Them',
+        bullets: [
+          '**Review & Commit button is disabled**: Either zero files are checked in Changed Files or the commit message is empty/whitespace. Check at least one file and enter a non-empty message.',
+          '**Push is blocked while behind remote**: Your local branch is missing remote commits (`↓ behind > 0`). Run **Pull** first, resolve any conflicts if prompted, and then click **Push**.',
+          '**Mark Resolved is rejected with "Conflict markers still present"**: One or more `<<<<<<<`, `=======`, or `>>>>>>>` lines are still in the file or the file has unsaved edits in the editor. Remove all markers, press `Ctrl+S`, and click **Resolved** again.',
+          '**Fetch / Pull / Push fails with authentication or timeout error**: The workspace runs Git non-interactively (`GIT_TERMINAL_PROMPT=0`) so it never hangs on hidden password prompts. Verify your SSH key (`ssh -T git@github.com`) or sign in via Git Credential Manager in PowerShell/Terminal, then retry.',
+          '**Pull blocked due to uncommitted local edits**: Commit your local changes first (or discard unintended edits) so incoming remote changes cannot overwrite unsaved work.',
+        ],
+      },
+      {
+        heading: 'Success Checklist',
+        checklist: [
+          'Remote `origin` connected and sanitized URL visible in Left Sidebar → Git.',
+          'Automatic or manual Fetch updated `ahead · behind` counters without mutating local files.',
+          'Selected files committed through the explicit Git Sync Approval Modal.',
+          'Pull recorded an automatic pre-pull checkpoint and Push completed without `--force`.',
+          'Any merge conflict was either cleanly resolved (zero markers remaining) or safely aborted.',
+        ],
+      },
+    ],
+  },
 
   // =========================================================================
   // BEGINNER REFERENCE: GLOSSARY & TROUBLESHOOTING
@@ -1380,7 +1473,10 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       {
         heading: '3. Git & Unity CLI / Pipeline Issues',
         bullets: [
-          'Symptom: Git "Commit Changes" button stays disabled → Cause: Either there are no modified files or the commit message is empty/whitespace. Fix: Type a real commit message describing your change.',
+          'Symptom: Git "Review & Commit" button stays disabled → Cause: No files are checked in Changed Files or the commit message is empty/whitespace. Fix: Select at least one changed file and type a descriptive commit message.',
+          'Symptom: Git "Push" is blocked while behind remote → Cause: Remote has newer commits (`↓ behind > 0`) and safe push never uses `--force`. Fix: Click "Pull" (which creates an automatic pre-pull checkpoint), resolve any conflicts, then click "Push".',
+          'Symptom: Git "Resolved" button rejects a conflicted file → Cause: `<<<<<<<`, `=======`, or `>>>>>>>` markers still exist in the saved file on disk. Fix: Remove every marker in the Code Editor, press `Ctrl+S`, then click "Resolved" again (or click "Abort Merge" to cancel safely).',
+          'Symptom: Git Fetch / Pull / Push reports an authentication or credential error → Cause: Non-interactive Git (`GIT_TERMINAL_PROMPT=0`) cannot pop up terminal password prompts. Fix: Sign in once via Git Credential Manager or verify your SSH key (`ssh -T git@github.com`) in PowerShell/Terminal, then click "Fetch" again.',
           'Symptom: Unity CLI shows "Not Detected" → Fix: Install the official standalone `unity` CLI on Windows 11, verify `unity --version` in PowerShell, or set `GAMEDEV_UNITY_CLI_BIN` (preferred) / `UNITY_CLI_PATH`, then click "Refresh Unity Diagnostics".',
           'Symptom: Unity Build stops with "Output path already exists" → Cause: Built-in overwrite guard protecting an earlier build. Fix: Pick a fresh folder name OR explicitly tick overwrite confirmation if you intend to replace the previous build.',
           'Symptom: Unity Test run ended early or Editor crashed → Status is honestly marked Failed/Incomplete (never Passed). Open the preserved raw log in Execution → Unity CLI to inspect compiler or Editor crash lines.',
@@ -1409,7 +1505,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
           'VFX & Environment Animation Module (Flipbooks, Textures, Shaders, Unity Particle System Export): Planned / Not yet implemented — Global Phase 7.',
           'Advanced Organization Recipe Library, Cross-Category Recipe Composition & Cost Analytics: Planned / Not yet implemented — Global Phase 7.',
           'Token Benchmark Suite D (Blender Integration): Deferred until a real Blender integration exists.',
-          'Production Desktop Auto-Updater: Deferred pending Authenticode code-signing credentials and separate release approval.',
+          'Desktop Auto-Updater Signed Production Releases: In-app update detection, Top Bar indicator, Desktop Updates modal, pre-install safety guards, SQLite backup, and the Windows 11 GitHub Actions `v*` release workflow (`.github/workflows/release.yml` publishing NSIS Setup, `.blockmap`, `latest.yml`, Portable `.exe`, and `SHA256SUMS.txt`) are implemented (`Available with limitations` — see `docs/RELEASE_AND_AUTO_UPDATE.md`). Builds remain `Unsigned QA Build` until Windows Authenticode secrets (`WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD`) are configured in GitHub Actions.',
         ],
       },
     ],
@@ -1659,6 +1755,14 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
           </button>
           <button
             type="button"
+            onClick={() => jumpToTopic('tutorial-15')}
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded bg-[#182133] hover:bg-[#202d45] text-sky-300 border border-sky-900/60 whitespace-nowrap"
+          >
+            <GitBranch className="w-3 h-3" aria-hidden="true" />
+            Git Sync Guide
+          </button>
+          <button
+            type="button"
             onClick={() => jumpToTopic('chapter-n')}
             className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded bg-[#182133] hover:bg-[#202d45] text-emerald-300 border border-emerald-900/60 whitespace-nowrap"
           >
@@ -1694,7 +1798,7 @@ export function HelpDocumentationWorkspace({ initialTopicId }: HelpDocumentation
           [
             { id: 'all', label: 'All Sections' },
             { id: 'chapters', label: 'Chapters (A–O)' },
-            { id: 'tutorials', label: 'Tutorials (1–14)' },
+            { id: 'tutorials', label: 'Tutorials (1–15)' },
             { id: 'reference', label: 'Glossary & Troubleshooting' },
             { id: 'roadmap', label: 'Planned Roadmap' },
           ] as const

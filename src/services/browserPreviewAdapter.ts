@@ -5,16 +5,27 @@ import {
   type RecoveryAuditEvent,
 } from '../../shared/approvalStateSync';
 import { computeBrowserSha256 } from '../utils/webCryptoSha256';
+import {
+  loadPreviewStateFromStorage,
+  savePreviewStateToStorage,
+  type StorageLike,
+} from '../utils/previewPersistence';
 import { authFetch } from '../lib/firebase.ts';
+import { GITHUB_UPDATE_REPO, isAllowedUpdateReleaseUrl } from '../../shared/updateConfig';
 import type {
   ActivityLogEntry,
   AddTeamMemberInput,
+  AgentStreamEventPayload,
   AnimationAssetVersionRecord,
   AnimationCostBudgetRecord,
   AnimationGenerationJobRecord,
   AnimationProjectRecord,
   AnimationStudioWorkspaceSnapshot,
   AnimationTaskRecord,
+  AppUpdateDownloadInput,
+  AppUpdateInstallInput,
+  AppUpdateInstallResult,
+  AppUpdateState,
   ApprovalBatch,
   ApproveAnimationJobInput,
   ApproveArtBibleVersionInput,
@@ -59,6 +70,7 @@ import type {
   GeminiCliStatus,
   GitCheckpointRecord,
   GitRepoState,
+  GitSyncOperationResult,
   ManagedWorktreeRecord,
   OrcaDiagnosticsReport,
   PlanUnityImportInput,
@@ -527,7 +539,7 @@ function createSeededStores(): Map<string, PreviewProjectStore> {
     projectId: unityProject.id,
     title: 'Character Momentum Movement System',
     cliSessionId: 'preview-fixture-session-01',
-    model: 'gemini-2.5-pro',
+    model: 'gemini-3.8-flash',
     createdAt: '2026-12-15T08:10:00.000Z',
     updatedAt: '2026-12-15T08:12:00.000Z',
   };
@@ -637,6 +649,18 @@ function createSeededStores(): Map<string, PreviewProjectStore> {
       ],
       hasMergeConflicts: false,
       conflictFiles: [],
+      mergeInProgress: false,
+      remoteSync: {
+        remoteName: 'origin',
+        remoteUrl: 'https://github.com/studio/chronostride-unity.git',
+        upstreamBranch: 'origin/feat/momentum-movement',
+        reachable: true,
+        ahead: 1,
+        behind: 0,
+        hasUpstream: true,
+        lastFetchedAt: '2026-12-15T08:05:00.000Z',
+        statusMessage: '1 commit(s) ahead, 0 commit(s) behind origin/feat/momentum-movement (Browser Preview).',
+      },
     },
     activityLogs: [
       {
@@ -696,7 +720,7 @@ function createSeededStores(): Map<string, PreviewProjectStore> {
     projectId: unrealProject.id,
     title: 'Unreal C++ Sprint Component Planning',
     cliSessionId: null,
-    model: 'gemini-2.5-pro',
+    model: 'gemini-3.8-flash',
     createdAt: '2026-12-13T14:15:00.000Z',
     updatedAt: '2026-12-13T14:20:00.000Z',
   };
@@ -727,6 +751,18 @@ function createSeededStores(): Map<string, PreviewProjectStore> {
       branches: [{ name: 'main', current: true, lastCommitHash: '7c3e910' }],
       hasMergeConflicts: false,
       conflictFiles: [],
+      mergeInProgress: false,
+      remoteSync: {
+        remoteName: 'origin',
+        remoteUrl: null,
+        upstreamBranch: null,
+        reachable: false,
+        ahead: 1,
+        behind: 0,
+        hasUpstream: false,
+        lastFetchedAt: null,
+        statusMessage: 'No Git remote configured. Connect a remote URL to enable Fetch, Pull, and Push.',
+      },
     },
     activityLogs: [],
     snapshots: [],
@@ -743,8 +779,52 @@ function createSeededStores(): Map<string, PreviewProjectStore> {
  * Git workflows, and snapshot recovery.
  */
 export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
-  private stores = createSeededStores();
-  private activeModel = 'gemini-3.8-flash';
+  private readonly storage: StorageLike | null;
+  private stores: Map<string, PreviewProjectStore>;
+  private activeModel: string;
+  private streamListeners = new Set<(event: AgentStreamEventPayload) => void>();
+
+  public subscribeAgentStream(listener: (event: AgentStreamEventPayload) => void): () => void {
+    this.streamListeners.add(listener);
+    return () => {
+      this.streamListeners.delete(listener);
+    };
+  }
+
+  private emitStreamEvent(event: AgentStreamEventPayload): void {
+    for (const listener of this.streamListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore subscriber exceptions
+      }
+    }
+  }
+
+  constructor(storageOverride?: StorageLike | null) {
+    if (storageOverride !== undefined) {
+      this.storage = storageOverride;
+    } else if (typeof window !== 'undefined') {
+      try {
+        this.storage = window.localStorage;
+      } catch {
+        this.storage = null;
+      }
+    } else {
+      this.storage = null;
+    }
+    const hydrated = loadPreviewStateFromStorage(
+      this.storage,
+      createSeededStores(),
+      'gemini-3.8-flash',
+    );
+    this.stores = hydrated.stores;
+    this.activeModel = hydrated.activeModel;
+  }
+
+  private persistState(): void {
+    savePreviewStateToStorage(this.storage, this.stores, this.activeModel);
+  }
 
   private getStore(projectId: string): PreviewProjectStore {
     const s = this.stores.get(projectId);
@@ -758,6 +838,58 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       platform: 'web-sandbox',
       appVersion: '1.2.0',
     };
+  }
+
+  private buildPreviewUpdateState(checkedAt: string | null = null): AppUpdateState {
+    return {
+      status: 'unsupported',
+      distribution: 'browser_preview',
+      autoUpdateSupported: false,
+      currentVersion: '1.2.0',
+      availableVersion: null,
+      releaseName: null,
+      releaseDate: null,
+      releaseNotes: null,
+      releaseUrl: GITHUB_UPDATE_REPO.releasesUrl,
+      codeSigningStatus: 'unsigned_qa',
+      downloadProgress: null,
+      backupPathBeforeInstall: null,
+      lastCheckedAt: checkedAt,
+      statusMessage:
+        'Automatic in-app updates run in the installed Windows 11 Electron desktop app (Browser Preview always serves the latest web build).',
+      errorMessage: null,
+    };
+  }
+
+  public async getAppUpdateState(): Promise<AppUpdateState> {
+    return this.buildPreviewUpdateState();
+  }
+
+  public async checkForAppUpdates(): Promise<AppUpdateState> {
+    return this.buildPreviewUpdateState(new Date().toISOString());
+  }
+
+  public async downloadAppUpdate(input: AppUpdateDownloadInput): Promise<AppUpdateState> {
+    if (input.approved !== true) {
+      throw new Error('Explicit user approval is required before downloading an application update.');
+    }
+    throw new Error('In-app desktop update downloads are only available in the installed Windows 11 desktop build.');
+  }
+
+  public async installAppUpdate(input: AppUpdateInstallInput): Promise<AppUpdateInstallResult> {
+    if (input.approved !== true) {
+      throw new Error('Explicit user approval is required before installing an application update.');
+    }
+    throw new Error('In-app desktop update installation is only available in the installed Windows 11 desktop build.');
+  }
+
+  public async openAppUpdateReleasePage(url?: string): Promise<{ opened: boolean; url: string }> {
+    const safeUrl = url && isAllowedUpdateReleaseUrl(url) ? url : GITHUB_UPDATE_REPO.releasesUrl;
+    return { opened: false, url: safeUrl };
+  }
+
+  public subscribeAppUpdate(_listener: (state: AppUpdateState) => void): () => void {
+    return () => {};
   }
 
   public async listProjects(): Promise<Project[]> {
@@ -856,16 +988,19 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       gitCheckpoints: [],
     });
 
+    this.persistState();
     return project;
   }
 
   public async removeProject(projectId: string): Promise<void> {
     this.stores.delete(projectId);
+    this.persistState();
   }
 
   public async refreshProject(projectId: string): Promise<Project> {
     const store = this.getStore(projectId);
     store.project = { ...store.project, lastAccessedAt: new Date().toISOString() };
+    this.persistState();
     return store.project;
   }
 
@@ -968,6 +1103,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: now,
     });
+    this.persistState();
     return this.readFile(projectId, relativePath);
   }
 
@@ -1007,6 +1143,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: now,
     });
+    this.persistState();
   }
 
   public async deleteFile(projectId: string, relativePath: string): Promise<void> {
@@ -1028,6 +1165,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: new Date().toISOString(),
     });
+    this.persistState();
   }
 
   public async renameFile(projectId: string, oldPath: string, newPath: string): Promise<void> {
@@ -1055,6 +1193,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: new Date().toISOString(),
     });
+    this.persistState();
   }
 
   public async searchFiles(projectId: string, query: string): Promise<ContentSearchMatch[]> {
@@ -1100,6 +1239,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
 
   public async setGeminiModel(model: string): Promise<GeminiCliStatus> {
     this.activeModel = model;
+    this.persistState();
     return this.getGeminiStatus();
   }
 
@@ -1121,6 +1261,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     };
     store.conversations.unshift(conv);
     store.messages.set(conv.id, []);
+    this.persistState();
     return conv;
   }
 
@@ -1142,6 +1283,14 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     const list = store.messages.get(input.conversationId) ?? [];
     const now = new Date().toISOString();
 
+    this.emitStreamEvent({
+      type: 'status',
+      projectId: input.projectId,
+      conversationId: input.conversationId,
+      text: 'Checking local Gemini CLI runtime...',
+      timestamp: now,
+    });
+
     const userMsg: ChatMessage = {
       id: `msg_${Math.random().toString(36).slice(2, 10)}`,
       conversationId: input.conversationId,
@@ -1153,6 +1302,17 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       createdAt: now,
     };
     list.push(userMsg);
+
+    // Yield briefly so live activity transition is observable without fabricating fake AI steps
+    await new Promise((resolve) => setTimeout(resolve, 260));
+
+    this.emitStreamEvent({
+      type: 'status',
+      projectId: input.projectId,
+      conversationId: input.conversationId,
+      text: 'Browser Preview runtime detected — recording honest runtime notice.',
+      timestamp: new Date().toISOString(),
+    });
 
     const noticeMsg: ChatMessage = {
       id: `msg_${Math.random().toString(36).slice(2, 10)}`,
@@ -1179,6 +1339,14 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       timestamp: now,
     });
 
+    this.persistState();
+    this.emitStreamEvent({
+      type: 'done',
+      projectId: input.projectId,
+      conversationId: input.conversationId,
+      text: 'Browser Preview runtime notice recorded.',
+      timestamp: new Date().toISOString(),
+    });
     return noticeMsg;
   }
 
@@ -1215,6 +1383,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
         if (!op) continue;
         await this.applyDecisionToOp(store, batch, op, decision);
         this.recomputeBatchStatus(batch);
+        this.persistState();
         return { ...batch, operations: batch.operations.map((o) => ({ ...o })) };
       }
     }
@@ -1231,6 +1400,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
         }
       }
       this.recomputeBatchStatus(batch);
+      this.persistState();
       return { ...batch, operations: batch.operations.map((o) => ({ ...o })) };
     }
     throw new Error(`Approval batch not found: ${batchId}`);
@@ -1406,6 +1576,22 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
 
   public async getGitState(projectId: string): Promise<GitRepoState> {
     const g = this.getStore(projectId).gitState;
+    const remoteEntry = g.remotes[0] ?? null;
+    const remoteSync = g.remoteSync
+      ? { ...g.remoteSync }
+      : {
+          remoteName: remoteEntry?.name ?? 'origin',
+          remoteUrl: remoteEntry?.url ?? null,
+          upstreamBranch: remoteEntry && g.currentBranch ? `${remoteEntry.name}/${g.currentBranch}` : null,
+          reachable: Boolean(remoteEntry),
+          ahead: 0,
+          behind: 0,
+          hasUpstream: Boolean(remoteEntry),
+          lastFetchedAt: null,
+          statusMessage: remoteEntry
+            ? `Connected to ${remoteEntry.name} (Browser Preview).`
+            : 'No Git remote configured. Connect a remote URL to enable Fetch, Pull, and Push.',
+        };
     return {
       ...g,
       remotes: [...g.remotes],
@@ -1413,6 +1599,8 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       commits: [...g.commits],
       branches: [...g.branches],
       conflictFiles: [...g.conflictFiles],
+      mergeInProgress: Boolean(g.mergeInProgress),
+      remoteSync,
     };
   }
 
@@ -1421,6 +1609,17 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     store.gitState.isRepository = true;
     store.gitState.currentBranch = 'main';
     store.gitState.branches = [{ name: 'main', current: true, lastCommitHash: 'initial' }];
+    store.gitState.remoteSync = {
+      remoteName: 'origin',
+      remoteUrl: null,
+      upstreamBranch: null,
+      reachable: false,
+      ahead: 0,
+      behind: 0,
+      hasUpstream: false,
+      lastFetchedAt: null,
+      statusMessage: 'No Git remote configured. Connect a remote URL to enable Fetch, Pull, and Push.',
+    };
     store.project.gitInitialized = true;
     store.project.gitBranch = 'main';
     store.activityLogs.unshift({
@@ -1433,19 +1632,28 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: new Date().toISOString(),
     });
+    this.persistState();
     return this.getGitState(projectId);
   }
 
-  public async gitCommit(projectId: string, message: string): Promise<GitRepoState> {
+  public async gitCommit(projectId: string, message: string, files?: string[]): Promise<GitRepoState> {
     const trimmed = message.trim();
     if (!trimmed) throw new Error('Commit message is required.');
     const store = this.getStore(projectId);
     if (store.gitState.changedFiles.length === 0) {
       throw new Error('Working tree is clean; nothing to commit.');
     }
+    const targetSet = files && files.length > 0 ? new Set(files) : null;
+    const filesToCommit = targetSet
+      ? store.gitState.changedFiles.filter((f) => targetSet.has(f.relativePath))
+      : store.gitState.changedFiles;
+    if (filesToCommit.length === 0) {
+      throw new Error('No selected files match current working tree changes.');
+    }
+
     const now = new Date().toISOString();
     const hash = createVirtualCommitId(`${trimmed}-${now}`);
-    const hasAgentChanges = store.gitState.changedFiles.some((f) => f.origin === 'agent');
+    const hasAgentChanges = filesToCommit.some((f) => f.origin === 'agent');
     store.gitState.commits.unshift({
       hash,
       shortHash: hash.slice(0, 7),
@@ -1454,17 +1662,29 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       message: trimmed,
       origin: hasAgentChanges ? 'agent' : 'user',
     });
-    store.gitState.changedFiles = [];
+    store.gitState.changedFiles = targetSet
+      ? store.gitState.changedFiles.filter((f) => !targetSet.has(f.relativePath))
+      : [];
+    store.gitState.mergeInProgress = false;
+    store.gitState.hasMergeConflicts = false;
+    store.gitState.conflictFiles = [];
+    if (store.gitState.remoteSync) {
+      store.gitState.remoteSync.ahead += 1;
+      store.gitState.remoteSync.statusMessage = store.gitState.remoteSync.upstreamBranch
+        ? `${store.gitState.remoteSync.ahead} commit(s) ahead, ${store.gitState.remoteSync.behind} commit(s) behind ${store.gitState.remoteSync.upstreamBranch} (Browser Preview).`
+        : `${store.gitState.remoteSync.ahead} local commit(s) ready to push (Browser Preview).`;
+    }
     store.activityLogs.unshift({
       id: `act_${Math.random().toString(36).slice(2, 10)}`,
       taskId: null,
       projectId,
       eventType: 'git_operation',
       actor: 'user',
-      summary: `Committed changes (${hash.slice(0, 7)}): ${trimmed}`,
+      summary: `Approved Git commit (${hash.slice(0, 7)}): ${trimmed}`,
       result: 'success',
       timestamp: now,
     });
+    this.persistState();
     return this.getGitState(projectId);
   }
 
@@ -1494,6 +1714,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: new Date().toISOString(),
     });
+    this.persistState();
     return this.getGitState(projectId);
   }
 
@@ -1514,6 +1735,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: new Date().toISOString(),
     });
+    this.persistState();
     return this.getGitState(projectId);
   }
 
@@ -1541,7 +1763,320 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       result: 'success',
       timestamp: now,
     });
+    this.persistState();
     return this.getGitState(projectId);
+  }
+
+  public async gitSetRemote(
+    projectId: string,
+    remoteName: string,
+    remoteUrl: string,
+  ): Promise<GitSyncOperationResult> {
+    const cleanName = remoteName.trim() || 'origin';
+    const cleanUrl = remoteUrl.trim().replace(/(https?:\/\/)([^/@\s]+)@/gi, '$1***@');
+    if (!cleanUrl || cleanUrl.startsWith('-')) {
+      throw new Error('Enter a valid Git remote URL.');
+    }
+    const store = this.getStore(projectId);
+    const existingIdx = store.gitState.remotes.findIndex((r) => r.name === cleanName);
+    if (existingIdx >= 0) {
+      store.gitState.remotes[existingIdx] = { name: cleanName, url: cleanUrl };
+    } else {
+      store.gitState.remotes.push({ name: cleanName, url: cleanUrl });
+    }
+    const branch = store.gitState.currentBranch ?? 'main';
+    store.gitState.remoteSync = {
+      remoteName: cleanName,
+      remoteUrl: cleanUrl,
+      upstreamBranch: `${cleanName}/${branch}`,
+      reachable: true,
+      ahead: store.gitState.remoteSync?.ahead ?? store.gitState.commits.length,
+      behind: store.gitState.remoteSync?.behind ?? 0,
+      hasUpstream: false,
+      lastFetchedAt: new Date().toISOString(),
+      statusMessage: `Connected remote "${cleanName}" (Browser Preview).`,
+    };
+    store.activityLogs.unshift({
+      id: `act_${Math.random().toString(36).slice(2, 10)}`,
+      taskId: null,
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Configured Git remote "${cleanName}" (${cleanUrl})`,
+      result: 'success',
+      timestamp: new Date().toISOString(),
+    });
+    this.persistState();
+    return {
+      operation: 'set_remote',
+      status: 'success',
+      message: `Connected remote "${cleanName}" in Browser Preview. Real network Git operations run in Electron Desktop.`,
+      repoState: await this.getGitState(projectId),
+    };
+  }
+
+  public async gitFetch(projectId: string, remoteName = 'origin'): Promise<GitSyncOperationResult> {
+    const store = this.getStore(projectId);
+    const remote = store.gitState.remotes.find((r) => r.name === remoteName) ?? store.gitState.remotes[0];
+    if (!remote) {
+      return {
+        operation: 'fetch',
+        status: 'blocked',
+        message: `Remote "${remoteName}" is not configured. Connect a remote URL first.`,
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    const now = new Date().toISOString();
+    const branch = store.gitState.currentBranch ?? 'main';
+    const prev = store.gitState.remoteSync;
+    const ahead = prev?.ahead ?? 0;
+    const behind = prev?.behind ?? 0;
+    store.gitState.remoteSync = {
+      remoteName: remote.name,
+      remoteUrl: remote.url,
+      upstreamBranch: `${remote.name}/${branch}`,
+      reachable: true,
+      ahead,
+      behind,
+      hasUpstream: prev?.hasUpstream ?? true,
+      lastFetchedAt: now,
+      statusMessage:
+        ahead === 0 && behind === 0
+          ? `Up to date with ${remote.name}/${branch} (Browser Preview).`
+          : `${ahead} commit(s) ahead, ${behind} commit(s) behind ${remote.name}/${branch} (Browser Preview).`,
+    };
+    this.persistState();
+    return {
+      operation: 'fetch',
+      status: 'success',
+      message: `Checked remote status for ${remote.name}/${branch} (Browser Preview).`,
+      repoState: await this.getGitState(projectId),
+    };
+  }
+
+  public async gitPull(
+    projectId: string,
+    options?: { remoteName?: string; approved?: boolean },
+  ): Promise<GitSyncOperationResult> {
+    if (!options?.approved) {
+      throw new Error('Explicit user approval is required before running git pull.');
+    }
+    const store = this.getStore(projectId);
+    const remoteName = options.remoteName ?? 'origin';
+    const remote = store.gitState.remotes.find((r) => r.name === remoteName) ?? store.gitState.remotes[0];
+    if (!remote) {
+      return {
+        operation: 'pull',
+        status: 'blocked',
+        message: `Remote "${remoteName}" is not configured.`,
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    if (store.gitState.hasMergeConflicts || store.gitState.mergeInProgress) {
+      return {
+        operation: 'pull',
+        status: 'conflict',
+        message: 'Resolve existing merge conflicts or abort merge before pulling.',
+        conflictFiles: [...store.gitState.conflictFiles],
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    const now = new Date().toISOString();
+    const branch = store.gitState.currentBranch ?? 'main';
+    const behind = store.gitState.remoteSync?.behind ?? 0;
+    const ckptRef = `refs/gamedev-ai/checkpoints/git_pull_${Date.now()}`;
+    if (behind > 0) {
+      store.gitCheckpoints.unshift({
+        id: `ckpt_${Math.random().toString(36).slice(2, 10)}`,
+        taskId: `git_pull_${Date.now()}`,
+        projectId,
+        branchName: branch,
+        headCommit: store.gitState.commits[0]?.hash ?? 'initial',
+        checkpointRef: ckptRef,
+        hadUncommittedUserChanges: store.gitState.changedFiles.length > 0,
+        affectedFiles: store.gitState.changedFiles.map((f) => f.relativePath),
+        summary: `Pre-pull checkpoint before pulling ${remote.name}/${branch}`,
+        createdAt: now,
+        restoredAt: null,
+      });
+    }
+    if (store.gitState.remoteSync) {
+      store.gitState.remoteSync.behind = 0;
+      store.gitState.remoteSync.lastFetchedAt = now;
+      store.gitState.remoteSync.statusMessage =
+        store.gitState.remoteSync.ahead === 0
+          ? `Up to date with ${remote.name}/${branch} (Browser Preview).`
+          : `${store.gitState.remoteSync.ahead} commit(s) ahead, 0 commit(s) behind ${remote.name}/${branch} (Browser Preview).`;
+    }
+    const message =
+      behind === 0
+        ? `Already up to date with ${remote.name}/${branch} (Browser Preview).`
+        : `Pulled ${behind} commit(s) from ${remote.name}/${branch} after creating safety checkpoint (Browser Preview).`;
+    store.activityLogs.unshift({
+      id: `act_${Math.random().toString(36).slice(2, 10)}`,
+      taskId: null,
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Approved Git pull (${remote.name}): ${message}`,
+      result: 'success',
+      timestamp: now,
+    });
+    this.persistState();
+    return {
+      operation: 'pull',
+      status: behind === 0 ? 'up_to_date' : 'success',
+      message,
+      checkpointRef: behind > 0 ? ckptRef : null,
+      repoState: await this.getGitState(projectId),
+    };
+  }
+
+  public async gitPush(
+    projectId: string,
+    options?: { remoteName?: string; setUpstream?: boolean; approved?: boolean },
+  ): Promise<GitSyncOperationResult> {
+    if (!options?.approved) {
+      throw new Error('Explicit user approval is required before running git push.');
+    }
+    const store = this.getStore(projectId);
+    const remoteName = options.remoteName ?? 'origin';
+    const remote = store.gitState.remotes.find((r) => r.name === remoteName) ?? store.gitState.remotes[0];
+    if (!remote) {
+      return {
+        operation: 'push',
+        status: 'blocked',
+        message: `Remote "${remoteName}" is not configured.`,
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    if (store.gitState.hasMergeConflicts || store.gitState.mergeInProgress) {
+      return {
+        operation: 'push',
+        status: 'blocked',
+        message: 'Cannot push while merge conflicts are unresolved.',
+        conflictFiles: [...store.gitState.conflictFiles],
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    const sync = store.gitState.remoteSync;
+    if ((sync?.behind ?? 0) > 0) {
+      return {
+        operation: 'push',
+        status: 'blocked',
+        message: `Push blocked: local branch is ${sync?.behind} commit(s) behind ${sync?.upstreamBranch ?? remote.name}. Pull remote changes first.`,
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    const branch = store.gitState.currentBranch ?? 'main';
+    const ahead = sync?.ahead ?? 0;
+    const hadUpstream = sync?.hasUpstream ?? false;
+    if (hadUpstream && ahead === 0) {
+      return {
+        operation: 'push',
+        status: 'up_to_date',
+        message: `Nothing to push: "${branch}" is already up to date with ${remote.name}/${branch} (Browser Preview).`,
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    const now = new Date().toISOString();
+    store.gitState.remoteSync = {
+      remoteName: remote.name,
+      remoteUrl: remote.url,
+      upstreamBranch: `${remote.name}/${branch}`,
+      reachable: true,
+      ahead: 0,
+      behind: 0,
+      hasUpstream: true,
+      lastFetchedAt: now,
+      statusMessage: `Up to date with ${remote.name}/${branch} (Browser Preview).`,
+    };
+    const message = `Pushed ${ahead > 0 ? `${ahead} commit(s) on ` : ''}"${branch}" to ${remote.name}/${branch} (Browser Preview — real network push runs in Electron Desktop).`;
+    store.activityLogs.unshift({
+      id: `act_${Math.random().toString(36).slice(2, 10)}`,
+      taskId: null,
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: `Approved Git push (${remote.name}): ${message}`,
+      result: 'success',
+      timestamp: now,
+    });
+    this.persistState();
+    return {
+      operation: 'push',
+      status: 'success',
+      message,
+      repoState: await this.getGitState(projectId),
+    };
+  }
+
+  public async gitMarkConflictResolved(projectId: string, relativePath: string): Promise<GitSyncOperationResult> {
+    const store = this.getStore(projectId);
+    const vf = store.files.get(relativePath);
+    if (vf && (/^<<<<<<<\s/m.test(vf.content) || /^=======\s*$/m.test(vf.content) || /^>>>>>>>\s/m.test(vf.content))) {
+      return {
+        operation: 'mark_resolved',
+        status: 'blocked',
+        message: `"${relativePath}" still contains Git conflict markers. Remove them in the editor before marking resolved.`,
+        conflictFiles: [...store.gitState.conflictFiles],
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    store.gitState.conflictFiles = store.gitState.conflictFiles.filter((f) => f !== relativePath);
+    store.gitState.hasMergeConflicts = store.gitState.conflictFiles.length > 0;
+    store.gitState.changedFiles = store.gitState.changedFiles.map((f) =>
+      f.relativePath === relativePath ? { ...f, status: 'M', staged: true } : f,
+    );
+    const remaining = store.gitState.conflictFiles.length;
+    const message =
+      remaining === 0
+        ? `Marked "${relativePath}" resolved. All conflicts resolved — commit to finish the merge.`
+        : `Marked "${relativePath}" resolved. ${remaining} conflicted file(s) remaining.`;
+    this.persistState();
+    return {
+      operation: 'mark_resolved',
+      status: 'success',
+      message,
+      conflictFiles: [...store.gitState.conflictFiles],
+      repoState: await this.getGitState(projectId),
+    };
+  }
+
+  public async gitAbortMerge(projectId: string, approved?: boolean): Promise<GitSyncOperationResult> {
+    if (!approved) {
+      throw new Error('Explicit user approval is required before aborting a merge.');
+    }
+    const store = this.getStore(projectId);
+    if (!store.gitState.mergeInProgress && !store.gitState.hasMergeConflicts) {
+      return {
+        operation: 'abort_merge',
+        status: 'blocked',
+        message: 'No active merge is in progress.',
+        repoState: await this.getGitState(projectId),
+      };
+    }
+    store.gitState.mergeInProgress = false;
+    store.gitState.hasMergeConflicts = false;
+    store.gitState.conflictFiles = [];
+    store.gitState.changedFiles = store.gitState.changedFiles.filter((f) => f.status !== 'U');
+    store.activityLogs.unshift({
+      id: `act_${Math.random().toString(36).slice(2, 10)}`,
+      taskId: null,
+      projectId,
+      eventType: 'git_operation',
+      actor: 'user',
+      summary: 'Approved Git merge abort: restored pre-merge state',
+      result: 'success',
+      timestamp: new Date().toISOString(),
+    });
+    this.persistState();
+    return {
+      operation: 'abort_merge',
+      status: 'success',
+      message: 'Merge aborted safely.',
+      repoState: await this.getGitState(projectId),
+    };
   }
 
   public async listActivityLogs(projectId: string): Promise<ActivityLogEntry[]> {
@@ -1590,6 +2125,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
         timestamp: now,
       };
       store.activityLogs.unshift(logEntry);
+      this.persistState();
       return { restoredPath: snap.relativePath, logEntry };
     }
     throw new Error(`Snapshot not found: ${snapshotId}`);
@@ -1631,6 +2167,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
         timestamp: now,
       };
       store.activityLogs.unshift(logEntry);
+      this.persistState();
       return { restoredCount: taskSnaps.length, logEntry };
     }
     throw new Error(`No snapshots found for task ${taskId}`);
@@ -1654,7 +2191,15 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
   }
 
   public async getTeamWorkspace(projectId: string): Promise<TeamWorkspaceSnapshot> {
-    return this.requestTeamApi<TeamWorkspaceSnapshot>(`/api/team/workspace/${encodeURIComponent(projectId)}`);
+    const project = this.stores.get(projectId)?.project;
+    const params = new URLSearchParams();
+    if (project?.name) params.set('projectName', project.name);
+    if (project?.engineType) params.set('engineType', project.engineType);
+    if (project?.gitBranch) params.set('defaultBranch', project.gitBranch);
+    const qs = params.toString();
+    return this.requestTeamApi<TeamWorkspaceSnapshot>(
+      `/api/team/workspace/${encodeURIComponent(projectId)}${qs ? `?${qs}` : ''}`,
+    );
   }
 
   public async createTeam(input: CreateTeamInput): Promise<TeamWorkspaceSnapshot> {
@@ -1775,6 +2320,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       }
     }
     this.recomputeEngineSummary(store);
+    this.persistState();
   }
 
   public async getExecutionWorkspace(projectId: string): Promise<ExecutionWorkspaceSnapshot> {

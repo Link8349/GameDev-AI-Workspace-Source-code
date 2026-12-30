@@ -149,6 +149,19 @@ export interface ChatMessage {
   isStreaming?: boolean;
 }
 
+export interface AgentStreamEventPayload {
+  type: 'status' | 'delta' | 'tool_event' | 'proposal' | 'session' | 'usage' | 'done' | 'error';
+  projectId: string;
+  conversationId: string;
+  text?: string;
+  sessionId?: string;
+  toolName?: string;
+  targetPath?: string;
+  error?: string;
+  raw?: unknown;
+  timestamp?: string;
+}
+
 export interface Conversation {
   id: string;
   projectId: string;
@@ -265,6 +278,27 @@ export interface GitBranchInfo {
   behind?: number;
 }
 
+export interface GitRemoteSyncStatus {
+  remoteName: string;
+  remoteUrl: string | null;
+  upstreamBranch: string | null;
+  reachable: boolean;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
+  lastFetchedAt: string | null;
+  statusMessage: string;
+}
+
+export interface GitSyncOperationResult {
+  operation: 'fetch' | 'pull' | 'push' | 'set_remote' | 'mark_resolved' | 'abort_merge';
+  status: 'success' | 'up_to_date' | 'conflict' | 'blocked' | 'error';
+  message: string;
+  checkpointRef?: string | null;
+  conflictFiles?: string[];
+  repoState: GitRepoState;
+}
+
 export interface GitRepoState {
   gitInstalled: boolean;
   gitVersion: string | null;
@@ -276,6 +310,8 @@ export interface GitRepoState {
   branches: GitBranchInfo[];
   hasMergeConflicts: boolean;
   conflictFiles: string[];
+  mergeInProgress?: boolean;
+  remoteSync?: GitRemoteSyncStatus | null;
 }
 
 export interface RegisterProjectInput {
@@ -292,8 +328,73 @@ export interface SendMessageInput {
   model: string;
 }
 
+export type AppUpdateDistribution =
+  | 'nsis_installed'
+  | 'windows_portable'
+  | 'browser_preview'
+  | 'dev_unpacked';
+
+export type AppUpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not_available'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'unsupported'
+  | 'error';
+
+export interface AppUpdateProgress {
+  percent: number;
+  bytesPerSecond: number;
+  transferredBytes: number;
+  totalBytes: number;
+}
+
+export interface AppUpdateState {
+  status: AppUpdateStatus;
+  distribution: AppUpdateDistribution;
+  autoUpdateSupported: boolean;
+  currentVersion: string;
+  availableVersion: string | null;
+  releaseName: string | null;
+  releaseDate: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string;
+  codeSigningStatus: 'signed' | 'unsigned_qa' | 'unknown';
+  downloadProgress: AppUpdateProgress | null;
+  backupPathBeforeInstall: string | null;
+  lastCheckedAt: string | null;
+  statusMessage: string;
+  errorMessage: string | null;
+}
+
+export interface AppUpdateDownloadInput {
+  approved: true;
+}
+
+export interface AppUpdateInstallInput {
+  approved: true;
+  mode?: 'restart_now' | 'install_on_quit';
+  createDbBackup?: boolean;
+}
+
+export interface AppUpdateInstallResult {
+  accepted: boolean;
+  backupPath: string | null;
+  message: string;
+}
+
 export interface WorkspaceBridgeApi {
   getRuntimeInfo: () => Promise<{ runtime: RuntimeEnvironment; platform: string; appVersion: string }>;
+  // Desktop Auto-Updater (Windows 11 NSIS + GitHub Releases)
+  getAppUpdateState?: () => Promise<AppUpdateState>;
+  checkForAppUpdates?: (options?: { manual?: boolean }) => Promise<AppUpdateState>;
+  downloadAppUpdate?: (input: AppUpdateDownloadInput) => Promise<AppUpdateState>;
+  installAppUpdate?: (input: AppUpdateInstallInput) => Promise<AppUpdateInstallResult>;
+  openAppUpdateReleasePage?: (url?: string) => Promise<{ opened: boolean; url: string }>;
+  subscribeAppUpdate?: (listener: (state: AppUpdateState) => void) => () => void;
   // Projects
   listProjects: () => Promise<Project[]>;
   registerProject: (input: RegisterProjectInput) => Promise<Project>;
@@ -317,6 +418,7 @@ export interface WorkspaceBridgeApi {
   getMessages: (conversationId: string) => Promise<ChatMessage[]>;
   sendMessage: (input: SendMessageInput) => Promise<ChatMessage>;
   cancelActiveTask: (projectId: string) => Promise<void>;
+  subscribeAgentStream?: (listener: (event: AgentStreamEventPayload) => void) => () => void;
   // Approvals
   listApprovalBatches: (projectId: string) => Promise<ApprovalBatch[]>;
   decideApprovalOperation: (operationId: string, decision: 'approve' | 'reject') => Promise<ApprovalBatch>;
@@ -328,6 +430,12 @@ export interface WorkspaceBridgeApi {
   gitCreateBranch: (projectId: string, branchName: string, checkout: boolean) => Promise<GitRepoState>;
   gitCheckoutBranch: (projectId: string, branchName: string) => Promise<GitRepoState>;
   gitRevertCommit: (projectId: string, commitHash: string) => Promise<GitRepoState>;
+  gitSetRemote: (projectId: string, remoteName: string, remoteUrl: string) => Promise<GitSyncOperationResult>;
+  gitFetch: (projectId: string, remoteName?: string) => Promise<GitSyncOperationResult>;
+  gitPull: (projectId: string, options?: { remoteName?: string; approved?: boolean }) => Promise<GitSyncOperationResult>;
+  gitPush: (projectId: string, options?: { remoteName?: string; setUpstream?: boolean; approved?: boolean }) => Promise<GitSyncOperationResult>;
+  gitMarkConflictResolved: (projectId: string, relativePath: string) => Promise<GitSyncOperationResult>;
+  gitAbortMerge: (projectId: string, approved?: boolean) => Promise<GitSyncOperationResult>;
   // History & Recovery
   listActivityLogs: (projectId: string) => Promise<ActivityLogEntry[]>;
   listSnapshots: (projectId: string) => Promise<FileSnapshotRecord[]>;

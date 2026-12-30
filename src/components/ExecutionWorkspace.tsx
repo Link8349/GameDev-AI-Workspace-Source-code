@@ -70,6 +70,7 @@ import type {
 import { ContextualHelp } from './ContextualHelp';
 import { ScrollableTabBar } from './ScrollableTabBar';
 import { UnityCliPanel } from './UnityCliPanel';
+import { resolveActiveActorMemberId } from '../utils/actorIdentity';
 
 type ExecutionViewTab = 'active' | 'providers' | 'unity' | 'verification' | 'history' | 'environment';
 
@@ -289,7 +290,7 @@ export function ExecutionWorkspace({
     [teamSnapshot, activeMemberId],
   );
 
-  const actorId = activeMember?.id ?? 'local_operator';
+  const actorId = resolveActiveActorMemberId(activeMember?.id ?? activeMemberId, teamSnapshot?.members);
   const activeAgentId = activeMember?.agentName ?? 'Local Gemini CLI Agent';
 
   const runAction = async (fn: () => Promise<void>) => {

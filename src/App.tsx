@@ -4,6 +4,8 @@ import type {
   AddTeamMemberInput,
   AnimationStudioWorkspaceSnapshot,
   ApprovalBatch,
+  AppUpdateInstallInput,
+  AppUpdateState,
   ApproveAnimationJobInput,
   ApproveArtBibleVersionInput,
   ApproveAssetContractInput,
@@ -115,6 +117,17 @@ import {
   RuntimeGuideModal,
   TextPromptModal,
 } from './components/Modals';
+import { GitSyncApprovalModal, type GitApprovalAction } from './components/GitSyncApprovalModal';
+import { AppUpdateModal } from './components/AppUpdateModal';
+import { evaluateUpdateInstallSafety } from './utils/appUpdateSafety';
+import {
+  createAgentLiveRun,
+  finalizeAgentRun,
+  isTerminalAgentPhase,
+  reduceAgentStreamEvent,
+  type AgentLiveRunState,
+  type CompletedAgentRunSummary,
+} from './utils/agentLiveActivity';
 import {
   applyDraftChangeToTabs,
   applySaveSuccessToTabs,
@@ -258,11 +271,68 @@ export default function App() {
   // Modals & Download State
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [runtimeGuideOpen, setRuntimeGuideOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [appUpdateState, setAppUpdateState] = useState<AppUpdateState | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateActionError, setUpdateActionError] = useState<string | null>(null);
   const [downloadingPackage, setDownloadingPackage] = useState(false);
   const [createEntryModal, setCreateEntryModal] = useState<'file' | 'directory' | null>(null);
   const [renameTargetPath, setRenameTargetPath] = useState<string | null>(null);
   const [deleteTargetPath, setDeleteTargetPath] = useState<string | null>(null);
   const [pendingDestructiveAction, setPendingDestructiveAction] = useState<DestructiveActionRequest | null>(null);
+  const [pendingGitApproval, setPendingGitApproval] = useState<GitApprovalAction | null>(null);
+  const [gitSyncBusy, setGitSyncBusy] = useState(false);
+  const [gitApprovalError, setGitApprovalError] = useState<string | null>(null);
+  const pendingGitCommitResolverRef = useRef<((committed: boolean) => void) | null>(null);
+  const autoFetchInFlightRef = useRef(false);
+  const lastAutoFetchAtRef = useRef(0);
+  const gitStateRef = useRef<GitRepoState | null>(null);
+
+  useEffect(() => {
+    gitStateRef.current = gitState;
+  }, [gitState]);
+
+  const [liveAgentRun, setLiveAgentRun] = useState<AgentLiveRunState | null>(null);
+  const liveAgentRunRef = useRef<AgentLiveRunState | null>(null);
+  const [completedRunSummaries, setCompletedRunSummaries] = useState<Record<string, CompletedAgentRunSummary>>({});
+
+  useEffect(() => {
+    liveAgentRunRef.current = liveAgentRun;
+  }, [liveAgentRun]);
+
+  useEffect(() => {
+    if (!client.subscribeAgentStream) return;
+    return client.subscribeAgentStream((event) => {
+      setLiveAgentRun((prev) => {
+        const next = reduceAgentStreamEvent(prev, event);
+        liveAgentRunRef.current = next;
+        return next;
+      });
+    });
+  }, [client]);
+
+  // Desktop Auto-Updater live state & subscription
+  useEffect(() => {
+    let active = true;
+    if (client.getAppUpdateState) {
+      void client
+        .getAppUpdateState()
+        .then((next) => {
+          if (active) setAppUpdateState(next);
+        })
+        .catch(() => {
+          // Ignore non-critical startup update state fetch failures
+        });
+    }
+    const unsubscribe = client.subscribeAppUpdate?.((next) => {
+      if (active) setAppUpdateState(next);
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [client]);
+
   const pendingExecutionRollbackResolverRef = useRef<{
     resolve: (res: import('../shared/types').ExecutionRollbackResult) => void;
     reject: (err: unknown) => void;
@@ -676,13 +746,25 @@ export default function App() {
       }
     };
 
+    const onSharedMindUpdate = (ev: MessageEvent) => {
+      let detail: { projectId?: string } = {};
+      try {
+        detail = JSON.parse(String(ev.data || '{}')) as { projectId?: string };
+      } catch {
+        detail = {};
+      }
+      window.dispatchEvent(new CustomEvent('gamedev:shared-mind-update', { detail }));
+    };
+
     es.addEventListener('team-update', onTeamUpdate as EventListener);
+    es.addEventListener('shared-mind-update', onSharedMindUpdate as EventListener);
     es.addEventListener('connected', handleConnectionReady as EventListener);
     es.addEventListener('open', handleConnectionReady as EventListener);
     es.addEventListener('error', handleError as EventListener);
 
     return () => {
       es.removeEventListener('team-update', onTeamUpdate as EventListener);
+      es.removeEventListener('shared-mind-update', onSharedMindUpdate as EventListener);
       es.removeEventListener('connected', handleConnectionReady as EventListener);
       es.removeEventListener('open', handleConnectionReady as EventListener);
       es.removeEventListener('error', handleError as EventListener);
@@ -717,6 +799,12 @@ export default function App() {
 
   // Handlers
   const handleSelectProject = async (projectId: string) => {
+    setPendingGitApproval(null);
+    setGitApprovalError(null);
+    if (pendingGitCommitResolverRef.current) {
+      pendingGitCommitResolverRef.current(false);
+      pendingGitCommitResolverRef.current = null;
+    }
     setActiveProjectId(projectId);
     await refreshProjectState(projectId, {
       resetTabs: true,
@@ -724,6 +812,261 @@ export default function App() {
       includeProjects: false,
     });
     appendOutput(`Switched workspace to project ${projectId}.`);
+  };
+
+  // --- Git Remote Sync Handlers (Auto-Fetch + Explicit Approval for Mutations) ---
+  const handleGitSetRemote = async (remoteName: string, remoteUrl: string) => {
+    if (!activeProjectId) return;
+    setGitSyncBusy(true);
+    try {
+      const res = await client.gitSetRemote(activeProjectId, remoteName, remoteUrl);
+      setGitState(res.repoState);
+      appendOutput(`[git] ${res.message}`);
+      flashNotice(res.message, res.status === 'error' ? 'error' : 'info');
+    } finally {
+      setGitSyncBusy(false);
+    }
+  };
+
+  const handleGitFetch = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const pid = activeProjectIdRef.current;
+      if (!pid || autoFetchInFlightRef.current) return;
+      autoFetchInFlightRef.current = true;
+      lastAutoFetchAtRef.current = Date.now();
+      if (!options?.silent) {
+        setGitSyncBusy(true);
+      }
+      try {
+        const res = await client.gitFetch(pid);
+        if (activeProjectIdRef.current === pid) {
+          setGitState(res.repoState);
+        }
+        if (!options?.silent) {
+          appendOutput(`[git] ${res.message}`);
+          const ok = res.status === 'success' || res.status === 'up_to_date';
+          flashNotice(res.message, ok ? 'info' : 'error');
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          reportError(err, 'Git fetch failed.');
+        }
+      } finally {
+        autoFetchInFlightRef.current = false;
+        if (!options?.silent) {
+          setGitSyncBusy(false);
+        }
+      }
+    },
+    [client, appendOutput, flashNotice],
+  );
+
+  // Automatic read-only Remote Fetch on project load, window focus (throttled), and every 2 minutes
+  const hasConfiguredGitRemote = Boolean(
+    gitState?.isRepository &&
+      (gitState.remotes.length > 0 || Boolean(gitState.remoteSync?.remoteUrl)),
+  );
+  useEffect(() => {
+    if (!activeProjectId || !hasConfiguredGitRemote) return;
+    const runSilentFetch = (minAgeMs: number) => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastAutoFetchAtRef.current < minAgeMs) return;
+      void handleGitFetch({ silent: true });
+    };
+    const initialTimer = window.setTimeout(() => runSilentFetch(5_000), 600);
+    const intervalId = window.setInterval(() => runSilentFetch(110_000), 120_000);
+    const onFocus = () => runSilentFetch(30_000);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [activeProjectId, hasConfiguredGitRemote, handleGitFetch]);
+
+  const handleRequestGitCommit = (message: string, files?: string[]): Promise<boolean> => {
+    const repo = gitStateRef.current;
+    if (!activeProjectId || !repo?.isRepository) {
+      return Promise.resolve(false);
+    }
+    const allPaths = repo.changedFiles.map((f) => f.relativePath);
+    const chosenFiles = files && files.length > 0 ? files : allPaths;
+    if (pendingGitCommitResolverRef.current) {
+      pendingGitCommitResolverRef.current(false);
+      pendingGitCommitResolverRef.current = null;
+    }
+    setGitApprovalError(null);
+    return new Promise<boolean>((resolve) => {
+      pendingGitCommitResolverRef.current = resolve;
+      setPendingGitApproval({
+        kind: 'commit',
+        branchName: repo.currentBranch || 'main',
+        message,
+        files: chosenFiles,
+        totalChangedCount: allPaths.length,
+      });
+    });
+  };
+
+  const handleRequestGitPull = () => {
+    const repo = gitStateRef.current;
+    if (!activeProjectId || !repo?.isRepository) return;
+    setGitApprovalError(null);
+    setPendingGitApproval({
+      kind: 'pull',
+      branchName: repo.currentBranch || 'main',
+      remoteName: repo.remoteSync?.remoteName || 'origin',
+      upstreamBranch: repo.remoteSync?.upstreamBranch ?? null,
+      behind: repo.remoteSync?.behind ?? 0,
+      uncommittedCount: repo.changedFiles.length,
+    });
+  };
+
+  const handleRequestGitPush = () => {
+    const repo = gitStateRef.current;
+    if (!activeProjectId || !repo?.isRepository) return;
+    setGitApprovalError(null);
+    setPendingGitApproval({
+      kind: 'push',
+      branchName: repo.currentBranch || 'main',
+      remoteName: repo.remoteSync?.remoteName || 'origin',
+      upstreamBranch: repo.remoteSync?.upstreamBranch ?? null,
+      ahead: repo.remoteSync?.ahead ?? 0,
+      hasUpstream: repo.remoteSync?.hasUpstream ?? false,
+    });
+  };
+
+  const handleRequestGitAbortMerge = () => {
+    const repo = gitStateRef.current;
+    if (!activeProjectId || !repo?.isRepository) return;
+    setGitApprovalError(null);
+    setPendingGitApproval({
+      kind: 'abort_merge',
+      branchName: repo.currentBranch || 'main',
+      conflictFiles: repo.conflictFiles,
+    });
+  };
+
+  const handleCancelGitApproval = useCallback(() => {
+    setPendingGitApproval(null);
+    setGitApprovalError(null);
+    if (pendingGitCommitResolverRef.current) {
+      pendingGitCommitResolverRef.current(false);
+      pendingGitCommitResolverRef.current = null;
+    }
+  }, []);
+
+  const handleApproveGitAction = async () => {
+    const action = pendingGitApproval;
+    const pid = activeProjectIdRef.current;
+    if (!action || !pid) return;
+    setGitSyncBusy(true);
+    setGitApprovalError(null);
+    try {
+      if (action.kind === 'commit') {
+        const selectAll = action.files.length === action.totalChangedCount;
+        await client.gitCommit(pid, action.message, selectAll ? undefined : action.files);
+        await refreshProjectState(pid, {
+          kind: 'git_commit_or_branch',
+          includeProjects: false,
+        });
+        appendOutput(`[git] Committed ${action.files.length} file(s): "${action.message}".`);
+        flashNotice(`Created Git commit (${action.files.length} file${action.files.length === 1 ? '' : 's'}).`);
+        setPendingGitApproval(null);
+        if (pendingGitCommitResolverRef.current) {
+          pendingGitCommitResolverRef.current(true);
+          pendingGitCommitResolverRef.current = null;
+        }
+        return;
+      }
+
+      if (action.kind === 'pull') {
+        const res = await client.gitPull(pid, {
+          remoteName: action.remoteName,
+          approved: true,
+        });
+        setGitState(res.repoState);
+        await refreshProjectState(pid, {
+          kind: 'git_checkout_or_revert',
+          includeProjects: true,
+        });
+        appendOutput(`[git] ${res.message}`);
+        if (res.status === 'conflict') {
+          setPendingGitApproval(null);
+          flashNotice(res.message, 'error');
+        } else if (res.status === 'error' || res.status === 'blocked') {
+          setGitApprovalError(res.message);
+          flashNotice(res.message, 'error');
+        } else {
+          setPendingGitApproval(null);
+          flashNotice(res.message);
+        }
+        return;
+      }
+
+      if (action.kind === 'push') {
+        const res = await client.gitPush(pid, {
+          remoteName: action.remoteName,
+          approved: true,
+        });
+        setGitState(res.repoState);
+        await refreshProjectState(pid, {
+          kind: 'git_commit_or_branch',
+          includeProjects: false,
+        });
+        appendOutput(`[git] ${res.message}`);
+        if (res.status === 'error' || res.status === 'blocked') {
+          setGitApprovalError(res.message);
+          flashNotice(res.message, 'error');
+        } else {
+          setPendingGitApproval(null);
+          flashNotice(res.message);
+        }
+        return;
+      }
+
+      if (action.kind === 'abort_merge') {
+        const res = await client.gitAbortMerge(pid, true);
+        setGitState(res.repoState);
+        await refreshProjectState(pid, {
+          kind: 'git_checkout_or_revert',
+          includeProjects: true,
+        });
+        appendOutput(`[git] ${res.message}`);
+        if (res.status === 'error' || res.status === 'blocked') {
+          setGitApprovalError(res.message);
+          flashNotice(res.message, 'error');
+        } else {
+          setPendingGitApproval(null);
+          flashNotice(res.message);
+        }
+      }
+    } catch (err) {
+      const msg = sanitizeErrorMessage(err);
+      setGitApprovalError(msg);
+      appendOutput(`[git-error] ${msg}`);
+    } finally {
+      setGitSyncBusy(false);
+    }
+  };
+
+  const handleGitMarkConflictResolved = async (relativePath: string) => {
+    if (!activeProjectId) return;
+    setGitSyncBusy(true);
+    try {
+      const res = await client.gitMarkConflictResolved(activeProjectId, relativePath);
+      setGitState(res.repoState);
+      await refreshProjectState(activeProjectId, {
+        kind: 'git_commit_or_branch',
+        includeProjects: false,
+      });
+      appendOutput(`[git] ${res.message}`);
+      flashNotice(res.message, res.status === 'success' ? 'info' : 'error');
+    } catch (err) {
+      reportError(err, `Failed to mark ${relativePath} resolved.`);
+    } finally {
+      setGitSyncBusy(false);
+    }
   };
 
   const handleRegisterProject = async (input: { name: string; rootPath: string; engineType: EngineType }) => {
@@ -1090,23 +1433,74 @@ export default function App() {
 
   const handleSendMessage = async (prompt: string) => {
     if (!activeProjectId) return;
+    const projectId = activeProjectId;
+    const filesSnapshot = [...attachedFiles];
     try {
       let convId = activeConversationId;
       if (!convId) {
-        const created = await client.createConversation(activeProjectId, prompt.slice(0, 42));
+        const created = await client.createConversation(projectId, prompt.slice(0, 42));
         convId = created.id;
         activeConversationIdRef.current = convId;
         setActiveConversationId(convId);
       }
-      await client.sendMessage({
-        projectId: activeProjectId,
+
+      const nowIso = new Date().toISOString();
+      const optimisticUserMsg: ChatMessage = {
+        id: `optimistic_user_${Date.now()}`,
+        conversationId: convId,
+        role: 'user',
+        category: 'discussion',
+        content: prompt,
+        referencedFiles: filesSnapshot,
+        toolEvents: [],
+        createdAt: nowIso,
+      };
+      setMessages((prev) => [...prev, optimisticUserMsg]);
+
+      const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const initialRun = createAgentLiveRun({
+        runId,
+        projectId,
+        conversationId: convId,
+        referencedFilesCount: filesSnapshot.length,
+      });
+      liveAgentRunRef.current = initialRun;
+      setLiveAgentRun(initialRun);
+
+      const replyMessage = await client.sendMessage({
+        projectId,
         conversationId: convId,
         prompt,
-        referencedFiles: attachedFiles,
+        referencedFiles: filesSnapshot,
         model: geminiStatus?.activeModel ?? 'gemini-3.8-flash',
       });
-      await refreshProjectState(activeProjectId, { kind: 'chat_mutation' });
+
+      const finalized = finalizeAgentRun(liveAgentRunRef.current, {
+        status: 'completed',
+        approvalBatchId: replyMessage?.approvalBatchId ?? null,
+      });
+      if (finalized && replyMessage?.id) {
+        setCompletedRunSummaries((prev) => ({
+          ...prev,
+          [replyMessage.id]: finalized.summary,
+        }));
+      }
+
+      await refreshProjectState(projectId, { kind: 'chat_mutation' });
+      if (liveAgentRunRef.current?.runId === runId) {
+        liveAgentRunRef.current = null;
+        setLiveAgentRun(null);
+      }
     } catch (err) {
+      const errText = sanitizeErrorMessage(err);
+      const finalized = finalizeAgentRun(liveAgentRunRef.current, {
+        status: 'error',
+        errorMessage: errText,
+      });
+      if (finalized) {
+        liveAgentRunRef.current = finalized.finalRun;
+        setLiveAgentRun(finalized.finalRun);
+      }
       reportError(err, 'Failed to send prompt to Gemini CLI.');
     }
   };
@@ -1888,6 +2282,109 @@ export default function App() {
     [appendOutput, flashNotice],
   );
 
+  // --- Desktop Auto-Updater Handlers (Phase C) ---
+  const handleCheckForAppUpdates = useCallback(async () => {
+    if (!client.checkForAppUpdates) return;
+    setUpdateBusy(true);
+    setUpdateActionError(null);
+    try {
+      const next = await client.checkForAppUpdates({ manual: true });
+      setAppUpdateState(next);
+      appendOutput(`[updates] ${next.statusMessage}`);
+    } catch (err) {
+      const msg = sanitizeErrorMessage(err);
+      setUpdateActionError(msg);
+      appendOutput(`[updates] Check failed: ${msg}`);
+    } finally {
+      setUpdateBusy(false);
+    }
+  }, [appendOutput, client]);
+
+  const handleDownloadAppUpdate = useCallback(async () => {
+    if (!client.downloadAppUpdate) return;
+    setUpdateBusy(true);
+    setUpdateActionError(null);
+    try {
+      const next = await client.downloadAppUpdate({ approved: true });
+      setAppUpdateState(next);
+      appendOutput(`[updates] Approved download: ${next.statusMessage}`);
+      flashNotice(next.statusMessage);
+    } catch (err) {
+      const msg = sanitizeErrorMessage(err);
+      setUpdateActionError(msg);
+      appendOutput(`[updates] Download failed: ${msg}`);
+    } finally {
+      setUpdateBusy(false);
+    }
+  }, [appendOutput, client, flashNotice]);
+
+  const handleInstallAppUpdate = useCallback(
+    async (input: AppUpdateInstallInput) => {
+      if (!client.installAppUpdate) return;
+      setUpdateBusy(true);
+      setUpdateActionError(null);
+      try {
+        const res = await client.installAppUpdate(input);
+        appendOutput(`[updates] ${res.message}`);
+        flashNotice(res.message);
+        if (client.getAppUpdateState) {
+          const refreshed = await client.getAppUpdateState();
+          setAppUpdateState(refreshed);
+        }
+      } catch (err) {
+        const msg = sanitizeErrorMessage(err);
+        setUpdateActionError(msg);
+        appendOutput(`[updates] Install failed: ${msg}`);
+      } finally {
+        setUpdateBusy(false);
+      }
+    },
+    [appendOutput, client, flashNotice],
+  );
+
+  const handleOpenUpdateReleasePage = useCallback(
+    async (url: string) => {
+      if (!client.openAppUpdateReleasePage) return;
+      try {
+        const res = await client.openAppUpdateReleasePage(url);
+        if (!res.opened) {
+          setUpdateActionError('Could not open the GitHub Releases page automatically.');
+        }
+      } catch (err) {
+        setUpdateActionError(sanitizeErrorMessage(err));
+      }
+    },
+    [client],
+  );
+
+  const updateInstallSafety = useMemo(() => {
+    const dirtyFiles = openTabs.filter((t) => t.isDirty).map((t) => t.doc.relativePath);
+    const activeAgentRun = Boolean(liveAgentRun && !isTerminalAgentPhase(liveAgentRun.phase));
+    const activeExecTasks = (executionWorkspace?.tasks ?? []).filter(
+      (t) => t.task.state === 'EXECUTING' || t.task.state === 'VERIFYING',
+    ).length;
+    const runningRecentUnityJobs = (unityWorkspace?.recentJobs ?? []).filter(
+      (j) => j.status === 'running',
+    ).length;
+    const activeUnityJobs = Math.max(runningRecentUnityJobs, unityWorkspace?.activeJobId ? 1 : 0);
+    const gitMergeInProgress = Boolean(gitState?.mergeInProgress || gitState?.hasMergeConflicts);
+    return evaluateUpdateInstallSafety({
+      dirtyFiles,
+      activeAgentRun,
+      activeExecutionTaskCount: activeExecTasks,
+      activeUnityJobCount: activeUnityJobs,
+      gitMergeInProgress,
+    });
+  }, [
+    executionWorkspace?.tasks,
+    gitState?.hasMergeConflicts,
+    gitState?.mergeInProgress,
+    liveAgentRun,
+    openTabs,
+    unityWorkspace?.activeJobId,
+    unityWorkspace?.recentJobs,
+  ]);
+
   const LazyTeamWorkspace = teamLazy.getComponent();
   const LazyHelpDocumentationWorkspace = helpDocumentationLazy.getComponent();
   const LazyArtDirectionWorkspace = artDirectionLazy.getComponent();
@@ -1909,6 +2406,11 @@ export default function App() {
         onDownloadWindowsPackage={handleDownloadWindowsPackage}
         onOpenRegisterProject={() => setRegisterModalOpen(true)}
         onOpenRuntimeGuide={() => setRuntimeGuideOpen(true)}
+        updateState={appUpdateState}
+        onOpenUpdateModal={() => {
+          setUpdateActionError(null);
+          setUpdateModalOpen(true);
+        }}
       />
 
       {statusNotice && (
@@ -1948,6 +2450,7 @@ export default function App() {
           onRequestRenameFile={(path) => setRenameTargetPath(path)}
           onSearchCode={(query) => (activeProjectId ? client.searchFiles(activeProjectId, query) : Promise.resolve([]))}
           gitState={gitState}
+          gitSyncBusy={gitSyncBusy}
           onInitGit={async () => {
             if (!activeProjectId) return;
             await client.initGitRepo(activeProjectId);
@@ -1956,15 +2459,7 @@ export default function App() {
               includeProjects: true,
             });
           }}
-          onGitCommit={async (message) => {
-            if (!activeProjectId) return;
-            await client.gitCommit(activeProjectId, message);
-            await refreshProjectState(activeProjectId, {
-              kind: 'git_commit_or_branch',
-              includeProjects: false,
-            });
-            flashNotice('Created Git commit.');
-          }}
+          onGitCommit={handleRequestGitCommit}
           onGitCreateBranch={async (name) => {
             if (!activeProjectId) return;
             await client.gitCreateBranch(activeProjectId, name, true);
@@ -1984,6 +2479,12 @@ export default function App() {
             flashNotice(`Switched to branch "${name}".`);
           }}
           onGitRevertCommit={handleRequestGitRevertCommit}
+          onGitSetRemote={handleGitSetRemote}
+          onGitFetch={() => handleGitFetch({ silent: false })}
+          onRequestGitPull={handleRequestGitPull}
+          onRequestGitPush={handleRequestGitPush}
+          onGitMarkConflictResolved={handleGitMarkConflictResolved}
+          onRequestGitAbortMerge={handleRequestGitAbortMerge}
           conversations={conversations}
           activeConversationId={activeConversationId}
           onSelectConversation={handleSelectConversation}
@@ -2384,6 +2885,25 @@ export default function App() {
                 onSendMessage={handleSendMessage}
                 onCancelTask={async () => {
                   if (activeProjectId) await client.cancelActiveTask(activeProjectId);
+                  const finalized = finalizeAgentRun(liveAgentRunRef.current, {
+                    status: 'cancelled',
+                  });
+                  if (finalized) {
+                    liveAgentRunRef.current = finalized.finalRun;
+                    setLiveAgentRun(finalized.finalRun);
+                  }
+                }}
+                liveRun={
+                  liveAgentRun &&
+                  liveAgentRun.projectId === activeProjectId &&
+                  liveAgentRun.conversationId === activeConversationId
+                    ? liveAgentRun
+                    : null
+                }
+                completedRunSummaries={completedRunSummaries}
+                onDismissLiveRun={() => {
+                  liveAgentRunRef.current = null;
+                  setLiveAgentRun(null);
                 }}
                 onInspectApprovalBatch={(batchId) => {
                   const batch = approvalBatches.find((b) => b.id === batchId);
@@ -2532,12 +3052,34 @@ export default function App() {
         onConfirm={handleConfirmDestructiveAction}
       />
 
+      <GitSyncApprovalModal
+        action={pendingGitApproval}
+        busy={gitSyncBusy}
+        error={gitApprovalError}
+        onCancel={handleCancelGitApproval}
+        onApprove={handleApproveGitAction}
+      />
+
       <RuntimeGuideModal
         open={runtimeGuideOpen}
         runtime={runtime}
         downloadingPackage={downloadingPackage}
         onDownloadWindowsPackage={handleDownloadWindowsPackage}
         onClose={() => setRuntimeGuideOpen(false)}
+      />
+
+      <AppUpdateModal
+        open={updateModalOpen}
+        updateState={appUpdateState}
+        safety={updateInstallSafety}
+        busy={updateBusy}
+        actionError={updateActionError}
+        canOpenReleaseViaBridge={runtime === 'electron-desktop' && Boolean(client.openAppUpdateReleasePage)}
+        onCheckForUpdates={handleCheckForAppUpdates}
+        onDownloadUpdate={handleDownloadAppUpdate}
+        onInstallUpdate={handleInstallAppUpdate}
+        onOpenReleasePage={handleOpenUpdateReleasePage}
+        onClose={() => setUpdateModalOpen(false)}
       />
     </div>
   );

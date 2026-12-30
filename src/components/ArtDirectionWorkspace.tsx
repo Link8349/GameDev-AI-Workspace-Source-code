@@ -44,6 +44,7 @@ import type {
 } from '../../shared/types';
 import { ContextualHelp } from './ContextualHelp';
 import { ScrollableTabBar } from './ScrollableTabBar';
+import { resolveActiveActorMemberId } from '../utils/actorIdentity';
 import { buildArtDirectionStatusSummary } from '../../shared/workspaceCapabilities';
 import type { DeferredCacheStatus } from '../hooks/useDeferredWorkspaceCache';
 
@@ -257,7 +258,7 @@ export function ArtDirectionWorkspace({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
-  const actorId = activeMemberId || teamSnapshot?.members[0]?.id || 'local_developer';
+  const actorId = resolveActiveActorMemberId(activeMemberId, teamSnapshot?.members);
   const activeMember = teamSnapshot?.members.find((m) => m.id === actorId) ?? null;
 
   // --- Art Bible Draft Editor State ---
@@ -2264,6 +2265,42 @@ export function ArtDirectionWorkspace({
                 </label>
               </div>
 
+              {(!activeApproved || !compProfileId || !compAssetId.trim() || !compPrompt.trim()) && (
+                <div className="p-2.5 bg-amber-950/35 border border-amber-800/60 rounded text-[11px] text-amber-200 space-y-1.5">
+                  <div className="font-medium text-amber-300">Complete prerequisites before compiling a contract:</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-amber-200/90">
+                    {!activeApproved && <li>Approve a Project Art Bible version first.</li>}
+                    {(workspace?.profiles ?? []).length === 0 ? (
+                      <li>Create at least one Production Profile before compiling contracts.</li>
+                    ) : !compProfileId ? (
+                      <li>Select a Production Profile from the dropdown above.</li>
+                    ) : null}
+                    {!compAssetId.trim() && <li>Enter an Asset ID.</li>}
+                    {!compPrompt.trim() && <li>Enter a Task Prompt.</li>}
+                  </ul>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {!activeApproved && (
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('bible')}
+                        className="px-2 py-1 text-[11px] font-medium bg-[#141821] hover:bg-[#1d2534] border border-amber-700/70 text-amber-200 rounded"
+                      >
+                        Go to Art Bible
+                      </button>
+                    )}
+                    {(workspace?.profiles ?? []).length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('profiles')}
+                        className="px-2 py-1 text-[11px] font-medium bg-[#141821] hover:bg-[#1d2534] border border-amber-700/70 text-amber-200 rounded"
+                      >
+                        Go to Production Profiles
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={busy || !activeApproved || !compProfileId || !compAssetId.trim() || !compPrompt.trim()}
@@ -2292,7 +2329,7 @@ export function ArtDirectionWorkspace({
                     if (created) setSelectedContractId(created.id);
                   }, 'Compiled immutable Asset Production Contract.')
                 }
-                className="w-full py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded"
+                className="w-full py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed rounded"
               >
                 Compile Asset Production Contract
               </button>

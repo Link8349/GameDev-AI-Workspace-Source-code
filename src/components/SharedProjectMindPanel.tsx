@@ -26,6 +26,7 @@ import {
 } from '../../shared/identityAndMindTypes';
 import { authFetch, logOut, signInWithGoogle, subscribeToAuthChanges } from '../lib/firebase.ts';
 import { getWorkspaceClient } from '../services/workspaceClient';
+import { deriveSharedMindPermissions } from '../utils/sharedMindPermissions';
 
 interface SharedProjectMindPanelProps {
   projectId: string;
@@ -124,24 +125,17 @@ export function SharedProjectMindPanel({
     void loadSnapshot();
   }, [authReady, signedInUser?.uid, loadSnapshot]);
 
-  // Project-scoped live SSE sync + cross-instance delta check for Shared Project Mind
+  // Subscribe to shared-mind-update events forwarded from the single persistent App-level SSE stream
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return;
-    const es = new EventSource(`/api/team/stream?projectId=${encodeURIComponent(projectId)}`);
-    const onSharedMindUpdate = (event: MessageEvent) => {
-      try {
-        const data = JSON.parse(String(event.data || '{}')) as { projectId?: string };
-        if (!data.projectId || data.projectId === projectId) {
-          void loadSnapshot();
-        }
-      } catch {
+    const onSharedMindUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail;
+      if (!detail?.projectId || detail.projectId === projectId) {
         void loadSnapshot();
       }
     };
-    es.addEventListener('shared-mind-update', onSharedMindUpdate as EventListener);
+    window.addEventListener('gamedev:shared-mind-update', onSharedMindUpdate);
     return () => {
-      es.removeEventListener('shared-mind-update', onSharedMindUpdate as EventListener);
-      es.close();
+      window.removeEventListener('gamedev:shared-mind-update', onSharedMindUpdate);
     };
   }, [projectId, loadSnapshot]);
 
@@ -219,12 +213,32 @@ export function SharedProjectMindPanel({
     [mindSnapshot],
   );
 
-  const canVerifyCanonical = activeMemberRole === 'owner' || activeMemberRole === 'lead' || activeMemberRole === 'developer';
+  const permissions = useMemo(
+    () =>
+      deriveSharedMindPermissions({
+        mindSnapshot,
+        hasSignedInClientUser: Boolean(signedInUser),
+        previewMemberRole: activeMemberRole,
+      }),
+    [mindSnapshot, signedInUser, activeMemberRole],
+  );
+  const { canPropose, canVerifyCanonical, requiresSignInForWrites, effectiveRole } = permissions;
+
+  useEffect(() => {
+    if (!canPropose) {
+      setShowAddForm(false);
+      setShowEodForm(false);
+    }
+  }, [canPropose]);
 
   const handleProposeEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setStatusMessage(null);
+    if (!canPropose) {
+      setError('Sign in with your individual team account before publishing or proposing Shared Project Mind entries.');
+      return;
+    }
     if (newTitle.trim().length < 2 || newContent.trim().length < 4) {
       setError('Enter a clear title (2+ chars) and project intelligence content (4+ chars).');
       return;
@@ -313,6 +327,10 @@ export function SharedProjectMindPanel({
     e.preventDefault();
     setError(null);
     setStatusMessage(null);
+    if (!canPropose) {
+      setError('Sign in with your individual team account before creating an End-of-Day handoff checkpoint.');
+      return;
+    }
     if (eodSummary.trim().length < 4) {
       setError('Provide a concise End-of-Day handoff summary (4+ chars).');
       return;
@@ -417,6 +435,11 @@ export function SharedProjectMindPanel({
                       {signedInUser.email}
                     </span>
                   )}
+                  {signedInUser && effectiveRole && (
+                    <span className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300">
+                      {effectiveRole}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] text-slate-300 mt-1">
                   {signedInUser
@@ -465,13 +488,19 @@ export function SharedProjectMindPanel({
       )}
 
       {error && (
-        <div className="p-2.5 rounded bg-red-950/50 border border-red-800/70 text-xs text-red-300 flex items-center gap-2">
+        <div
+          role="alert"
+          className="p-2.5 rounded bg-red-950/50 border border-red-800/70 text-xs text-red-300 flex items-center gap-2"
+        >
           <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
       {statusMessage && (
-        <div className="p-2.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-xs text-emerald-300 flex items-center gap-2">
+        <div
+          role="status"
+          className="p-2.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-xs text-emerald-300 flex items-center gap-2"
+        >
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{statusMessage}</span>
         </div>
@@ -533,7 +562,7 @@ export function SharedProjectMindPanel({
         </div>
         {(mindSnapshot?.connectedAgents ?? []).length === 0 ? (
           <p className="text-[11px] text-slate-400">
-            No authenticated individual Personal AI Agents are registered for this project yet. Once team members sign in via OIDC and accept project membership, each member&apos;s Personal AI Agent and durable sync cursor appears here.
+            No authenticated individual Personal AI Agents are registered for this project yet. Once team members sign in with Google and join this project, each member&apos;s Personal AI Agent and durable sync cursor appears here.
           </p>
         ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -655,19 +684,37 @@ export function SharedProjectMindPanel({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {requiresSignInForWrites && (
+            <span className="text-[11px] text-slate-400 inline-flex items-center gap-1.5 mr-1">
+              <Lock className="w-3 h-3 text-blue-400 shrink-0" aria-hidden="true" />
+              Sign in with Google to publish or sync
+            </span>
+          )}
           <button
             type="button"
+            disabled={!canPropose}
+            title={
+              requiresSignInForWrites
+                ? 'Sign in with Google above to publish or propose Shared Project Mind knowledge.'
+                : undefined
+            }
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed rounded"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             Add / Propose Knowledge
           </button>
           <button
             type="button"
+            disabled={!canPropose}
+            title={
+              requiresSignInForWrites
+                ? 'Sign in with Google above to create an End-of-Day handoff checkpoint.'
+                : undefined
+            }
             onClick={() => setShowEodForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-100 bg-[#1f293d] hover:bg-[#27344d] border border-[#32425e] rounded"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-100 bg-[#1f293d] hover:bg-[#27344d] border border-[#32425e] disabled:opacity-50 disabled:cursor-not-allowed rounded"
           >
             <Clock className="w-3.5 h-3.5 text-blue-400" aria-hidden="true" />
             End-of-Day Handoff Sync
@@ -826,8 +873,17 @@ export function SharedProjectMindPanel({
 
         {filteredEntries.length === 0 ? (
           <div className="p-4 bg-[#141821] border border-[#252d3d] rounded text-xs text-slate-400">
-            No Shared Project Mind entries match your current filter. Click{' '}
-            <strong className="text-slate-200">Add / Propose Knowledge</strong> to record your first canonical decision or agent proposal.
+            {requiresSignInForWrites ? (
+              <>
+                No Shared Project Mind entries match your current filter. Click{' '}
+                <strong className="text-slate-200">Sign in with Google</strong> above to record your first canonical decision or agent proposal.
+              </>
+            ) : (
+              <>
+                No Shared Project Mind entries match your current filter. Click{' '}
+                <strong className="text-slate-200">Add / Propose Knowledge</strong> to record your first canonical decision or agent proposal.
+              </>
+            )}
           </div>
         ) : (
           <div className="space-y-2">
