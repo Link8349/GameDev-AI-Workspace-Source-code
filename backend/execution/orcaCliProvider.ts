@@ -764,10 +764,44 @@ export class OrcaGeminiExecutionProvider implements AgentExecutionProvider {
   }
 
   /**
+   * Explicit fail-closed Unity security boundary:
+   * Orca Desktop / Orca CLI does not provide verified per-operation approval interception
+   * (`approvalEnforcementLevel = INSUFFICIENT`). Therefore Orca is strictly prohibited from
+   * executing consequential Unity CLI operations, receiving Unity Pipeline endpoints/tokens,
+   * or installing Unity Agent Skills.
+   */
+  public isUnityOperationPermitted(): {
+    allowed: false;
+    code: 'ORCA_UNITY_EXECUTION_FORBIDDEN';
+    reason: string;
+  } {
+    return {
+      allowed: false,
+      code: 'ORCA_UNITY_EXECUTION_FORBIDDEN',
+      reason:
+        'Orca-managed execution is prohibited from executing consequential Unity operations, accessing Unity Pipeline endpoints, or installing Unity Agent Skills because Orca approval enforcement is INSUFFICIENT/UNVERIFIED.',
+    };
+  }
+
+  public assertUnityExecutionDenied(operationLabel = 'Unity operation'): never {
+    const verdict = this.isUnityOperationPermitted();
+    throw new ProviderSelectionError(
+      'PROVIDER_ENFORCEMENT_INSUFFICIENT',
+      `Blocked ${operationLabel}: ${verdict.reason}`,
+    );
+  }
+
+  /**
    * Launches a Gemini CLI session via Orca CLI with strict permission-bypass blocking
    * and launch-operation idempotency to prevent duplicate sessions after interrupted launches.
    */
   public async launch(input: AgentLaunchRequest): Promise<AgentSessionSnapshot> {
+    if (
+      /\bunity\s+(?:pipeline|command|build|test|install|open|projects)\b/i.test(input.prompt ?? '') ||
+      /\bUNITY_PIPELINE_(?:TOKEN|ENDPOINT|URL)\b/i.test(input.prompt ?? '')
+    ) {
+      this.assertUnityExecutionDenied('Orca Unity CLI / Pipeline launch');
+    }
     const diag = await this.getDiagnostics();
     if (!diag.installed || !diag.executablePath || !diag.versionSupported) {
       throw new ProviderSelectionError(

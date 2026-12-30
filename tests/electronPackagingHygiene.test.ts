@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
+import { SQLITE_MIGRATION_COUNT } from '../shared/migrationRegistry';
 
 const require = createRequire(import.meta.url);
 const asar = require('@electron/asar') as {
@@ -321,12 +322,12 @@ test('Unit 6B: isolated real ASAR packaging excludes only proven non-runtime dis
       'Monaco codicon font must remain in ASAR',
     );
 
-    // 5. All 12 SQLite migrations (001–012) remain present
+    // 5. All shipped SQLite migrations (001–013) remain present
     const migFiles = actual.files.filter(
       (f) => f.startsWith('/dist-electron/migrations/') && f.endsWith('.sql'),
     );
-    assert.equal(migFiles.length, 12, 'All 12 SQLite migrations must remain in ASAR');
-    for (let i = 1; i <= 12; i++) {
+    assert.equal(migFiles.length, SQLITE_MIGRATION_COUNT, `All ${SQLITE_MIGRATION_COUNT} SQLite migrations must remain in ASAR`);
+    for (let i = 1; i <= SQLITE_MIGRATION_COUNT; i++) {
       const prefix = `/dist-electron/migrations/${String(i).padStart(3, '0')}_`;
       assert.ok(
         migFiles.some((f) => f.startsWith(prefix)),
@@ -580,7 +581,7 @@ test('W-03A [Source Map Exclusion & Scope Safety]: isolated real ASAR excludes d
     const migFiles = actual.files.filter(
       (f) => f.startsWith('/dist-electron/migrations/') && f.endsWith('.sql'),
     );
-    assert.equal(migFiles.length, 12, 'All 12 SQLite migrations must remain in ASAR');
+    assert.equal(migFiles.length, SQLITE_MIGRATION_COUNT, `All ${SQLITE_MIGRATION_COUNT} SQLite migrations must remain in ASAR`);
 
     // 4. Measurable ASAR size reduction
     assert.ok(actual.asarBytes < baseline.asarBytes, 'ASAR uncompressed size must decrease');

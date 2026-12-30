@@ -24,6 +24,8 @@ import {
   validateUnityCliArgs,
 } from '../backend/unity/unityCommandRegistry';
 import { UnityEnvironmentService } from '../backend/unity/unityEnvironmentService';
+import { TeamCollaborationService } from '../backend/team/teamService';
+import type { UnityRequestApprovalInput } from '../shared/unityTypes';
 import {
   inspectUnityProjectOnDisk,
   parsePackagesManifest,
@@ -151,7 +153,7 @@ function createTempUnityProject(options?: {
     'com.unity.test-framework': '1.4.5',
   };
   if (options?.includePipeline) {
-    deps['com.unity.pipeline'] = '0.3.1';
+    deps['com.unity.pipeline'] = '0.8.0';
   }
   fs.writeFileSync(
     path.join(dir, 'Packages', 'manifest.json'),
@@ -278,6 +280,84 @@ afterEach(() => {
   }
 });
 
+function createApprovalTestHarness(projectDir: string, projectId = 'proj_1'): {
+  db: WorkspaceDatabase;
+  teamService: TeamCollaborationService;
+  recovery: RecoveryService;
+  ownerId: string;
+  reviewerId: string;
+  cleanup: () => void;
+} {
+  const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-unity-db-'));
+  tempDirs.push(dbDir);
+  const db = new WorkspaceDatabase(
+    path.join(dbDir, 'workspace.db'),
+    path.resolve(process.cwd(), 'backend', 'database', 'migrations'),
+  );
+  const now = new Date().toISOString();
+  db.upsertProject({
+    id: projectId,
+    name: 'Unity Test Project',
+    rootPath: projectDir,
+    engineType: 'unity',
+    engineVersion: '6000.0.40f1',
+    gitInitialized: false,
+    gitBranch: null,
+    lastAccessedAt: now,
+    createdAt: now,
+  });
+  const teamService = new TeamCollaborationService(db);
+  const workspace = teamService.getOrInitWorkspace(projectId);
+  const owner = workspace.members.find((m) => m.role === 'owner') ?? workspace.members[0];
+  assert.ok(owner, 'Expected default owner member');
+  const reviewerId = 'mem_qa_reviewer';
+  db.upsertTeamMember({
+    id: reviewerId,
+    teamId: workspace.team.id,
+    displayName: 'QA Reviewer',
+    email: 'qa-reviewer@local.test',
+    role: 'reviewer',
+    specialty: 'QA Verification',
+    agentName: 'Reviewer-Gemini',
+    agentModel: 'gemini-3.0-flash',
+    agentStatus: 'idle',
+    activeBranch: 'main',
+    activeTask: 'Reviewing',
+    claimedFiles: [],
+    lastSeenAt: now,
+    createdAt: now,
+  });
+  const recovery = new RecoveryService(db);
+  return {
+    db,
+    teamService,
+    recovery,
+    ownerId: owner.id,
+    reviewerId,
+    cleanup: () => db.close(),
+  };
+}
+
+async function approveUnityAction(
+  envService: UnityEnvironmentService,
+  projectDir: string,
+  ownerId: string,
+  input: UnityRequestApprovalInput,
+  options?: { approveAgentSkillInstall?: boolean },
+): Promise<string> {
+  const staged = await envService.requestOperationApproval(projectDir, input);
+  const decided = envService.decideOperationApproval({
+    projectId: input.projectId,
+    approvalId: staged.id,
+    decision: 'approve',
+    approverMemberId: ownerId,
+    approveAgentSkillInstall: options?.approveAgentSkillInstall,
+    actorType: 'human',
+  });
+  assert.equal(decided.status, 'approved');
+  return decided.id;
+}
+
 describe('Native Unity CLI & Optional Unity Pipeline Integration (Mock CLI Fixtures)', () => {
   it('parses dynamic unity --help commands, detects Unity 6.0+, and validates localhost addresses', () => {
     const manifest = parseUnityHelpOutput(SAMPLE_UNITY_HELP, '0.4.2');
@@ -328,7 +408,7 @@ describe('Native Unity CLI & Optional Unity Pipeline Integration (Mock CLI Fixtu
       fs.readFileSync(path.join(projectDir, 'Packages', 'manifest.json'), 'utf8'),
     );
     assert.equal(manifestInfo.valid, true);
-    assert.equal(manifestInfo.pipelinePackageVersion, '0.3.1');
+    assert.equal(manifestInfo.pipelinePackageVersion, '0.8.0');
 
     const inspection = inspectUnityProjectOnDisk(projectDir, []);
     assert.equal(inspection.isUnityProject, true);
@@ -343,114 +423,167 @@ describe('Native Unity CLI & Optional Unity Pipeline Integration (Mock CLI Fixtu
 
   it('enforces local-only --no-cloud project creation, blocks Unity Cloud linkage, and rejects Editor version mismatch on open', async () => {
     const projectDir = createTempUnityProject({ version: '6000.0.40f1' });
-    const adapter = new MockUnityCliAdapter({
-      handler: createStandardMockHandler({
-        editors: [{ version: '2022.3.50f1', path: '/mock/2022', modules: [] }],
-      }),
-    });
-    const envService = new UnityEnvironmentService({ adapter });
-
-    // Mismatched Editor version blocks silent open
-    await assert.rejects(
-      () =>
-        envService.openUnityProject(projectDir, {
-          projectId: 'proj_1',
-          approvalGranted: true,
-          approvedBy: 'Alex Dev',
+    const harness = createApprovalTestHarness(projectDir, 'proj_1');
+    try {
+      const adapter = new MockUnityCliAdapter({
+        handler: createStandardMockHandler({
+          editors: [{ version: '2022.3.50f1', path: '/mock/2022', modules: [] }],
         }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'EDITOR_VERSION_MISMATCH',
-    );
+      });
+      const envService = new UnityEnvironmentService({
+        adapter,
+        db: harness.db,
+        teamService: harness.teamService,
+        recoveryService: harness.recovery,
+      });
 
-    // Local project creation enforces --no-cloud
-    const createTarget = path.join(projectDir, 'SubGame');
-    const createJob = await envService.createLocalUnityProject({
-      projectId: 'proj_1',
-      targetPath: createTarget,
-      template: '3d-urp',
-      approvalGranted: true,
-      approvedBy: 'Alex Dev',
-    });
-    assert.equal(createJob.status, 'completed');
-    assert.ok(createJob.commandPreview.includes('--no-cloud'));
+      // Mismatched Editor version blocks silent open
+      await assert.rejects(
+        () =>
+          envService.requestOperationApproval(projectDir, {
+            projectId: 'proj_1',
+            operationKind: 'open_project',
+            requesterType: 'human',
+            requesterId: harness.ownerId,
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'EDITOR_VERSION_MISMATCH',
+      );
 
-    // Cloud linkage blocked by default
-    await assert.rejects(
-      () =>
-        envService.createLocalUnityProject({
-          projectId: 'proj_1',
-          targetPath: createTarget,
-          allowUnityCloud: true,
-          approvalGranted: true,
-          approvedBy: 'Alex Dev',
-        }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'CLOUD_POLICY_GUARD',
-    );
+      // Local project creation enforces --no-cloud
+      const createTarget = path.join(projectDir, 'SubGame');
+      const createApprovalId = await approveUnityAction(envService, projectDir, harness.ownerId, {
+        projectId: 'proj_1',
+        operationKind: 'create_project',
+        requesterType: 'human',
+        requesterId: harness.ownerId,
+        targetPath: createTarget,
+        template: '3d-urp',
+      });
+      const createJob = await envService.createLocalUnityProject({
+        projectId: 'proj_1',
+        targetPath: createTarget,
+        template: '3d-urp',
+        approvalId: createApprovalId,
+      });
+      assert.equal(createJob.status, 'completed');
+      assert.ok(createJob.commandPreview.includes('--no-cloud'));
+
+      // Cloud linkage blocked by default (even before approval staging)
+      await assert.rejects(
+        () =>
+          envService.requestOperationApproval(projectDir, {
+            projectId: 'proj_1',
+            operationKind: 'create_project',
+            requesterType: 'human',
+            requesterId: harness.ownerId,
+            targetPath: createTarget,
+            allowUnityCloud: true,
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'CLOUD_POLICY_GUARD',
+      );
+    } finally {
+      harness.cleanup();
+    }
   });
 
   it('blocks build output overwrite unless explicitly confirmed, checks missing modules, and parses C# compile errors', async () => {
     const projectDir = createTempUnityProject({ version: '6000.0.40f1' });
-    // Pre-create an existing build output to trigger collision check
-    const existingOutDir = path.join(projectDir, 'Builds', 'Win64');
-    fs.mkdirSync(existingOutDir, { recursive: true });
-    fs.writeFileSync(path.join(existingOutDir, 'Game.exe'), 'old-binary', 'utf8');
+    const harness = createApprovalTestHarness(projectDir, 'proj_1');
+    try {
+      // Pre-create an existing build output to trigger collision check
+      const existingOutDir = path.join(projectDir, 'Builds', 'Win64');
+      fs.mkdirSync(existingOutDir, { recursive: true });
+      fs.writeFileSync(path.join(existingOutDir, 'Game.exe'), 'old-binary', 'utf8');
 
-    const adapter = new MockUnityCliAdapter({
-      handler: createStandardMockHandler({
-        buildResult: {
-          exitCode: 1,
-          stdout: 'Assets/Scripts/PlayerController.cs(42,13): error CS1002: ; expected\n',
-          stderr: 'BuildFailedException: Compilation failed\n',
-          cancelled: false,
-          timedOut: false,
-          durationMs: 120,
-        },
-      }),
-    });
-    const envService = new UnityEnvironmentService({ adapter });
-    const buildTest = new UnityBuildTestService(envService);
-
-    // 1. Existing output collision must fail closed without confirmOverwrite
-    await assert.rejects(
-      () =>
-        buildTest.runBuild(projectDir, {
-          projectId: 'proj_1',
-          target: 'StandaloneWindows64',
-          outputPath: 'Builds/Win64/Game.exe',
-          confirmOverwrite: false,
-          approvalGranted: true,
-          approvedBy: 'Alex Dev',
+      const adapter = new MockUnityCliAdapter({
+        handler: createStandardMockHandler({
+          buildResult: {
+            exitCode: 1,
+            stdout: 'Assets/Scripts/PlayerController.cs(42,13): error CS1002: ; expected\n',
+            stderr: 'BuildFailedException: Compilation failed\n',
+            cancelled: false,
+            timedOut: false,
+            durationMs: 120,
+          },
         }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'BUILD_OUTPUT_EXISTS',
-    );
+      });
+      const envService = new UnityEnvironmentService({
+        adapter,
+        db: harness.db,
+        teamService: harness.teamService,
+        recoveryService: harness.recovery,
+      });
+      const buildTest = new UnityBuildTestService(envService);
 
-    // 2. Missing Android module blocks build cleanly
-    await assert.rejects(
-      () =>
-        buildTest.runBuild(projectDir, {
-          projectId: 'proj_1',
-          target: 'Android',
-          outputPath: 'Builds/Android/Game.apk',
-          confirmOverwrite: false,
-          approvalGranted: true,
-          approvedBy: 'Alex Dev',
-        }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'MISSING_BUILD_MODULE',
-    );
+      // 1. Existing output collision must fail closed without confirmOverwrite
+      const winNoOverwriteApproval = await approveUnityAction(envService, projectDir, harness.ownerId, {
+        projectId: 'proj_1',
+        operationKind: 'build_player',
+        requesterType: 'human',
+        requesterId: harness.ownerId,
+        target: 'StandaloneWindows64',
+        outputPath: 'Builds/Win64/Game.exe',
+        confirmOverwrite: false,
+      });
+      await assert.rejects(
+        () =>
+          buildTest.runBuild(projectDir, {
+            projectId: 'proj_1',
+            target: 'StandaloneWindows64',
+            outputPath: 'Builds/Win64/Game.exe',
+            confirmOverwrite: false,
+            approvalId: winNoOverwriteApproval,
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'BUILD_OUTPUT_EXISTS',
+      );
 
-    // 3. Confirmed overwrite runs build and captures structured C# compiler diagnostics
-    const job = await buildTest.runBuild(projectDir, {
-      projectId: 'proj_1',
-      target: 'StandaloneWindows64',
-      outputPath: 'Builds/Win64/Game.exe',
-      confirmOverwrite: true,
-      approvalGranted: true,
-      approvedBy: 'Alex Dev',
-    });
-    assert.equal(job.status, 'failed');
-    assert.equal(job.compileDiagnostics.length, 2);
-    assert.equal(job.compileDiagnostics[0].filePath, 'Assets/Scripts/PlayerController.cs');
-    assert.equal(job.compileDiagnostics[0].line, 42);
-    assert.equal(job.compileDiagnostics[0].code, 'CS1002');
+      // 2. Missing Android module blocks build cleanly
+      const androidApproval = await approveUnityAction(envService, projectDir, harness.ownerId, {
+        projectId: 'proj_1',
+        operationKind: 'build_player',
+        requesterType: 'human',
+        requesterId: harness.ownerId,
+        target: 'Android',
+        outputPath: 'Builds/Android/Game.apk',
+        confirmOverwrite: false,
+      });
+      await assert.rejects(
+        () =>
+          buildTest.runBuild(projectDir, {
+            projectId: 'proj_1',
+            target: 'Android',
+            outputPath: 'Builds/Android/Game.apk',
+            confirmOverwrite: false,
+            approvalId: androidApproval,
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'MISSING_BUILD_MODULE',
+      );
+
+      // 3. Confirmed overwrite runs build and captures structured C# compiler diagnostics
+      const winOverwriteApproval = await approveUnityAction(envService, projectDir, harness.ownerId, {
+        projectId: 'proj_1',
+        operationKind: 'build_player',
+        requesterType: 'human',
+        requesterId: harness.ownerId,
+        target: 'StandaloneWindows64',
+        outputPath: 'Builds/Win64/Game.exe',
+        confirmOverwrite: true,
+      });
+      const job = await buildTest.runBuild(projectDir, {
+        projectId: 'proj_1',
+        target: 'StandaloneWindows64',
+        outputPath: 'Builds/Win64/Game.exe',
+        confirmOverwrite: true,
+        approvalId: winOverwriteApproval,
+      });
+      assert.equal(job.status, 'failed');
+      assert.equal(job.compileDiagnostics.length, 2);
+      assert.equal(job.compileDiagnostics[0].filePath, 'Assets/Scripts/PlayerController.cs');
+      assert.equal(job.compileDiagnostics[0].line, 42);
+      assert.equal(job.compileDiagnostics[0].code, 'CS1002');
+    } finally {
+      harness.cleanup();
+    }
   });
 
   it('parses NUnit XML and JSON test runs and NEVER marks crashed or incomplete runs as passed', async () => {
@@ -482,150 +615,217 @@ describe('Native Unity CLI & Optional Unity Pipeline Integration (Mock CLI Fixtu
 
     // Verify runTests service marks a crashed / incomplete test run as failed even if exitCode were 0
     const projectDir = createTempUnityProject({ version: '6000.0.40f1' });
-    const adapter = new MockUnityCliAdapter({
-      handler: createStandardMockHandler({
-        testResult: {
-          exitCode: 0,
-          stdout: truncatedXml,
-          stderr: '',
-          cancelled: false,
-          timedOut: false,
-          durationMs: 15,
-        },
-      }),
-    });
-    const envService = new UnityEnvironmentService({ adapter });
-    const buildTest = new UnityBuildTestService(envService);
-    const job = await buildTest.runTests(projectDir, {
-      projectId: 'proj_1',
-      mode: 'editmode',
-      approvalGranted: true,
-      approvedBy: 'Alex Dev',
-    });
-    assert.equal(job.status, 'failed');
-    assert.match(job.errorMessage ?? '', /NOT marked as passed/i);
+    const harness = createApprovalTestHarness(projectDir, 'proj_1');
+    try {
+      const adapter = new MockUnityCliAdapter({
+        handler: createStandardMockHandler({
+          testResult: {
+            exitCode: 0,
+            stdout: truncatedXml,
+            stderr: '',
+            cancelled: false,
+            timedOut: false,
+            durationMs: 15,
+          },
+        }),
+      });
+      const envService = new UnityEnvironmentService({
+        adapter,
+        db: harness.db,
+        teamService: harness.teamService,
+        recoveryService: harness.recovery,
+      });
+      const buildTest = new UnityBuildTestService(envService);
+      const testApproval = await approveUnityAction(envService, projectDir, harness.ownerId, {
+        projectId: 'proj_1',
+        operationKind: 'run_tests',
+        requesterType: 'human',
+        requesterId: harness.ownerId,
+        mode: 'editmode',
+      });
+      const job = await buildTest.runTests(projectDir, {
+        projectId: 'proj_1',
+        mode: 'editmode',
+        approvalId: testApproval,
+      });
+      assert.equal(job.status, 'failed');
+      assert.match(job.errorMessage ?? '', /NOT marked as passed/i);
+    } finally {
+      harness.cleanup();
+    }
 
     const standaloneCompile = parseUnityCompileDiagnostics('Assets/Scripts/Enemy.cs(10,5): warning CS0168: unused var');
     assert.equal(standaloneCompile.length, 1);
     assert.equal(standaloneCompile[0].severity, 'warning');
   });
 
-  it('enforces Unity 6.0+ gate, localhost-only Pipeline verification, manifest.json pre-change snapshot, and script eval block', async () => {
+  it('enforces Unity 6.0+ gate, localhost-only Pipeline verification, manifest.json pre-change snapshot, and permanent script eval block', async () => {
     // 1. Unity 2022.3 LTS must be rejected for Unity Pipeline installation
     const oldProjectDir = createTempUnityProject({ version: '2022.3.50f1' });
-    const oldAdapter = new MockUnityCliAdapter({ handler: createStandardMockHandler() });
-    const oldEnv = new UnityEnvironmentService({ adapter: oldAdapter });
+    const oldHarness = createApprovalTestHarness(oldProjectDir, 'proj_old');
+    try {
+      const oldAdapter = new MockUnityCliAdapter({ handler: createStandardMockHandler() });
+      const oldEnv = new UnityEnvironmentService({
+        adapter: oldAdapter,
+        db: oldHarness.db,
+        teamService: oldHarness.teamService,
+        recoveryService: oldHarness.recovery,
+      });
+      await assert.rejects(
+        () =>
+          oldEnv.requestOperationApproval(oldProjectDir, {
+            projectId: 'proj_old',
+            operationKind: 'install_pipeline',
+            requesterType: 'human',
+            requesterId: oldHarness.ownerId,
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'UNSUPPORTED_EDITOR_FOR_PIPELINE',
+      );
+    } finally {
+      oldHarness.cleanup();
+    }
 
-    await assert.rejects(
-      () =>
-        oldEnv.installPipelinePackage(oldProjectDir, {
-          projectId: 'proj_old',
-          approvalGranted: true,
-          approvedBy: 'Alex Dev',
-        }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'UNSUPPORTED_EDITOR_FOR_PIPELINE',
-    );
-
-    // 2. Unity 6.0+ Pipeline install captures a pre-change snapshot of Packages/manifest.json in SQLite
+    // 2. Unity 6.0+ Pipeline install captures a pre-change snapshot of Packages/manifest.json in SQLite and closes DB task
     const u6Dir = createTempUnityProject({ version: '6000.0.40f1', includePipeline: false });
-    const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gamedev-unity-db-'));
-    tempDirs.push(dbDir);
-    const db = new WorkspaceDatabase(
-      path.join(dbDir, 'workspace.db'),
-      path.resolve(process.cwd(), 'backend', 'database', 'migrations'),
-    );
-    const now = new Date().toISOString();
-    db.upsertProject({
-      id: 'proj_u6',
-      name: 'Unity 6 Project',
-      rootPath: u6Dir,
-      engineType: 'unity',
-      engineVersion: '6000.0.40f1',
-      gitInitialized: false,
-      gitBranch: null,
-      lastAccessedAt: now,
-      createdAt: now,
-    });
-    const recovery = new RecoveryService(db);
-    const u6Adapter = new MockUnityCliAdapter({ handler: createStandardMockHandler() });
-    const u6Env = new UnityEnvironmentService({ adapter: u6Adapter, db, recoveryService: recovery });
+    const u6Harness = createApprovalTestHarness(u6Dir, 'proj_u6');
+    try {
+      const u6Adapter = new MockUnityCliAdapter({ handler: createStandardMockHandler() });
+      const u6Env = new UnityEnvironmentService({
+        adapter: u6Adapter,
+        db: u6Harness.db,
+        teamService: u6Harness.teamService,
+        recoveryService: u6Harness.recovery,
+      });
 
-    const installJob = await u6Env.installPipelinePackage(u6Dir, {
-      projectId: 'proj_u6',
-      approvalGranted: true,
-      approvedBy: 'Alex Dev',
-    });
-    assert.equal(installJob.status, 'completed');
-    assert.equal(installJob.canRollbackFiles, true);
-    assert.ok(installJob.snapshotId, 'Expected a pre-change snapshot ID for Packages/manifest.json');
-    const savedSnaps = db.listFileSnapshots('proj_u6');
-    assert.ok(savedSnaps.some((s) => s.id === installJob.snapshotId && s.relativePath === 'Packages/manifest.json'));
-    db.close();
+      const installApproval = await approveUnityAction(
+        u6Env,
+        u6Dir,
+        u6Harness.ownerId,
+        {
+          projectId: 'proj_u6',
+          operationKind: 'install_pipeline',
+          requesterType: 'human',
+          requesterId: u6Harness.ownerId,
+          allowAgentSkillInstall: true,
+        },
+        { approveAgentSkillInstall: true },
+      );
+      const installJob = await u6Env.installPipelinePackage(u6Dir, {
+        projectId: 'proj_u6',
+        allowAgentSkillInstall: true,
+        approvalId: installApproval,
+      });
+      assert.equal(installJob.status, 'completed');
+      assert.equal(installJob.canRollbackFiles, true);
+      assert.ok(installJob.snapshotId, 'Expected a pre-change snapshot ID for Packages/manifest.json');
+      const savedSnaps = u6Harness.db.listFileSnapshots('proj_u6');
+      assert.ok(savedSnaps.some((s) => s.id === installJob.snapshotId && s.relativePath === 'Packages/manifest.json'));
+      const orphaned = u6Harness.db.listInProgressTasks();
+      assert.equal(orphaned.length, 0, 'installPipelinePackage must not leave an orphaned in_progress task');
+    } finally {
+      u6Harness.cleanup();
+    }
 
     // 3. Non-localhost Pipeline endpoint MUST be blocked
     const u6InstalledDir = createTempUnityProject({ version: '6000.0.40f1', includePipeline: true });
-    const nonLocalAdapter = new MockUnityCliAdapter({
-      handler: createStandardMockHandler({ pipelineEndpoint: 'http://0.0.0.0:49152' }),
-    });
-    const nonLocalEnv = new UnityEnvironmentService({ adapter: nonLocalAdapter });
-    const nonLocalDiag = await nonLocalEnv.getDiagnostics(u6InstalledDir);
-    assert.equal(nonLocalDiag.pipelineStatus?.localhostOnlyVerified, false);
-    assert.equal(nonLocalDiag.pipelineStatus?.connectedInstance, null);
-    await assert.rejects(
-      () =>
-        nonLocalEnv.invokePipelineCommand(u6InstalledDir, {
-          projectId: 'proj_u6',
-          group: 'scene',
-          command: 'list',
-          approvalGranted: true,
-          approvedBy: 'Alex Dev',
+    const nonLocalHarness = createApprovalTestHarness(u6InstalledDir, 'proj_u6');
+    try {
+      const nonLocalAdapter = new MockUnityCliAdapter({
+        handler: createStandardMockHandler({ pipelineEndpoint: 'http://0.0.0.0:49152' }),
+      });
+      const nonLocalEnv = new UnityEnvironmentService({
+        adapter: nonLocalAdapter,
+        db: nonLocalHarness.db,
+        teamService: nonLocalHarness.teamService,
+      });
+      const nonLocalDiag = await nonLocalEnv.getDiagnostics(u6InstalledDir);
+      assert.equal(nonLocalDiag.pipelineStatus?.localhostOnlyVerified, false);
+      assert.equal(nonLocalDiag.pipelineStatus?.connectedInstance, null);
+      const sceneApproval = await approveUnityAction(nonLocalEnv, u6InstalledDir, nonLocalHarness.ownerId, {
+        projectId: 'proj_u6',
+        operationKind: 'invoke_pipeline_command',
+        requesterType: 'human',
+        requesterId: nonLocalHarness.ownerId,
+        group: 'scene',
+        command: 'list',
+      });
+      await assert.rejects(
+        () =>
+          nonLocalEnv.invokePipelineCommand(u6InstalledDir, {
+            projectId: 'proj_u6',
+            group: 'scene',
+            command: 'list',
+            approvalId: sceneApproval,
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'NON_LOCALHOST_PIPELINE_BLOCKED',
+      );
+    } finally {
+      nonLocalHarness.cleanup();
+    }
+
+    // 4. Verified localhost Pipeline allows structured command, and PERMANENTLY blocks `script eval`
+    const localHarness = createApprovalTestHarness(u6InstalledDir, 'proj_u6');
+    try {
+      const localAdapter = new MockUnityCliAdapter({
+        handler: createStandardMockHandler({ pipelineEndpoint: 'http://127.0.0.1:49152' }),
+      });
+      const localEnv = new UnityEnvironmentService({
+        adapter: localAdapter,
+        db: localHarness.db,
+        teamService: localHarness.teamService,
+        pipelineEndpointVerifier: async ({ endpoint }) => ({
+          status: endpoint && isLocalhostPipelineAddress(endpoint) ? 'localhost_verified' : 'non_localhost_blocked',
+          reason: 'Mock OS loopback listener verified in unit test.',
         }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'NO_PIPELINE_EDITOR_CONNECTED',
-    );
+      });
 
-    // 4. Verified localhost Pipeline allows structured command, blocks `script eval` by default, allows only with explicit code-execution approval
-    const localAdapter = new MockUnityCliAdapter({
-      handler: createStandardMockHandler({ pipelineEndpoint: 'http://127.0.0.1:49152' }),
-    });
-    const localEnv = new UnityEnvironmentService({ adapter: localAdapter });
+      const sceneApproval = await approveUnityAction(localEnv, u6InstalledDir, localHarness.ownerId, {
+        projectId: 'proj_u6',
+        operationKind: 'invoke_pipeline_command',
+        requesterType: 'human',
+        requesterId: localHarness.ownerId,
+        group: 'scene',
+        command: 'list',
+      });
+      const sceneJob = await localEnv.invokePipelineCommand(u6InstalledDir, {
+        projectId: 'proj_u6',
+        group: 'scene',
+        command: 'list',
+        approvalId: sceneApproval,
+      });
+      assert.equal(sceneJob.status, 'completed');
 
-    const sceneJob = await localEnv.invokePipelineCommand(u6InstalledDir, {
-      projectId: 'proj_u6',
-      group: 'scene',
-      command: 'list',
-      approvalGranted: true,
-      approvedBy: 'Alex Dev',
-    });
-    assert.equal(sceneJob.status, 'completed');
+      await assert.rejects(
+        () =>
+          localEnv.requestOperationApproval(u6InstalledDir, {
+            projectId: 'proj_u6',
+            operationKind: 'invoke_pipeline_command',
+            requesterType: 'human',
+            requesterId: localHarness.ownerId,
+            group: 'script',
+            command: 'eval',
+            args: { code: 'Debug.Log("hi");' },
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'SCRIPT_EVAL_PERMANENTLY_BLOCKED',
+      );
 
-    await assert.rejects(
-      () =>
-        localEnv.invokePipelineCommand(u6InstalledDir, {
-          projectId: 'proj_u6',
-          group: 'script',
-          command: 'eval',
-          args: { code: 'Debug.Log("hi");' },
-          explicitCodeExecutionApproved: false,
-          approvalGranted: true,
-          approvedBy: 'Alex Dev',
-        }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'SCRIPT_EVAL_BLOCKED',
-    );
-
-    const evalJob = await localEnv.invokePipelineCommand(u6InstalledDir, {
-      projectId: 'proj_u6',
-      group: 'script',
-      command: 'eval',
-      args: { code: 'Debug.Log("hi");' },
-      explicitCodeExecutionApproved: true,
-      approvalGranted: true,
-      approvedBy: 'Alex Dev',
-    });
-    assert.equal(evalJob.status, 'completed');
-    assert.equal(evalJob.permissionCategory, 'editor_code_execution');
+      await assert.rejects(
+        () =>
+          localEnv.invokePipelineCommand(u6InstalledDir, {
+            projectId: 'proj_u6',
+            group: 'script',
+            command: 'eval',
+            args: { code: 'Debug.Log("hi");' },
+            approvalId: 'uap_forged_eval',
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'SCRIPT_EVAL_PERMANENTLY_BLOCKED',
+      );
+    } finally {
+      localHarness.cleanup();
+    }
   });
 
-  it('rejects shell injection, forbidden flags, agent self-approval, unapproved execution, and redacts secrets', async () => {
+  it('rejects shell injection, forbidden flags, agent self-approval, reviewer approval, unapproved execution, and redacts secrets', async () => {
     // 1. Forbidden flags & shell metacharacters rejected
     const yoloCheck = validateUnityCliArgs(['build', '--yolo']);
     assert.equal(yoloCheck.ok, false);
@@ -642,42 +842,73 @@ describe('Native Unity CLI & Optional Unity Pipeline Integration (Mock CLI Fixtu
     assert.ok(!cleaned.includes('ABCD-1234-5678'));
     assert.ok(cleaned.includes('[REDACTED]'));
 
-    // 3. Unapproved execution and agent self-approval rejected
+    // 3. Unapproved execution, forged approvalId, reviewer RBAC, and agent self-approval rejected
     const projectDir = createTempUnityProject({ version: '6000.0.40f1' });
-    const adapter = new MockUnityCliAdapter({ handler: createStandardMockHandler() });
-    const envService = new UnityEnvironmentService({ adapter });
+    const harness = createApprovalTestHarness(projectDir, 'proj_1');
+    try {
+      const adapter = new MockUnityCliAdapter({ handler: createStandardMockHandler() });
+      const envService = new UnityEnvironmentService({
+        adapter,
+        db: harness.db,
+        teamService: harness.teamService,
+      });
 
-    await assert.rejects(
-      () =>
-        envService.openUnityProject(projectDir, {
-          projectId: 'proj_1',
-          approvalGranted: false,
-          approvedBy: 'Alex Dev',
-        }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'APPROVAL_REQUIRED',
-    );
+      await assert.rejects(
+        () =>
+          envService.openUnityProject(projectDir, {
+            projectId: 'proj_1',
+            approvalId: 'uap_does_not_exist',
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'APPROVAL_NOT_FOUND',
+      );
 
-    await assert.rejects(
-      () =>
-        envService.openUnityProject(projectDir, {
-          projectId: 'proj_1',
-          approvalGranted: true,
-          approvedBy: 'Gemini Agent',
-        }),
-      (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'HUMAN_APPROVAL_REQUIRED',
-    );
+      const staged = await envService.requestOperationApproval(projectDir, {
+        projectId: 'proj_1',
+        operationKind: 'open_project',
+        requesterType: 'agent',
+        requesterId: 'gemini-agent',
+      });
 
-    // 4. Agent tool proposal surfaces permission category, rollback disclosure, and high-privilege warnings
-    const evalProposal = envService.buildAgentToolProposal({
-      projectId: 'proj_1',
-      operationKind: 'pipeline_script_eval',
-      title: 'Run C# snippet',
-      rationale: 'Inspect scene object',
-      parameters: { code: '1+1' },
-    });
-    assert.equal(evalProposal.permissionCategory, 'editor_code_execution');
-    assert.equal(evalProposal.requiresApproval, true);
-    assert.equal(evalProposal.rollbackCapability, 'external_no_auto_rollback');
-    assert.ok(evalProposal.warnings.some((w) => /HIGH PRIVILEGE/i.test(w)));
+      // Agent self-approval rejected
+      assert.throws(
+        () =>
+          envService.decideOperationApproval({
+            projectId: 'proj_1',
+            approvalId: staged.id,
+            decision: 'approve',
+            approverMemberId: harness.ownerId,
+            actorType: 'agent',
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'AGENT_SELF_APPROVAL_BLOCKED',
+      );
+
+      // Reviewer role rejected by RBAC
+      assert.throws(
+        () =>
+          envService.decideOperationApproval({
+            projectId: 'proj_1',
+            approvalId: staged.id,
+            decision: 'approve',
+            approverMemberId: harness.reviewerId,
+            actorType: 'human',
+          }),
+        (err: unknown) => err instanceof UnityCliSecurityError && err.code === 'RBAC_REVIEWER_READ_ONLY',
+      );
+
+      // 4. Agent tool proposal surfaces permission category, rollback disclosure, and high-privilege warnings
+      const evalProposal = envService.buildAgentToolProposal({
+        projectId: 'proj_1',
+        operationKind: 'pipeline_script_eval',
+        title: 'Run C# snippet',
+        rationale: 'Inspect scene object',
+        parameters: { code: '1+1' },
+      });
+      assert.equal(evalProposal.permissionCategory, 'editor_code_execution');
+      assert.equal(evalProposal.requiresApproval, true);
+      assert.equal(evalProposal.rollbackCapability, 'external_no_auto_rollback');
+      assert.ok(evalProposal.warnings.some((w) => /DISABLED|HIGH PRIVILEGE/i.test(w)));
+    } finally {
+      harness.cleanup();
+    }
   });
 });

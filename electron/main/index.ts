@@ -1,6 +1,7 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { LocalGeminiCliAdapter, normalizeGeminiCliModel } from '../../backend/agent/geminiAdapter';
+import { TrustedIdentityService } from '../../backend/auth/identityService';
 import { WorkspaceDatabase } from '../../backend/database/sqliteDatabase';
 import { ProjectFileService } from '../../backend/filesystem/fileService';
 import { GitService } from '../../backend/git/gitService';
@@ -16,6 +17,7 @@ import { OrcaGeminiExecutionProvider } from '../../backend/execution/orcaCliProv
 import { ExecutionProviderRegistry } from '../../backend/execution/providerInterface';
 import { ArtDirectionService } from '../../backend/art/artDirectionService';
 import { AnimationStudioService } from '../../backend/animation/animationStudioService';
+import { SharedProjectMindService } from '../../backend/team/sharedProjectMindService';
 import { TeamCollaborationService } from '../../backend/team/teamService';
 import { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
 import { UnityBuildTestService } from '../../backend/unity/unityBuildTestService';
@@ -178,11 +180,27 @@ if (storageBootstrap.ok) {
       workspaceRootDir: path.resolve(__dirname, '../..'),
     });
 
+    const identityService = new TrustedIdentityService({
+      db: database,
+      desktopSecretStore: {
+        isAvailable: () => safeStorage.isEncryptionAvailable(),
+        encryptString: (plaintext: string) => safeStorage.encryptString(plaintext),
+        decryptString: (ciphertext: Buffer) => safeStorage.decryptString(ciphertext),
+      },
+    });
+    const sharedMindService = new SharedProjectMindService({
+      db: database,
+      identityService,
+      teamService,
+    });
+
     unityCliAdapter = new UnityCliAdapter();
     const unityEnvironmentService = new UnityEnvironmentService({
       adapter: unityCliAdapter,
       db: database,
       recoveryService,
+      teamService,
+      identityService,
       runtime: 'electron-desktop',
     });
     const unityBuildTestService = new UnityBuildTestService(unityEnvironmentService, database);
@@ -200,6 +218,8 @@ if (storageBootstrap.ok) {
       recoveryService,
       geminiAdapter,
       teamService,
+      identityService,
+      sharedMindService,
       executionController,
       artDirectionService,
       animationStudioService,

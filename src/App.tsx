@@ -807,6 +807,18 @@ export default function App() {
     }
   }, [activeProjectId, centerMode, handleRefreshUnityWorkspace]);
 
+  const handleRequestUnityApproval = async (
+    input: import('../shared/types').UnityRequestApprovalInput,
+  ) => client.requestUnityApproval(input);
+
+  const handleDecideUnityApproval = async (
+    input: import('../shared/types').UnityDecideApprovalInput,
+  ) => client.decideUnityApproval(input);
+
+  const handleRevokeUnityApproval = async (
+    input: import('../shared/types').UnityRevokeApprovalInput,
+  ) => client.revokeUnityApproval(input);
+
   const handleOpenUnityProject = async (input: UnityOpenProjectInput) => {
     const res = await client.openUnityProject(input);
     setUnityWorkspace(res.workspace);
@@ -849,8 +861,8 @@ export default function App() {
     return res.job;
   };
 
-  const handleCancelUnityJob = async (jobId: string) => {
-    const res = await client.cancelUnityJob(jobId);
+  const handleCancelUnityJob = async (projectId: string, jobId: string) => {
+    const res = await client.cancelUnityJob(projectId, jobId);
     if (res.cancelled) {
       appendOutput(`Cancelled Unity CLI job ${jobId}.`);
       await handleRefreshUnityWorkspace();
@@ -2216,6 +2228,9 @@ export default function App() {
                     onReplayTask={handleReplayExecutionTask}
                     onCancelTask={handleCancelExecutionTask}
                     onRefreshUnity={() => handleRefreshUnityWorkspace()}
+                    onRequestUnityApproval={handleRequestUnityApproval}
+                    onDecideUnityApproval={handleDecideUnityApproval}
+                    onRevokeUnityApproval={handleRevokeUnityApproval}
                     onOpenUnityProject={handleOpenUnityProject}
                     onCreateLocalUnityProject={handleCreateLocalUnityProject}
                     onInstallUnityEditor={handleInstallUnityEditor}
@@ -2253,57 +2268,106 @@ export default function App() {
                 }}
                 onApproveUnityProposal={async (proposal) => {
                   if (!activeProjectId) throw new Error('No active project selected.');
-                  const approver =
-                    teamSnapshot?.members.find((m) => m.id === activeMemberId)?.displayName ?? 'Local Developer';
+                  const approverMemberId = activeMemberId ?? teamSnapshot?.members[0]?.id;
+                  if (!approverMemberId) {
+                    throw new Error('Select an active human team member before approving Unity proposals.');
+                  }
+                  const approveBound = async (
+                    req: import('../shared/types').UnityRequestApprovalInput,
+                  ): Promise<string> => {
+                    const staged = await handleRequestUnityApproval({
+                      ...req,
+                      requesterType: 'agent',
+                      requesterId: proposal.id,
+                    });
+                    await handleDecideUnityApproval({
+                      projectId: activeProjectId,
+                      approvalId: staged.id,
+                      decision: 'approve',
+                      approverMemberId,
+                    });
+                    return staged.id;
+                  };
                   switch (proposal.operationKind) {
-                    case 'run_tests':
+                    case 'run_tests': {
+                      const mode = proposal.parameters.mode === 'playmode' ? 'playmode' : 'editmode';
+                      const testFilter =
+                        typeof proposal.parameters.testFilter === 'string'
+                          ? proposal.parameters.testFilter
+                          : null;
+                      const approvalId = await approveBound({
+                        projectId: activeProjectId,
+                        operationKind: 'run_tests',
+                        mode,
+                        testFilter,
+                      });
                       return handleRunUnityTests({
                         projectId: activeProjectId,
-                        mode: proposal.parameters.mode === 'playmode' ? 'playmode' : 'editmode',
-                        testFilter:
-                          typeof proposal.parameters.testFilter === 'string'
-                            ? proposal.parameters.testFilter
-                            : null,
-                        approvalGranted: true,
-                        approvedBy: approver,
+                        mode,
+                        testFilter,
+                        approvalId,
                       });
-                    case 'recompile_scripts':
+                    }
+                    case 'recompile_scripts': {
+                      const approvalId = await approveBound({
+                        projectId: activeProjectId,
+                        operationKind: 'recompile_scripts',
+                      });
                       return handleRecompileUnityScripts({
                         projectId: activeProjectId,
-                        approvalGranted: true,
-                        approvedBy: approver,
+                        approvalId,
                       });
-                    case 'build_player':
+                    }
+                    case 'build_player': {
+                      const target =
+                        typeof proposal.parameters.target === 'string'
+                          ? proposal.parameters.target
+                          : 'StandaloneWindows64';
+                      const outputPath =
+                        typeof proposal.parameters.outputPath === 'string'
+                          ? proposal.parameters.outputPath
+                          : 'Builds/Win64/Game.exe';
+                      const approvalId = await approveBound({
+                        projectId: activeProjectId,
+                        operationKind: 'build_player',
+                        target,
+                        outputPath,
+                        confirmOverwrite: false,
+                      });
                       return handleRunUnityBuild({
                         projectId: activeProjectId,
-                        target:
-                          typeof proposal.parameters.target === 'string'
-                            ? proposal.parameters.target
-                            : 'StandaloneWindows64',
-                        outputPath:
-                          typeof proposal.parameters.outputPath === 'string'
-                            ? proposal.parameters.outputPath
-                            : 'Builds/Win64/Game.exe',
+                        target,
+                        outputPath,
                         confirmOverwrite: false,
-                        approvalGranted: true,
-                        approvedBy: approver,
+                        approvalId,
                       });
-                    case 'open_project':
+                    }
+                    case 'open_project': {
+                      const editorVersion =
+                        typeof proposal.parameters.editorVersion === 'string'
+                          ? proposal.parameters.editorVersion
+                          : null;
+                      const approvalId = await approveBound({
+                        projectId: activeProjectId,
+                        operationKind: 'open_project',
+                        editorVersion,
+                      });
                       return handleOpenUnityProject({
                         projectId: activeProjectId,
-                        editorVersion:
-                          typeof proposal.parameters.editorVersion === 'string'
-                            ? proposal.parameters.editorVersion
-                            : null,
-                        approvalGranted: true,
-                        approvedBy: approver,
+                        editorVersion,
+                        approvalId,
                       });
-                    case 'install_pipeline':
+                    }
+                    case 'install_pipeline': {
+                      const approvalId = await approveBound({
+                        projectId: activeProjectId,
+                        operationKind: 'install_pipeline',
+                      });
                       return handleInstallUnityPipeline({
                         projectId: activeProjectId,
-                        approvalGranted: true,
-                        approvedBy: approver,
+                        approvalId,
                       });
+                    }
                     default:
                       throw new Error(
                         `Execute "${proposal.operationKind}" directly from Execution → Unity CLI so full parameters can be confirmed.`,

@@ -433,7 +433,98 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
     return this.cachedVersion;
   }
 
+  /**
+   * Evaluates whether Gemini CLI is restricted from invoking arbitrary local shell/Unity CLI
+   * commands outside Workspace approvals.
+   *
+   * Security rules:
+   * - NEVER reads or mutates `~/.gemini/settings.json`.
+   * - Only trusts an explicit Workspace-managed isolated policy file (`GAMEDEV_GEMINI_ISOLATED_SETTINGS`)
+   *   that explicitly disables shell execution (`disableShellTool: true` or `tools.shell === false`).
+   * - Fails closed (`shellRestrictionVerified: false`, `pipelineAgentAllowed: false`) whenever
+   *   shell restriction cannot be independently verified.
+   */
+  public inspectShellRestrictionBoundary(): {
+    shellRestrictionVerified: boolean;
+    pipelineAgentAllowed: boolean;
+    isolatedSettingsPath: string | null;
+    securityBoundaryNote: string;
+  } {
+    const candidate = (this.env.GAMEDEV_GEMINI_ISOLATED_SETTINGS ?? '').trim();
+    if (!candidate) {
+      return {
+        shellRestrictionVerified: false,
+        pipelineAgentAllowed: false,
+        isolatedSettingsPath: null,
+        securityBoundaryNote:
+          'Unverified Gemini CLI shell boundary: direct Editor-connected Unity Pipeline agent delegation is disabled (fail-closed) because an Agent with local shell access could invoke `unity` outside Workspace approval gates. GameDev AI Workspace never modifies ~/.gemini/settings.json.',
+      };
+    }
+
+    const resolvedCandidate = path.resolve(candidate);
+    const userHomeSettings = path.resolve(os.homedir(), '.gemini', 'settings.json');
+    const isSameAsHomeSettings =
+      this.platform === 'win32'
+        ? resolvedCandidate.toLowerCase() === userHomeSettings.toLowerCase()
+        : resolvedCandidate === userHomeSettings;
+
+    if (isSameAsHomeSettings) {
+      return {
+        shellRestrictionVerified: false,
+        pipelineAgentAllowed: false,
+        isolatedSettingsPath: null,
+        securityBoundaryNote:
+          'Blocked: GAMEDEV_GEMINI_ISOLATED_SETTINGS must point to an isolated Workspace-managed policy file, never ~/.gemini/settings.json.',
+      };
+    }
+
+    try {
+      if (!this.existsSyncFn(resolvedCandidate)) {
+        return {
+          shellRestrictionVerified: false,
+          pipelineAgentAllowed: false,
+          isolatedSettingsPath: resolvedCandidate,
+          securityBoundaryNote:
+            'Isolated Gemini CLI policy file does not exist; shell restriction is UNVERIFIED and direct Pipeline agent delegation remains disabled.',
+        };
+      }
+      const parsed = JSON.parse(this.readFileSyncFn(resolvedCandidate, 'utf8')) as Record<string, unknown>;
+      const tools = parsed.tools && typeof parsed.tools === 'object' ? (parsed.tools as Record<string, unknown>) : null;
+      const shellDisabled =
+        parsed.disableShellTool === true ||
+        (tools !== null && (tools.shell === false || tools.run_shell_command === false));
+      const yoloDisabled = parsed.approvalMode !== 'yolo' && parsed.yolo !== true;
+
+      if (shellDisabled && yoloDisabled) {
+        return {
+          shellRestrictionVerified: true,
+          pipelineAgentAllowed: true,
+          isolatedSettingsPath: resolvedCandidate,
+          securityBoundaryNote:
+            'Isolated Workspace-managed Gemini CLI policy verified with shell execution disabled and non-yolo approval posture.',
+        };
+      }
+
+      return {
+        shellRestrictionVerified: false,
+        pipelineAgentAllowed: false,
+        isolatedSettingsPath: resolvedCandidate,
+        securityBoundaryNote:
+          'Isolated Gemini CLI policy does not disable shell execution; direct Pipeline agent delegation remains blocked (fail-closed).',
+      };
+    } catch {
+      return {
+        shellRestrictionVerified: false,
+        pipelineAgentAllowed: false,
+        isolatedSettingsPath: resolvedCandidate,
+        securityBoundaryNote:
+          'Failed to parse isolated Gemini CLI policy file; failing closed with direct Pipeline agent delegation disabled.',
+      };
+    }
+  }
+
   public async detectInstallation(): Promise<GeminiCliStatus> {
+    const boundary = this.inspectShellRestrictionBoundary();
     const executable = await this.locateGeminiBinary();
     if (!executable) {
       this.cachedExecutable = null;
@@ -450,6 +541,7 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
         transportMode: 'unavailable',
         activeSessionId: null,
         isRunning: this.activeProcesses.size > 0,
+        ...boundary,
       };
     }
 
@@ -474,6 +566,7 @@ export class LocalGeminiCliAdapter extends EventEmitter implements GeminiAgentAd
       transportMode: 'stream-json',
       activeSessionId: null,
       isRunning: this.activeProcesses.size > 0,
+      ...boundary,
     };
   }
 

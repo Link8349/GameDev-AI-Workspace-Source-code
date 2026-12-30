@@ -21,8 +21,11 @@ import {
 import type {
   Project,
   RuntimeEnvironment,
+  TeamRole,
+  UnityApprovalRequestRecord,
   UnityBuildInput,
   UnityCreateProjectInput,
+  UnityDecideApprovalInput,
   UnityInstallEditorInput,
   UnityInstallPipelineInput,
   UnityInvokePipelineInput,
@@ -30,6 +33,8 @@ import type {
   UnityOpenProjectInput,
   UnityPermissionCategory,
   UnityRecompileInput,
+  UnityRequestApprovalInput,
+  UnityRevokeApprovalInput,
   UnityTestRunInput,
   UnityWorkspaceSnapshot,
 } from '../../shared/types';
@@ -41,14 +46,19 @@ export interface UnityCliPanelProps {
   unityWorkspace: UnityWorkspaceSnapshot | null;
   loading: boolean;
   actorName: string;
+  actorMemberId: string | null;
+  actorRole?: TeamRole | null;
   onRefresh: () => Promise<void>;
+  onRequestApproval: (input: UnityRequestApprovalInput) => Promise<UnityApprovalRequestRecord>;
+  onDecideApproval: (input: UnityDecideApprovalInput) => Promise<UnityApprovalRequestRecord>;
+  onRevokeApproval: (input: UnityRevokeApprovalInput) => Promise<{ revoked: boolean }>;
   onOpenProject: (input: UnityOpenProjectInput) => Promise<UnityJobRecord>;
   onCreateLocalProject: (input: UnityCreateProjectInput) => Promise<UnityJobRecord>;
   onInstallEditor: (input: UnityInstallEditorInput) => Promise<UnityJobRecord>;
   onRunBuild: (input: UnityBuildInput) => Promise<UnityJobRecord>;
   onRunTests: (input: UnityTestRunInput) => Promise<UnityJobRecord>;
   onRecompileScripts: (input: UnityRecompileInput) => Promise<UnityJobRecord>;
-  onCancelJob: (jobId: string) => Promise<void>;
+  onCancelJob: (projectId: string, jobId: string) => Promise<void>;
   onInstallPipeline: (input: UnityInstallPipelineInput) => Promise<UnityJobRecord>;
   onInvokePipeline: (input: UnityInvokePipelineInput) => Promise<UnityJobRecord>;
   onOpenFile: (relativePath: string) => void;
@@ -56,13 +66,8 @@ export interface UnityCliPanelProps {
 }
 
 interface PendingUnityApproval {
-  title: string;
-  permissionCategory: UnityPermissionCategory;
-  commandPreview: string;
-  rollbackNotice: string;
-  warnings: string[];
-  isCodeExecution?: boolean;
-  execute: () => Promise<void>;
+  record: UnityApprovalRequestRecord;
+  execute: (approvalId: string) => Promise<void>;
 }
 
 function permissionBadgeTone(category: UnityPermissionCategory): string {
@@ -90,7 +95,12 @@ export function UnityCliPanel({
   unityWorkspace,
   loading,
   actorName,
+  actorMemberId,
+  actorRole = null,
   onRefresh,
+  onRequestApproval,
+  onDecideApproval,
+  onRevokeApproval,
   onOpenProject,
   onCreateLocalProject,
   onInstallEditor,
@@ -107,7 +117,6 @@ export function UnityCliPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingUnityApproval | null>(null);
-  const [confirmCodeEvalChecked, setConfirmCodeEvalChecked] = useState(false);
 
   // Build form state
   const [buildTarget, setBuildTarget] = useState('StandaloneWindows64');
@@ -124,13 +133,17 @@ export function UnityCliPanel({
   const [newProjectPath, setNewProjectPath] = useState('');
   const [newProjectTemplate, setNewProjectTemplate] = useState('3d-urp');
   const [newProjectVersion, setNewProjectVersion] = useState('');
+  const [newProjectProfile, setNewProjectProfile] = useState<'minimal_local' | 'unity_prepared_local'>('minimal_local');
+  const [confirmNonEmptyDir, setConfirmNonEmptyDir] = useState(false);
 
   // Install Editor/modules form state
   const [showInstallForm, setShowInstallForm] = useState(false);
   const [installVersion, setInstallVersion] = useState('6000.0.40f1');
   const [installModulesText, setInstallModulesText] = useState('windows-il2cpp');
 
-  // Pipeline command form state
+  // Pipeline command & install form state
+  const [allowAgentSkillInstall, setAllowAgentSkillInstall] = useState(false);
+  const [approveAgentSkillConsent, setApproveAgentSkillConsent] = useState(false);
   const [pipelineGroup, setPipelineGroup] = useState('scene');
   const [pipelineCommand, setPipelineCommand] = useState('list');
   const [pipelineArgsJson, setPipelineArgsJson] = useState('{}');
@@ -142,6 +155,7 @@ export function UnityCliPanel({
   const recentJobs = unityWorkspace?.recentJobs ?? [];
   const latestJob = recentJobs[0] ?? null;
   const approverLabel = actorName.trim() || 'Local Developer';
+  const isReviewerReadOnly = actorRole === 'reviewer';
 
   const cliReady = Boolean(diagnostics?.detected && runtime === 'electron-desktop');
 
@@ -163,40 +177,76 @@ export function UnityCliPanel({
     }
   };
 
+  const stageServerApproval = async (
+    requestInput: UnityRequestApprovalInput,
+    execute: (approvalId: string) => Promise<void>,
+  ) => {
+    setApproveAgentSkillConsent(false);
+    await executeGuarded(async () => {
+      const record = await onRequestApproval(requestInput);
+      setPendingApproval({ record, execute });
+    });
+  };
+
   const handleConfirmPendingApproval = async () => {
     if (!pendingApproval) return;
-    if (pendingApproval.isCodeExecution && !confirmCodeEvalChecked) {
-      setErrorMsg('You must explicitly check the arbitrary C# code execution acknowledgement before approving `script eval`.');
+    if (!actorMemberId) {
+      setErrorMsg('Select an active human team member before approving Unity operations.');
       return;
     }
-    const action = pendingApproval;
+    const { record, execute } = pendingApproval;
+    if (record.allowAgentSkillInstall && !approveAgentSkillConsent) {
+      setErrorMsg('You must explicitly confirm the separate Agent Skill installation consent checkbox before approving.');
+      return;
+    }
+    await executeGuarded(async () => {
+      await onDecideApproval({
+        projectId: project.id,
+        approvalId: record.id,
+        decision: 'approve',
+        approverMemberId: actorMemberId,
+        approveAgentSkillInstall: record.allowAgentSkillInstall ? approveAgentSkillConsent : undefined,
+      });
+      setPendingApproval(null);
+      setApproveAgentSkillConsent(false);
+      await execute(record.id);
+    });
+  };
+
+  const handleCancelPendingApproval = async () => {
+    if (!pendingApproval) return;
+    const { record } = pendingApproval;
     setPendingApproval(null);
-    setConfirmCodeEvalChecked(false);
-    await executeGuarded(action.execute);
+    try {
+      await onRevokeApproval({
+        projectId: project.id,
+        approvalId: record.id,
+        reason: 'Cancelled by user in approval review dialog.',
+      });
+    } catch {
+      // Best-effort revocation on cancel
+    }
   };
 
   const requestOpenProject = () => {
     const version = inspection?.requiredUnityVersion ?? diagnostics?.installedEditors[0]?.version ?? null;
-    setPendingApproval({
-      title: `Open Unity Project in Editor (${version ?? 'default'})`,
-      permissionCategory: 'editor_launch',
-      commandPreview: `unity open "${project.rootPath}"${version ? ` --version ${version}` : ''}`,
-      rollbackNotice:
-        'Opening Unity Editor launches an external desktop application and does not create a single-file rollback snapshot.',
-      warnings:
-        inspection?.compatibilityStatus === 'editor_version_mismatch'
-          ? [inspection.compatibilitySummary]
-          : [],
-      execute: async () => {
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: 'open_project',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+        editorVersion: version,
+      },
+      async (approvalId) => {
         const job = await onOpenProject({
           projectId: project.id,
           editorVersion: version,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          approvalId,
         });
         setNoticeMsg(`Unity open job ${job.status}: ${job.title}`);
       },
-    });
+    );
   };
 
   const requestCreateLocalProject = () => {
@@ -204,27 +254,37 @@ export function UnityCliPanel({
       setErrorMsg('Enter a local folder path for the new Unity project.');
       return;
     }
-    setPendingApproval({
-      title: `Create Local Unity Project (--no-cloud)`,
-      permissionCategory: 'dependency_mutation',
-      commandPreview: `unity projects create "${newProjectPath.trim()}"${newProjectTemplate.trim() ? ` --template ${newProjectTemplate.trim()}` : ''}${newProjectVersion.trim() ? ` --version ${newProjectVersion.trim()}` : ''} --no-cloud`,
-      rollbackNotice:
-        'Creates a new local project directory on disk without Unity Cloud linkage. Delete the folder manually if unneeded.',
-      warnings: ['Local-only default (`--no-cloud`) is enforced. Unity Cloud is never linked automatically.'],
-      execute: async () => {
+    const targetPath = newProjectPath.trim();
+    const template = newProjectTemplate.trim() || null;
+    const editorVersion = newProjectVersion.trim() || null;
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: 'create_project',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+        targetPath,
+        template,
+        editorVersion,
+        creationProfile: newProjectProfile,
+        confirmNonEmptyDirectory: confirmNonEmptyDir,
+        allowUnityCloud: false,
+      },
+      async (approvalId) => {
         const job = await onCreateLocalProject({
           projectId: project.id,
-          targetPath: newProjectPath.trim(),
-          template: newProjectTemplate.trim() || null,
-          editorVersion: newProjectVersion.trim() || null,
+          targetPath,
+          template,
+          editorVersion,
+          creationProfile: newProjectProfile,
+          confirmNonEmptyDirectory: confirmNonEmptyDir,
           allowUnityCloud: false,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          approvalId,
         });
         setShowCreateForm(false);
         setNoticeMsg(`Create project job ${job.status}: ${job.title}`);
       },
-    });
+    );
   };
 
   const requestInstallEditor = () => {
@@ -237,28 +297,26 @@ export function UnityCliPanel({
       setErrorMsg('Enter a Unity Editor version to install (e.g. 6000.0.40f1).');
       return;
     }
-    setPendingApproval({
-      title: `Install Unity Editor ${cleanVersion}${modules.length > 0 ? ` + ${modules.length} module(s)` : ''}`,
-      permissionCategory: 'editor_install',
-      commandPreview: `unity install ${cleanVersion}${modules.map((m) => ` -m ${m}`).join('')}`,
-      rollbackNotice:
-        'Installing Unity Editors or platform modules modifies local Unity system directories and cannot be undone by workspace file snapshots. Existing Editors are never uninstalled.',
-      warnings: [
-        'Downloads large platform binaries from Unity.',
-        'Does not remove or replace existing installed Unity Editors.',
-      ],
-      execute: async () => {
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: modules.length > 0 ? 'install_modules' : 'install_editor',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+        version: cleanVersion,
+        modules,
+      },
+      async (approvalId) => {
         const job = await onInstallEditor({
           projectId: project.id,
           version: cleanVersion,
           modules,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          approvalId,
         });
         setShowInstallForm(false);
         setNoticeMsg(`Unity install job ${job.status}: ${job.title}`);
       },
-    });
+    );
   };
 
   const requestRunBuild = () => {
@@ -266,104 +324,103 @@ export function UnityCliPanel({
       setErrorMsg('Enter a relative output path inside the project (for example Builds/Win64/Game.exe).');
       return;
     }
-    const warnings: string[] = [];
-    if (selectedProfileInfo?.moduleInstalled === false) {
-      warnings.push(
-        `Required build module "${selectedProfileInfo.requiredModuleId}" appears missing on the matching Editor.`,
-      );
-    }
-    if (confirmOverwrite) {
-      warnings.push('Overwrite confirmation is enabled: existing files at the build output path may be replaced.');
-    } else {
-      warnings.push('Build will safely stop before overwriting if the target output path already contains files.');
-    }
-    setPendingApproval({
-      title: `Run Unity Build (${buildTarget})`,
-      permissionCategory: 'build_run',
-      commandPreview: `unity build --project "${project.rootPath}" --target ${buildTarget} --output "${buildOutputPath.trim()}"${buildProfile.trim() ? ` --profile "${buildProfile.trim()}"` : ''}`,
-      rollbackNotice:
-        'Compiled Player artifacts are written to the build output directory and are not rolled back by single-file source snapshots.',
-      warnings,
-      execute: async () => {
+    const outputPath = buildOutputPath.trim();
+    const profile = buildProfile.trim() || null;
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: 'build_player',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+        target: buildTarget,
+        buildProfile: profile,
+        outputPath,
+        confirmOverwrite,
+      },
+      async (approvalId) => {
         const job = await onRunBuild({
           projectId: project.id,
           target: buildTarget,
-          buildProfile: buildProfile.trim() || null,
-          outputPath: buildOutputPath.trim(),
+          buildProfile: profile,
+          outputPath,
           confirmOverwrite,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          approvalId,
         });
         setNoticeMsg(`Unity build ${job.status}: ${job.title}`);
       },
-    });
+    );
   };
 
   const requestRunTests = () => {
-    setPendingApproval({
-      title: `Run Unity ${testMode === 'editmode' ? 'Edit Mode' : 'Play Mode'} Tests`,
-      permissionCategory: 'test_run',
-      commandPreview: `unity test run --project "${project.rootPath}" --mode ${testMode}${testFilter.trim() ? ` --filter ${testFilter.trim()}` : ''} --format json`,
-      rollbackNotice: 'Executes Unity Test Runner and parses NUnit results without modifying C# source files.',
-      warnings: [
-        'Tests are never marked as passed if the Unity process crashes, times out, is cancelled, or exits with an incomplete report.',
-      ],
-      execute: async () => {
+    const filter = testFilter.trim() || null;
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: 'run_tests',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+        mode: testMode,
+        testFilter: filter,
+      },
+      async (approvalId) => {
         const job = await onRunTests({
           projectId: project.id,
           mode: testMode,
-          testFilter: testFilter.trim() || null,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          testFilter: filter,
+          approvalId,
         });
         setNoticeMsg(`Unity test run ${job.status}: ${job.title}`);
       },
-    });
+    );
   };
 
   const requestRecompileScripts = () => {
-    setPendingApproval({
-      title: 'Recompile Unity C# Scripts & Capture Diagnostics',
-      permissionCategory: 'test_run',
-      commandPreview: `unity command script compile --project "${project.rootPath}" --format json`,
-      rollbackNotice: 'Triggers Unity assembly compilation and captures compiler errors/warnings without modifying source files.',
-      warnings: [],
-      execute: async () => {
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: 'recompile_scripts',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+      },
+      async (approvalId) => {
         const job = await onRecompileScripts({
           projectId: project.id,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          approvalId,
         });
         setNoticeMsg(`Script compilation ${job.status}`);
       },
-    });
+    );
   };
 
   const requestInstallPipeline = () => {
-    setPendingApproval({
-      title: 'Install Optional `com.unity.pipeline` Package',
-      permissionCategory: 'pipeline_install',
-      commandPreview: `unity pipeline install --project "${project.rootPath}"`,
-      rollbackNotice:
-        'A pre-change recovery snapshot of `Packages/manifest.json` will be captured automatically before installation so you can restore the manifest from Recovery if needed.',
-      warnings: [
-        'Modifies `Packages/manifest.json` and triggers Unity package resolution / domain reload.',
-        'Requires Unity 6.0 (6000.0) or later. GameDev AI Workspace enforces localhost-only (127.0.0.1) communication and never enables Pipeline in production Player builds.',
-      ],
-      execute: async () => {
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: 'install_pipeline',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+        allowAgentSkillInstall,
+      },
+      async (approvalId) => {
         const job = await onInstallPipeline({
           projectId: project.id,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          allowAgentSkillInstall,
+          approvalId,
         });
         setNoticeMsg(`Unity Pipeline installation ${job.status}`);
       },
-    });
+    );
   };
 
   const requestInvokePipeline = () => {
     const cleanGroup = pipelineGroup.trim().toLowerCase();
     const cleanCommand = pipelineCommand.trim().toLowerCase();
+    if (cleanGroup === 'script' && cleanCommand === 'eval') {
+      setErrorMsg(
+        'Arbitrary C# execution via `unity command script eval` is permanently disabled in GameDev AI Workspace. Use structured Editor commands or reviewed C# script files instead.',
+      );
+      return;
+    }
     let parsedArgs: Record<string, string | number | boolean> = {};
     if (pipelineArgsJson.trim()) {
       try {
@@ -378,36 +435,27 @@ export function UnityCliPanel({
         return;
       }
     }
-    const isCodeExecution = cleanGroup === 'script' && cleanCommand === 'eval';
-    setConfirmCodeEvalChecked(false);
-    setPendingApproval({
-      title: isCodeExecution
-        ? 'HIGH PRIVILEGE: Unity Pipeline C# Script Eval'
-        : `Invoke Unity Pipeline Command (${cleanGroup} ${cleanCommand})`,
-      permissionCategory: isCodeExecution ? 'editor_code_execution' : 'pipeline_command',
-      commandPreview: `unity command ${cleanGroup} ${cleanCommand} --project "${project.rootPath}" --format json`,
-      rollbackNotice:
-        'Live Unity Editor Pipeline operations mutate in-memory Editor scene/asset state. Save or commit in Git before running bulk modifications.',
-      warnings: isCodeExecution
-        ? [
-            'BLOCKED BY DEFAULT: `unity command script eval` executes arbitrary C# inside the Unity Editor with your local OS user privileges.',
-            'Prefer structured Editor commands (`scene`, `assets`, `inspector`, `tests`) whenever possible.',
-          ]
-        : ['Runs strictly against a localhost-verified (127.0.0.1) Unity Editor session.'],
-      isCodeExecution,
-      execute: async () => {
+    void stageServerApproval(
+      {
+        projectId: project.id,
+        operationKind: 'invoke_pipeline_command',
+        requesterType: 'human',
+        requesterId: actorMemberId ?? approverLabel,
+        group: cleanGroup,
+        command: cleanCommand,
+        args: parsedArgs,
+      },
+      async (approvalId) => {
         const job = await onInvokePipeline({
           projectId: project.id,
           group: cleanGroup,
           command: cleanCommand,
           args: parsedArgs,
-          explicitCodeExecutionApproved: isCodeExecution,
-          approvalGranted: true,
-          approvedBy: approverLabel,
+          approvalId,
         });
         setNoticeMsg(`Pipeline command ${job.status}: ${job.title}`);
       },
-    });
+    );
   };
 
   return (
@@ -533,7 +581,7 @@ export function UnityCliPanel({
                     : 'Requires Unity 6.0+'}
             </span>
             <span className="text-[10px] text-slate-400 block mt-0.5">
-              script eval: {pipeline?.scriptEvalEnabled ? 'enabled' : 'blocked by default'}
+              script eval: permanently disabled
             </span>
           </div>
         </div>
@@ -631,6 +679,28 @@ export function UnityCliPanel({
                   placeholder="6000.0.40f1"
                   className="w-full px-2.5 py-1.5 bg-[#141821] border border-[#252d3d] rounded text-xs text-slate-100 font-mono"
                 />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
+              <label className="space-y-1 text-[11px] text-slate-400">
+                <span>Creation Profile</span>
+                <select
+                  value={newProjectProfile}
+                  onChange={(e) => setNewProjectProfile(e.target.value as 'minimal_local' | 'unity_prepared_local')}
+                  className="w-full px-2.5 py-1.5 bg-[#141821] border border-[#252d3d] rounded text-xs text-slate-100"
+                >
+                  <option value="minimal_local">Minimal Local (--no-cloud --bare)</option>
+                  <option value="unity_prepared_local">Unity-Prepared Local (--no-cloud, may add Pipeline)</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer pt-4">
+                <input
+                  type="checkbox"
+                  checked={confirmNonEmptyDir}
+                  onChange={(e) => setConfirmNonEmptyDir(e.target.checked)}
+                  className="rounded border-[#252d3d] bg-[#141821]"
+                />
+                <span>Allow non-empty target directory (never overwrites existing Unity/.git projects)</span>
               </label>
             </div>
             <div className="flex justify-end gap-2">
@@ -848,20 +918,33 @@ export function UnityCliPanel({
               Unity 6.0+ · Localhost 127.0.0.1 Only
             </span>
           </div>
-          <button
-            type="button"
-            disabled={
-              !cliReady ||
-              busy ||
-              !pipeline?.editorVersionEligible ||
-              Boolean(pipeline?.installedInProject)
-            }
-            onClick={requestInstallPipeline}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium bg-blue-600 hover:bg-blue-500 text-white rounded disabled:opacity-40"
-          >
-            <Download className="w-3 h-3" aria-hidden="true" />
-            {pipeline?.installedInProject ? 'com.unity.pipeline Installed' : 'Install com.unity.pipeline'}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            {!pipeline?.installedInProject && (
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowAgentSkillInstall}
+                  onChange={(e) => setAllowAgentSkillInstall(e.target.checked)}
+                  className="rounded border-[#252d3d] bg-[#0e1116]"
+                />
+                <span>Include Unity Agent Skill side-effect consent</span>
+              </label>
+            )}
+            <button
+              type="button"
+              disabled={
+                !cliReady ||
+                busy ||
+                !pipeline?.editorVersionEligible ||
+                Boolean(pipeline?.installedInProject)
+              }
+              onClick={requestInstallPipeline}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium bg-blue-600 hover:bg-blue-500 text-white rounded disabled:opacity-40"
+            >
+              <Download className="w-3 h-3" aria-hidden="true" />
+              {pipeline?.installedInProject ? 'com.unity.pipeline Installed' : 'Install com.unity.pipeline'}
+            </button>
+          </div>
         </div>
 
         <div className="px-3 py-2 bg-[#0e1116] border border-[#252d3d] rounded text-[11px] text-slate-300 flex items-start gap-2">
@@ -928,7 +1011,7 @@ export function UnityCliPanel({
           {unityWorkspace?.activeJobId && (
             <button
               type="button"
-              onClick={() => executeGuarded(() => onCancelJob(unityWorkspace.activeJobId!))}
+              onClick={() => executeGuarded(() => onCancelJob(project.id, unityWorkspace.activeJobId!))}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-red-950/70 hover:bg-red-900/70 border border-red-800/70 text-red-200 rounded"
             >
               <Square className="w-3 h-3" aria-hidden="true" />
@@ -1035,7 +1118,7 @@ export function UnityCliPanel({
         )}
       </section>
 
-      {/* Explicit Human Approval Modal for Consequential Unity Operations */}
+      {/* Explicit Main-Process Bound Human Approval Modal */}
       {pendingApproval && (
         <div
           role="dialog"
@@ -1048,31 +1131,36 @@ export function UnityCliPanel({
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
                 <h3 id="unity-approval-modal-title" className="text-xs font-semibold text-slate-100">
-                  Confirm Unity Operation Approval
+                  Confirm Main-Process Unity Approval
                 </h3>
               </div>
               <span
-                className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${permissionBadgeTone(pendingApproval.permissionCategory)}`}
+                className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${permissionBadgeTone(pendingApproval.record.permissionCategory)}`}
               >
-                {pendingApproval.permissionCategory}
+                {pendingApproval.record.permissionCategory}
               </span>
             </div>
 
             <div className="p-4 space-y-3 text-xs text-slate-300">
-              <div className="font-semibold text-slate-100">{pendingApproval.title}</div>
+              <div className="font-semibold text-slate-100">{pendingApproval.record.title}</div>
 
               <div className="p-2.5 bg-[#0b0e13] border border-[#252d3d] rounded font-mono text-[11px] text-blue-300 break-all">
-                {pendingApproval.commandPreview}
+                {pendingApproval.record.commandPreview}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[10.5px] font-mono text-slate-400">
+                <div>Approval ID: {pendingApproval.record.id}</div>
+                <div>Plan Hash: {pendingApproval.record.planHash.slice(0, 16)}…</div>
               </div>
 
               <div className="p-2.5 bg-[#0e1116] border border-[#252d3d] rounded text-[11px] text-slate-300">
                 <span className="font-semibold text-slate-200">Rollback Disclosure: </span>
-                {pendingApproval.rollbackNotice}
+                {pendingApproval.record.rollbackNotice}
               </div>
 
-              {pendingApproval.warnings.length > 0 && (
+              {pendingApproval.record.warnings.length > 0 && (
                 <div className="p-2.5 bg-amber-950/40 border border-amber-800/70 rounded space-y-1 text-[11px] text-amber-200">
-                  {pendingApproval.warnings.map((w, idx) => (
+                  {pendingApproval.record.warnings.map((w, idx) => (
                     <div key={idx} className="flex items-start gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                       <span>{w}</span>
@@ -1081,40 +1169,49 @@ export function UnityCliPanel({
                 </div>
               )}
 
-              {pendingApproval.isCodeExecution && (
-                <label className="flex items-start gap-2 p-2.5 bg-red-950/40 border border-red-800/70 rounded text-[11px] text-red-200 cursor-pointer">
+              {pendingApproval.record.allowAgentSkillInstall && (
+                <label className="flex items-start gap-2 p-2.5 bg-orange-950/40 border border-orange-800/70 rounded text-[11px] text-orange-200 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={confirmCodeEvalChecked}
-                    onChange={(e) => setConfirmCodeEvalChecked(e.target.checked)}
-                    className="mt-0.5"
+                    checked={approveAgentSkillConsent}
+                    onChange={(e) => setApproveAgentSkillConsent(e.target.checked)}
+                    className="mt-0.5 rounded border-orange-700 bg-[#0e1116]"
                   />
                   <span>
-                    I explicitly authorize arbitrary C# code execution (`unity command script eval`) inside my local Unity Editor session.
+                    <strong>Separate Agent Skill Consent Required:</strong> I understand `unity pipeline install` will write Unity Agent Skill files to the disclosed skill directory and explicitly approve this side effect.
                   </span>
                 </label>
               )}
 
+              {isReviewerReadOnly && (
+                <div className="p-2.5 bg-red-950/50 border border-red-800/70 rounded text-[11px] text-red-200">
+                  Your current team role is <strong>reviewer</strong> (read-only). Reviewers cannot approve consequential Unity operations; the main process enforces this restriction.
+                </div>
+              )}
+
               <div className="text-[11px] text-slate-400">
-                Approver recorded in audit trail: <span className="font-mono text-slate-200">{approverLabel}</span>
+                Verified approver: <span className="font-mono text-slate-200">{approverLabel}</span>
+                {actorRole ? <span className="ml-1 font-mono text-slate-500">({actorRole})</span> : null}
               </div>
             </div>
 
             <div className="px-4 py-3 bg-[#10141d] border-t border-[#252d3d] flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setPendingApproval(null);
-                  setConfirmCodeEvalChecked(false);
-                }}
+                onClick={() => void handleCancelPendingApproval()}
                 className="px-3 py-1.5 text-xs text-slate-300 hover:text-white bg-[#1a202c] border border-[#252d3d] rounded"
               >
-                Cancel
+                Cancel & Revoke
               </button>
               <button
                 type="button"
-                disabled={busy || (pendingApproval.isCodeExecution && !confirmCodeEvalChecked)}
-                onClick={handleConfirmPendingApproval}
+                disabled={
+                  busy ||
+                  isReviewerReadOnly ||
+                  !actorMemberId ||
+                  (pendingApproval.record.allowAgentSkillInstall && !approveAgentSkillConsent)
+                }
+                onClick={() => void handleConfirmPendingApproval()}
                 className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded disabled:opacity-40"
               >
                 Approve & Execute

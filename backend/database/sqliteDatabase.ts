@@ -741,6 +741,30 @@ export class WorkspaceDatabase {
     this.db.prepare('UPDATE approval_requests SET status = ?, decided_at = ? WHERE id = ?').run(status, decidedAt, operationId);
   }
 
+  /**
+   * Atomically transitions a persisted approved operation to `applied` (consumed)
+   * ONLY if its current status is `approved` and its `payload_hash` matches.
+   * Returns true iff exactly 1 row was updated, preventing replay and concurrent double-use.
+   */
+  public consumeApprovedOperationAtomically(
+    operationId: string,
+    expectedPayloadHash: string,
+    consumedAt: string,
+  ): boolean {
+    const info = this.db
+      .prepare(
+        `UPDATE approval_requests
+         SET status = 'applied', decided_at = ?
+         WHERE id = ? AND status = 'approved' AND payload_hash = ?`,
+      )
+      .run(consumedAt, operationId, expectedPayloadHash);
+    return Number(info.changes) === 1;
+  }
+
+  public updateApprovalAfterContent(operationId: string, afterContent: string): void {
+    this.db.prepare('UPDATE approval_requests SET after_content = ? WHERE id = ?').run(afterContent, operationId);
+  }
+
   private computeBatchStatus(ops: ApprovalOperation[]): ApprovalStatus {
     return computeApprovalBatchStatus(ops);
   }

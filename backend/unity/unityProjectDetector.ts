@@ -80,6 +80,176 @@ export function resolvePathInsideProject(projectRoot: string, candidatePath: str
   return resolved;
 }
 
+const POSIX_FORBIDDEN_PROJECT_ROOTS = [
+  '/',
+  '/bin',
+  '/boot',
+  '/dev',
+  '/etc',
+  '/lib',
+  '/lib64',
+  '/proc',
+  '/root',
+  '/run',
+  '/sbin',
+  '/sys',
+  '/usr',
+  '/var',
+  '/System',
+  '/Library',
+  '/Applications',
+];
+
+const WINDOWS_FORBIDDEN_PROJECT_ROOT_PREFIXES = [
+  'windows',
+  'program files',
+  'program files (x86)',
+  'programdata',
+  'system volume information',
+  '$recycle.bin',
+];
+
+export interface UnityProjectTargetPathValidationResult {
+  ok: true;
+  resolvedPath: string;
+  existed: boolean;
+  wasNonEmpty: boolean;
+}
+
+/**
+ * Hardens `unity projects create <targetPath>` against OS/system directories, application
+ * installation directories, symlinks/reparse points, existing Unity/Git repositories, and
+ * non-empty directories without explicit user confirmation.
+ */
+export function validateSafeUnityProjectCreationTargetPath(
+  targetPath: string,
+  options?: {
+    confirmNonEmptyDirectory?: boolean;
+    blockedRoots?: string[];
+  },
+): UnityProjectTargetPathValidationResult {
+  if (!targetPath || !targetPath.trim()) {
+    throw new Error('INVALID_TARGET_PATH: Target directory path must not be empty.');
+  }
+  if (/[\0\r\n]/.test(targetPath)) {
+    throw new Error('INVALID_TARGET_PATH: Target path contains NUL or newline control characters.');
+  }
+  const trimmed = targetPath.trim();
+  if (!path.isAbsolute(trimmed)) {
+    throw new Error('INVALID_TARGET_PATH: Project creation targetPath must be an absolute local filesystem path.');
+  }
+  const rawSegments = trimmed.split(/[\\/]+/);
+  if (rawSegments.includes('..')) {
+    throw new Error('INVALID_TARGET_PATH: Parent directory traversal (`..`) is not permitted in project creation targetPath.');
+  }
+
+  const resolved = path.resolve(trimmed);
+  const parsedRoot = path.parse(resolved).root;
+  if (
+    (process.platform === 'win32' && resolved.toLowerCase() === parsedRoot.toLowerCase()) ||
+    resolved === parsedRoot
+  ) {
+    throw new Error(`UNSAFE_TARGET_PATH: Refusing to create a Unity project at filesystem root "${resolved}".`);
+  }
+
+  // Block OS / system directories on both POSIX and Windows
+  const lowerResolved = resolved.toLowerCase();
+  if (process.platform === 'win32' || /^[a-z]:\\/i.test(resolved)) {
+    const withoutDrive = resolved.replace(/^[a-z]:\\?/i, '').toLowerCase();
+    const firstSegment = withoutDrive.split(/[\\/]/)[0] ?? '';
+    if (WINDOWS_FORBIDDEN_PROJECT_ROOT_PREFIXES.includes(firstSegment)) {
+      throw new Error(`UNSAFE_TARGET_PATH: Refusing to create a Unity project inside Windows system directory "${resolved}".`);
+    }
+    if (withoutDrive === 'users' || withoutDrive === 'users\\public') {
+      throw new Error(`UNSAFE_TARGET_PATH: Refusing to create a Unity project directly in "${resolved}".`);
+    }
+  } else {
+    for (const forbidden of POSIX_FORBIDDEN_PROJECT_ROOTS) {
+      if (forbidden === '/') continue;
+      if (resolved === forbidden || resolved.startsWith(`${forbidden}/`)) {
+        throw new Error(`UNSAFE_TARGET_PATH: Refusing to create a Unity project inside OS/system directory "${resolved}".`);
+      }
+    }
+  }
+
+  // Block Workspace app installation / source / data directories
+  const appRoots = [process.cwd(), ...(options?.blockedRoots ?? [])].map((r) => path.resolve(r));
+  for (const appRoot of appRoots) {
+    const appWithSep = appRoot.endsWith(path.sep) ? appRoot : `${appRoot}${path.sep}`;
+    const isInsideApp =
+      process.platform === 'win32'
+        ? lowerResolved === appRoot.toLowerCase() || lowerResolved.startsWith(appWithSep.toLowerCase())
+        : resolved === appRoot || resolved.startsWith(appWithSep);
+    if (isInsideApp) {
+      throw new Error(
+        `UNSAFE_TARGET_PATH: Refusing to create a Unity project inside the GameDev AI Workspace installation directory ("${appRoot}").`,
+      );
+    }
+  }
+
+  // Symlink / reparse point check on target and nearest existing parent directory
+  const checkSymlink = (p: string): void => {
+    try {
+      const stat = fs.lstatSync(p);
+      if (stat.isSymbolicLink()) {
+        throw new Error(
+          `UNSAFE_SYMLINK_TARGET: Refusing to create a Unity project through symbolic link or reparse point "${p}".`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('UNSAFE_SYMLINK_TARGET:')) {
+        throw err;
+      }
+      // ENOENT means path does not exist yet
+    }
+  };
+
+  checkSymlink(resolved);
+  let cursor = path.dirname(resolved);
+  // Check nearest existing ancestor (avoiding OS-level /tmp -> /private/tmp symlink on macOS)
+  const safeTmpRoots = new Set([path.resolve('/tmp'), path.resolve('/var'), path.resolve('/private/tmp')]);
+  while (cursor && cursor !== path.dirname(cursor)) {
+    if (fs.existsSync(cursor)) {
+      if (!safeTmpRoots.has(cursor)) {
+        checkSymlink(cursor);
+      }
+      break;
+    }
+    cursor = path.dirname(cursor);
+  }
+
+  let existed = false;
+  let wasNonEmpty = false;
+  if (fs.existsSync(resolved)) {
+    const stat = fs.lstatSync(resolved);
+    if (!stat.isDirectory()) {
+      throw new Error(`TARGET_PATH_NOT_DIRECTORY: Target path "${resolved}" already exists and is not a directory.`);
+    }
+    existed = true;
+    const entries = fs.readdirSync(resolved);
+    if (entries.includes('.git') || (entries.includes('Assets') && entries.includes('ProjectSettings'))) {
+      throw new Error(
+        `EXISTING_PROJECT_PROTECTED: Target path "${resolved}" already contains an existing Unity project or Git repository and cannot be overwritten.`,
+      );
+    }
+    if (entries.length > 0) {
+      wasNonEmpty = true;
+      if (!options?.confirmNonEmptyDirectory) {
+        throw new Error(
+          `TARGET_DIRECTORY_NON_EMPTY: Target directory "${resolved}" is not empty. Choose an empty directory or explicitly confirm non-empty directory creation.`,
+        );
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    resolvedPath: resolved,
+    existed,
+    wasNonEmpty,
+  };
+}
+
 /**
  * Matches a project's required Unity version against locally installed Editors.
  * Prefers exact match, then falls back only as an explicit mismatch report (never silently switches).

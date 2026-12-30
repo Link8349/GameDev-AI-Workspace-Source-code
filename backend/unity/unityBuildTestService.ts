@@ -25,10 +25,14 @@ const TARGET_TO_MODULE_MAP: Record<string, string> = {
   ios: 'ios',
   webgl: 'webgl',
   linux: 'linux-il2cpp',
-  standaloneLinux64: 'linux-il2cpp',
+  standalonelinux64: 'linux-il2cpp',
   macos: 'mac-il2cpp',
   standaloneosx: 'mac-il2cpp',
 };
+
+export function resolveRequiredModuleForTarget(target: string): string | null {
+  return TARGET_TO_MODULE_MAP[target.trim().toLowerCase()] ?? null;
+}
 
 /**
  * Parses Unity C# compiler diagnostics (`Assets/Scripts/Foo.cs(42,13): error CS1002: ; expected`)
@@ -325,14 +329,11 @@ export class UnityBuildTestService {
    * - Never enables Unity Pipeline runtime server inside production Player builds.
    */
   public async runBuild(projectRoot: string, input: UnityBuildInput): Promise<UnityJobRecord> {
-    if (!input.approvalGranted || !input.approvedBy?.trim() || /^agent\b|^gemini\b/i.test(input.approvedBy.trim())) {
-      throw new UnityCliSecurityError('APPROVAL_REQUIRED', 'Explicit human approval is required before starting a Unity build.');
-    }
-
     const diagnostics = await this.envService.getDiagnostics(projectRoot);
     if (!diagnostics.detected || !diagnostics.executablePath) {
       throw new UnityCliSecurityError('UNITY_CLI_NOT_FOUND', 'Official Unity CLI (`unity`) was not detected.');
     }
+    this.envService.assertCommandSupported(diagnostics.commandManifest, ['build'], 'building a Unity Player');
     const inspection = diagnostics.projectInspection;
     if (!inspection?.isUnityProject || !inspection.accessible) {
       throw new Error(inspection?.compatibilitySummary || 'Target directory is not an accessible Unity project.');
@@ -391,13 +392,30 @@ export class UnityBuildTestService {
       args.push('--profile', profile);
     }
 
+    // Authoritative main-process persisted approval verification & atomic consumption BEFORE spawn
+    const verified = this.envService.getApprovalAuthority().verifyAndConsumeApproval(input.approvalId, {
+      projectId: input.projectId,
+      canonicalProjectRoot: inspection.projectRoot,
+      projectStateFingerprint: '',
+      operationKind: 'build_player',
+      permissionCategory: getUnityPermissionCategory('build_player'),
+      executablePath: diagnostics.executablePath,
+      args,
+    });
+
     const jobId = `unity_build_${crypto.randomUUID().slice(0, 10)}`;
     const startedAt = new Date().toISOString();
-    const res = await this.envService.getAdapter().runCommand(diagnostics.executablePath, args, {
-      cwd: inspection.projectRoot,
-      jobId,
-      timeoutMs: input.timeoutMs ?? 600_000,
-    });
+    this.envService.registerJobOwnership(jobId, input.projectId, inspection.projectRoot);
+    let res;
+    try {
+      res = await this.envService.getAdapter().runCommand(diagnostics.executablePath, args, {
+        cwd: inspection.projectRoot,
+        jobId,
+        timeoutMs: input.timeoutMs ?? 600_000,
+      });
+    } finally {
+      this.envService.unregisterJobOwnership(jobId);
+    }
 
     const combinedLog = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
     const compileDiagnostics = parseUnityCompileDiagnostics(combinedLog);
@@ -413,7 +431,7 @@ export class UnityBuildTestService {
       commandPreview: `unity ${args.join(' ')}`,
       status: res.cancelled ? 'cancelled' : res.timedOut ? 'timed_out' : succeeded ? 'completed' : 'failed',
       approvalRequired: true,
-      approvedBy: input.approvedBy.trim(),
+      approvedBy: verified.approverDisplayName,
       startedAt,
       finishedAt: new Date().toISOString(),
       exitCode: res.exitCode,
@@ -446,14 +464,11 @@ export class UnityBuildTestService {
    * or exited without producing a complete NUnit report.
    */
   public async runTests(projectRoot: string, input: UnityTestRunInput): Promise<UnityJobRecord> {
-    if (!input.approvalGranted || !input.approvedBy?.trim() || /^agent\b|^gemini\b/i.test(input.approvedBy.trim())) {
-      throw new UnityCliSecurityError('APPROVAL_REQUIRED', 'Explicit human approval is required before running Unity tests.');
-    }
-
     const diagnostics = await this.envService.getDiagnostics(projectRoot);
     if (!diagnostics.detected || !diagnostics.executablePath) {
       throw new UnityCliSecurityError('UNITY_CLI_NOT_FOUND', 'Official Unity CLI (`unity`) was not detected.');
     }
+    this.envService.assertCommandSupported(diagnostics.commandManifest, ['test', 'tests'], 'running Unity NUnit tests');
     const inspection = diagnostics.projectInspection;
     if (!inspection?.isUnityProject || !inspection.accessible) {
       throw new Error(inspection?.compatibilitySummary || 'Target directory is not an accessible Unity project.');
@@ -478,13 +493,29 @@ export class UnityBuildTestService {
       args.push('--filter', filter);
     }
 
+    const verified = this.envService.getApprovalAuthority().verifyAndConsumeApproval(input.approvalId, {
+      projectId: input.projectId,
+      canonicalProjectRoot: inspection.projectRoot,
+      projectStateFingerprint: '',
+      operationKind: 'run_tests',
+      permissionCategory: getUnityPermissionCategory('run_tests'),
+      executablePath: diagnostics.executablePath,
+      args,
+    });
+
     const jobId = `unity_test_${crypto.randomUUID().slice(0, 10)}`;
     const startedAt = new Date().toISOString();
-    const res = await this.envService.getAdapter().runCommand(diagnostics.executablePath, args, {
-      cwd: inspection.projectRoot,
-      jobId,
-      timeoutMs: input.timeoutMs ?? 300_000,
-    });
+    this.envService.registerJobOwnership(jobId, input.projectId, inspection.projectRoot);
+    let res;
+    try {
+      res = await this.envService.getAdapter().runCommand(diagnostics.executablePath, args, {
+        cwd: inspection.projectRoot,
+        jobId,
+        timeoutMs: input.timeoutMs ?? 300_000,
+      });
+    } finally {
+      this.envService.unregisterJobOwnership(jobId);
+    }
 
     const combinedLog = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
     const compileDiagnostics = parseUnityCompileDiagnostics(combinedLog);
@@ -530,7 +561,7 @@ export class UnityBuildTestService {
       commandPreview: `unity ${args.join(' ')}`,
       status,
       approvalRequired: true,
-      approvedBy: input.approvedBy.trim(),
+      approvedBy: verified.approverDisplayName,
       startedAt,
       finishedAt: new Date().toISOString(),
       exitCode: res.exitCode,
@@ -552,10 +583,6 @@ export class UnityBuildTestService {
    * Triggers script recompilation / compilation diagnostics check without destructive actions.
    */
   public async recompileScripts(projectRoot: string, input: UnityRecompileInput): Promise<UnityJobRecord> {
-    if (!input.approvalGranted || !input.approvedBy?.trim() || /^agent\b|^gemini\b/i.test(input.approvedBy.trim())) {
-      throw new UnityCliSecurityError('APPROVAL_REQUIRED', 'Explicit human approval is required before triggering Unity script recompilation.');
-    }
-
     const diagnostics = await this.envService.getDiagnostics(projectRoot);
     if (!diagnostics.detected || !diagnostics.executablePath) {
       throw new UnityCliSecurityError('UNITY_CLI_NOT_FOUND', 'Official Unity CLI (`unity`) was not detected.');
@@ -565,14 +592,33 @@ export class UnityBuildTestService {
       throw new Error('Target directory is not an accessible Unity project.');
     }
 
+    // `unity command script compile` runs through Unity Pipeline; enforce 6.0+, >= 0.8.0, and OS-verified localhost
+    this.envService.assertPipelineReadyForExecution(diagnostics);
+
     const args = ['command', 'script', 'compile', '--project', inspection.projectRoot, '--format', 'json'];
+    const verified = this.envService.getApprovalAuthority().verifyAndConsumeApproval(input.approvalId, {
+      projectId: input.projectId,
+      canonicalProjectRoot: inspection.projectRoot,
+      projectStateFingerprint: '',
+      operationKind: 'recompile_scripts',
+      permissionCategory: getUnityPermissionCategory('recompile_scripts'),
+      executablePath: diagnostics.executablePath,
+      args,
+    });
+
     const jobId = `unity_compile_${crypto.randomUUID().slice(0, 10)}`;
     const startedAt = new Date().toISOString();
-    const res = await this.envService.getAdapter().runCommand(diagnostics.executablePath, args, {
-      cwd: inspection.projectRoot,
-      jobId,
-      timeoutMs: 120_000,
-    });
+    this.envService.registerJobOwnership(jobId, input.projectId, inspection.projectRoot);
+    let res;
+    try {
+      res = await this.envService.getAdapter().runCommand(diagnostics.executablePath, args, {
+        cwd: inspection.projectRoot,
+        jobId,
+        timeoutMs: 120_000,
+      });
+    } finally {
+      this.envService.unregisterJobOwnership(jobId);
+    }
 
     const combinedLog = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
     const compileDiagnostics = parseUnityCompileDiagnostics(combinedLog);
@@ -588,7 +634,7 @@ export class UnityBuildTestService {
       commandPreview: `unity ${args.join(' ')}`,
       status: res.cancelled ? 'cancelled' : res.timedOut ? 'timed_out' : succeeded ? 'completed' : 'failed',
       approvalRequired: true,
-      approvedBy: input.approvedBy.trim(),
+      approvedBy: verified.approverDisplayName,
       startedAt,
       finishedAt: new Date().toISOString(),
       exitCode: res.exitCode,
@@ -610,8 +656,8 @@ export class UnityBuildTestService {
     return job;
   }
 
-  public cancelJob(jobId: string): boolean {
-    return this.envService.getAdapter().cancelJob(jobId);
+  public cancelJob(projectId: string, jobId: string, expectedProjectRoot?: string | null): boolean {
+    return this.envService.cancelJobOwnedByProject(projectId, jobId, expectedProjectRoot);
   }
 
   private logAudit(projectId: string, job: UnityJobRecord): void {

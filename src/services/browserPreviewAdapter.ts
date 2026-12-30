@@ -5,6 +5,7 @@ import {
   type RecoveryAuditEvent,
 } from '../../shared/approvalStateSync';
 import { computeBrowserSha256 } from '../utils/webCryptoSha256';
+import { authFetch } from '../lib/firebase.ts';
 import type {
   ActivityLogEntry,
   AddTeamMemberInput,
@@ -2377,13 +2378,14 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
         requiredEditorMinimum: '6000.0 (Unity 6.0+)',
         runningInstances: [],
         connectedInstance: null,
-        localhostOnlyVerified: true,
+        localhostOnlyVerified: false,
         scriptEvalEnabled: false,
         securityNotice:
-          'Unity Pipeline commands run with local user privileges. GameDev AI Workspace enforces localhost-only (127.0.0.1) verification, never exposes tokens to the UI, blocks `script eval` by default, and never enables Pipeline in production Player builds.',
+          'Unity Pipeline commands run with local user privileges. GameDev AI Workspace requires Pipeline package 0.8.0+, enforces independent localhost-only (127.0.0.1) verification, never exposes tokens to the UI, permanently blocks `script eval`, and never enables Pipeline in production Player builds.',
         availableCommands: [],
         issues: [
           'Official Unity CLI (`unity`) is only available in the Desktop runtime.',
+          'Localhost endpoint verification is unavailable in Browser Preview (`UNVERIFIED`).',
           ...(supportsPipelineByEditorVersion
             ? []
             : [`Unity Pipeline requires Unity 6.0+ (6000.0+); project specifies ${requiredUnityVersion ?? 'unknown'}.`]),
@@ -2394,7 +2396,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
         '1. Open GameDev AI Workspace Desktop on Windows 11 (or install Unity Hub 3.16+ / official standalone Unity CLI).',
         '2. Verify `unity --version` succeeds in PowerShell or Command Prompt (do not confuse with legacy Unity Hub CLI).',
         '3. Click "Refresh Unity Diagnostics" in Execution → Unity CLI to inspect installed Editors, modules, builds, and tests.',
-        '4. Optional: For Unity 6.0+ (6000.0+) live Editor automation, approve installing `com.unity.pipeline` with a pre-change `Packages/manifest.json` snapshot.',
+        '4. Optional: For Unity 6.0+ (6000.0+) live Editor automation, approve installing `com.unity.pipeline` (0.8.0+) with a pre-change `Packages/manifest.json` snapshot.',
       ],
       warnings: [
         'Running in Browser Preview: local Unity CLI process execution is intentionally disabled rather than simulated.',
@@ -2414,6 +2416,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       buildProfiles,
       recentJobs: [],
       activeJobId: null,
+      pendingApprovals: [],
     };
   }
 
@@ -2429,6 +2432,18 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     throw new Error(
       `Cannot execute "${action}" in Browser Preview because the local official Unity CLI (\`unity\`) is only accessible in the Electron Desktop runtime. Open this project in GameDev AI Workspace Desktop on Windows 11 to run real Unity CLI operations.`,
     );
+  }
+
+  public async requestUnityApproval(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Request Unity Approval');
+  }
+
+  public async decideUnityApproval(): Promise<never> {
+    this.rejectUnityExecutionInPreview('Decide Unity Approval');
+  }
+
+  public async revokeUnityApproval(): Promise<{ revoked: boolean }> {
+    return { revoked: false };
   }
 
   public async openUnityProject(): Promise<never> {
@@ -2455,7 +2470,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     this.rejectUnityExecutionInPreview('Recompile Unity Scripts');
   }
 
-  public async cancelUnityJob(): Promise<{ cancelled: boolean }> {
+  public async cancelUnityJob(_projectId: string, _jobId: string): Promise<{ cancelled: boolean }> {
     return { cancelled: false };
   }
 
@@ -2499,7 +2514,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       .join(' ');
     const warnings: string[] = [];
     if (input.operationKind === 'pipeline_script_eval') {
-      warnings.push('HIGH PRIVILEGE: Arbitrary C# execution (`unity command script eval`) is blocked by default.');
+      warnings.push('PERMANENTLY DISABLED: Arbitrary C# code execution (`unity command script eval`) is permanently blocked by workspace security policy and cannot be approved.');
     }
     if (input.operationKind === 'install_pipeline') {
       warnings.push('Requires Unity 6.0+ (6000.0+); captures a pre-change snapshot of Packages/manifest.json before modifying dependencies.');
@@ -2537,6 +2552,130 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
             : 'External Unity CLI / Editor operation cannot be automatically rolled back by single-file workspace snapshots.',
       warnings,
     };
+  }
+
+  // --- Individual Accounts & Unified Shared Project Mind (Browser Preview -> Express Backend) ---
+  public async getAuthStatus(): Promise<import('../../shared/identityAndMindTypes').OidcProviderConfigurationStatus> {
+    const res = await authFetch('/api/auth/status');
+    if (!res.ok) throw new Error('Failed to load authentication status.');
+    return res.json();
+  }
+
+  public async getSharedMindWorkspace(
+    projectId: string,
+  ): Promise<import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot> {
+    const res = await authFetch(`/api/team/shared-mind/${encodeURIComponent(projectId)}`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || 'Failed to load Shared Project Mind.');
+    }
+    return res.json();
+  }
+
+  public async proposeSharedMindEntry(
+    input: Parameters<import('../../shared/types').WorkspaceBridgeApi['proposeSharedMindEntry']>[0],
+  ): Promise<{
+    entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
+    workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }> {
+    const res = await authFetch('/api/team/shared-mind/entries', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to submit Shared Project Mind entry.');
+    return data as {
+      entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
+      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+    };
+  }
+
+  public async verifySharedMindEntry(
+    input: Parameters<import('../../shared/types').WorkspaceBridgeApi['verifySharedMindEntry']>[0],
+  ): Promise<{
+    entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
+    workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }> {
+    const res = await authFetch('/api/team/shared-mind/entries/verify', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to verify Shared Project Mind entry.');
+    return data as {
+      entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
+      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+    };
+  }
+
+  public async updateSharedMindEntry(
+    input: Parameters<import('../../shared/types').WorkspaceBridgeApi['updateSharedMindEntry']>[0],
+  ): Promise<{
+    conflicted: boolean;
+    entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
+    conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord | null;
+    workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }> {
+    const res = await authFetch('/api/team/shared-mind/entries/update', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to update Shared Project Mind entry.');
+    return data as {
+      conflicted: boolean;
+      entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
+      conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord | null;
+      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+    };
+  }
+
+  public async resolveSharedMindConflict(
+    input: Parameters<import('../../shared/types').WorkspaceBridgeApi['resolveSharedMindConflict']>[0],
+  ): Promise<{
+    conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord;
+    workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }> {
+    const res = await authFetch('/api/team/shared-mind/conflicts/resolve', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to resolve Shared Project Mind conflict.');
+    return data as {
+      conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord;
+      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+    };
+  }
+
+  public async runSharedMindEodSync(
+    input: Parameters<import('../../shared/types').WorkspaceBridgeApi['runSharedMindEodSync']>[0],
+  ): Promise<{
+    checkpoint: import('../../shared/identityAndMindTypes').SharedMindCheckpointRecord;
+    workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }> {
+    const res = await authFetch('/api/team/shared-mind/eod-sync', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to create End-of-Day handoff checkpoint.');
+    return data as {
+      checkpoint: import('../../shared/identityAndMindTypes').SharedMindCheckpointRecord;
+      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
+    };
+  }
+
+  public async retrieveSharedMindContext(
+    input: Parameters<import('../../shared/types').WorkspaceBridgeApi['retrieveSharedMindContext']>[0],
+  ): Promise<import('../../shared/identityAndMindTypes').SharedMindRetrievedContext> {
+    const res = await authFetch('/api/team/shared-mind/retrieve', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to retrieve Shared Project Mind context.');
+    return data as import('../../shared/identityAndMindTypes').SharedMindRetrievedContext;
   }
 
   private resolveProjectIdForTask(taskId: string): string | null {

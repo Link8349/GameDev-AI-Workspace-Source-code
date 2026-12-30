@@ -1,0 +1,108 @@
+# QPO Phase 4.3 — Verified Incremental Git Bundle Manifest
+Generated: 2026-12-29T15:28:00Z
+Repository: https://github.com/Link8349/GameDev-AI-Workspace-Source-code.git
+
+## Branch & Commit Metadata
+Base Commit (origin/main):     35b7963fe5e820fdf6d40d927494d4d606aae676
+Previous Release Tag:          cc4ae645acb2c1030e872de434dfba7d31624dc9 (tag: release)
+QA Branch Name:                qa/unity-cli-security-hardening
+Final Commit SHA:              137ee263bf613318b396d47938fbaa4c2a99ef0a
+Remote Push Performed:         NO (strictly local bundle export; main untouched)
+
+## Bundle Verification
+Bundle File:                   qa-unity-cli-security-hardening.bundle
+Bundle Type:                   Incremental (excludes full main history and upstream backup archives)
+Bundle Prerequisite Commit:    35b7963fe5e820fdf6d40d927494d4d606aae676
+Bundle Ref:                    137ee263bf613318b396d47938fbaa4c2a99ef0a refs/heads/qa/unity-cli-security-hardening
+Bundle Size:                   96 KB
+Bundle SHA-256:                3989737136244303dc50e4e1296472f966ae962954d7fc4f0e561f710568a9ca
+git bundle verify:             PASS
+Standalone Clean-Main Import:  PASS (fetched into fresh clone of 35b7963, checked out 137ee263, 199/199 matching source files verified against QPO_POST_PHASE_4_2_SECURITY_FINAL_VERIFIED)
+
+## Authoritative Source Checkpoint Verification
+Checkpoint ID:                 QPO_POST_PHASE_4_2_SECURITY_FINAL_VERIFIED
+Checkpoint File Count:         203
+restore_verified:              true (203/203 files SHA-256 verified)
+Checkpoint snapshot.tar.gz:    cf675c9d5593795f68f93dcf2c645ee7e4b9901c4523397308e24c4aecf5d216
+Checkpoint manifest.sha256:    23924ebf68647238de6fde927f64a4d28fdcc80127e056dbeb14d1b5e620be01
+
+## Preserved Lockfile & Upstream Assets
+bun.lock (preserved main):     d8b8fecab259fb4ce33f09f4d3fe34d129477aa6931a9229db66454b16a4fa08
+electron/electron-builder.json: Unchanged from origin/main (35b7963)
+saved-versions/backups/:       213 inherited upstream files preserved unchanged (0 new archives committed)
+
+## Exact Changed Files (28 Total vs 35b7963fe5e820fdf6d40d927494d4d606aae676)
+
+### Added Security/Test Files (3)
+- backend/unity/unityApprovalAuthority.ts
+- electron/main/ipcSecurity.ts
+- tests/unityCliSecurityHardening.test.ts
+
+### Modified Security/Docs/Test Files (23)
+- backend/agent/geminiAdapter.ts
+- backend/database/sqliteDatabase.ts
+- backend/execution/executionController.ts
+- backend/execution/orcaCliProvider.ts
+- backend/unity/unityBuildTestService.ts
+- backend/unity/unityCliAdapter.ts
+- backend/unity/unityCommandRegistry.ts
+- backend/unity/unityEnvironmentService.ts
+- backend/unity/unityProjectDetector.ts
+- docs/USER_GUIDE.md
+- electron/main/index.ts
+- electron/main/ipcHandlers.ts
+- electron/preload/index.ts
+- shared/ipcSchemas.ts
+- shared/types.ts
+- shared/unityTypes.ts
+- src/App.tsx
+- src/components/ExecutionWorkspace.tsx
+- src/components/HelpDocumentationWorkspace.tsx
+- src/components/UnityCliPanel.tsx
+- src/services/browserPreviewAdapter.ts
+- tests/helpDocumentationCompleteness.test.ts
+- tests/unityCliIntegration.test.ts
+
+### Removed Non-Runtime AI Studio Prompt Attachments (2 Deleted from main, 1 Excluded from Checkpoint)
+- public/assets/aistudio/Paste_December_28__2026_-_4_43PM_8f05ba2f (deleted on QA branch; preserved at /tmp/phase43-preserved-attachments/)
+- public/assets/aistudio/Paste_December_28__2026_-_5_32PM_8215e106 (deleted on QA branch; preserved at /tmp/phase43-preserved-attachments/)
+- public/assets/aistudio/Paste_December_29__2026_-_1_08PM_23e658c0 (excluded from QA branch; preserved at /tmp/phase43-preserved-attachments/)
+
+### Preserved Required Legacy Files (4 — Required by tests/electronPackagingHygiene.test.ts)
+- public/assets/aistudio/GameDev_AI_Workspace_Integrated_Master_Prompt_24957579.pdf
+- public/assets/aistudio/Pasted_text_2026-12-18_120212_656d1c7e.pdf
+- public/assets/aistudio/Pasted_text_2026-12-19_080110_e4def486.pdf
+- public/assets/aistudio/Paste_December_19__2026_-_7_37PM_c3f71bc5
+
+## Clean-Checkout Build & Full Test Validation Results
+Validated in an isolated clean clone of qa/unity-cli-security-hardening (137ee263bf613318b396d47938fbaa4c2a99ef0a):
+- npm run lint (tsc --noEmit):                PASS (0 errors)
+- npm run build (windows-zip + vite build):   PASS (dist/ built in 2.49s; Windows zip 1,024,439 bytes / 195 files)
+- npm run build:electron:                     PASS (tsc -p tsconfig.electron.json --noEmit + dist-electron/)
+- dist/assets/aistudio/ contents:             ONLY the 4 legacy Dec 18-19 files (0 Dec 28-29 attachments)
+- tests/electronPackagingHygiene.test.ts:     6/6 PASS (Unit 6A, Unit 6B real ASAR, Unit 6C, W-03A, W-03B, W-03C)
+- Full Post-Build Test Suite (npm test):      283/283 PASS, 0 FAIL, 0 SKIPPED
+
+## Import and Authenticated Push Instructions (Windows / Local Workstation)
+1. Verify bundle SHA-256 checksum matches:
+   3989737136244303dc50e4e1296472f966ae962954d7fc4f0e561f710568a9ca
+
+   PowerShell:
+   Get-FileHash .\qa-unity-cli-security-hardening.bundle -Algorithm SHA256
+
+2. In your local clone of GameDev-AI-Workspace-Source-code, ensure main is at 35b7963fe5e820fdf6d40d927494d4d606aae676:
+   git fetch origin
+   git rev-parse origin/main
+   # Must output: 35b7963fe5e820fdf6d40d927494d4d606aae676
+
+3. Verify the bundle against your repository:
+   git bundle verify .\qa-unity-cli-security-hardening.bundle
+
+4. Import the QA branch without touching main:
+   git fetch .\qa-unity-cli-security-hardening.bundle refs/heads/qa/unity-cli-security-hardening:refs/heads/qa/unity-cli-security-hardening
+   git checkout qa/unity-cli-security-hardening
+   git rev-parse HEAD
+   # Must output: 137ee263bf613318b396d47938fbaa4c2a99ef0a
+
+5. Optional — Push ONLY the isolated QA branch when authorized (do NOT push main):
+   git push -u origin qa/unity-cli-security-hardening

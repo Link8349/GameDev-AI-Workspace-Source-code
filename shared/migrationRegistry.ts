@@ -16,6 +16,7 @@ export const SQLITE_MIGRATION_FILES = [
   '010_character_3d_animation.sql',
   '011_token_efficiency_benchmark.sql',
   '012_snapshots_project_created_index.sql',
+  '013_trusted_identity_and_shared_project_mind.sql',
 ] as const;
 
 export const SQLITE_MIGRATION_COUNT = SQLITE_MIGRATION_FILES.length;

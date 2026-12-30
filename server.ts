@@ -20,8 +20,26 @@ import { ArtDirectionService } from './backend/art/artDirectionService';
 import { AnimationStudioService } from './backend/animation/animationStudioService';
 import { AnimationEnforcementError } from './backend/animation/cloudProviderLayer';
 import { RecoveryService } from './backend/history/recoveryService';
+import {
+  extractSessionTokenFromCookieHeader,
+  formatSessionSetCookieHeader,
+  IdentitySecurityError,
+  TrustedIdentityService,
+} from './backend/auth/identityService';
+import {
+  SharedMindSecurityError,
+  SharedProjectMindService,
+} from './backend/team/sharedProjectMindService';
 import { TeamCollaborationService } from './backend/team/teamService';
 import { TokenEfficiencyService } from './backend/tokens/tokenEfficiencyService';
+import { CloudSqlSharedMindService } from './src/db/cloudSqlSharedMindService.ts';
+import { isCloudSqlConfigured } from './src/db/index.ts';
+import {
+  requireAuth,
+  verifyOptionalAuth,
+  verifySameOrigin,
+  type AuthenticatedRequest,
+} from './src/middleware/auth.ts';
 import {
   AddTeamMemberSchema,
   ApproveAnimationJobSchema,
@@ -63,6 +81,14 @@ import {
   SetDefaultExecutionProviderSchema,
   SetExecutionModeSchema,
   SetFileClaimSchema,
+  SharedMindEodSyncSchema,
+  SharedMindProposeSchema,
+  SharedMindReconcileOfflineSchema,
+  SharedMindResolveConflictSchema,
+  SharedMindRetrieveContextSchema,
+  SharedMindSyncDeltaSchema,
+  SharedMindUpdateSchema,
+  SharedMindVerifySchema,
   SwitchTaskProviderSchema,
   CompareTokenBenchmarkSchema,
   ExportTokenBenchmarkReportSchema,
@@ -119,15 +145,27 @@ function handleApiError(res: express.Response, err: unknown) {
     res.status(err.httpStatus).json({ error: err.message, code: err.code, details: err.details });
     return;
   }
+  if (err instanceof IdentitySecurityError || err instanceof SharedMindSecurityError) {
+    res.status(err.httpStatus).json({ error: err.message, code: err.code });
+    return;
+  }
   const message = err instanceof Error ? err.message : 'Workspace hub request failed.';
-  const status = /not found/i.test(message) ? 404 : /only team|cannot remove|already on/i.test(message) ? 403 : 400;
+  const status = /database operation failed/i.test(message)
+    ? 500
+    : /not found/i.test(message)
+      ? 404
+      : /only team|cannot remove|already on/i.test(message)
+        ? 403
+        : 400;
   res.status(status).json({ error: message });
 }
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '4mb' }));
+  app.use('/api', verifySameOrigin);
 
   // Persistent SQLite Team, Deterministic Execution, Art Direction, Animation Studio & Token Benchmark Hub (Migrations 001–011)
   const teamDbPath = path.join(ROOT_DIR, '.data', 'gamedev-team-hub.sqlite');
@@ -167,10 +205,28 @@ async function startServer() {
   });
   executionController.recoverInterruptedExecutionTasks();
 
-  const sseClients = new Set<express.Response>();
+  const sseClients = new Map<express.Response, { projectId: string | null }>();
   const broadcastTeamUpdate = (projectId: string, teamId: string) => {
     const payload = `event: team-update\ndata: ${JSON.stringify({ projectId, teamId, timestamp: new Date().toISOString() })}\n\n`;
-    for (const client of sseClients) {
+    for (const [client, meta] of sseClients.entries()) {
+      if (meta.projectId && meta.projectId !== projectId) continue;
+      try {
+        client.write(payload);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
+  const broadcastSharedMindUpdate = (event: { projectId: string; seq: number; eventType: string; entryId: string | null }) => {
+    const payload = `event: shared-mind-update\ndata: ${JSON.stringify({
+      projectId: event.projectId,
+      seq: event.seq,
+      eventType: event.eventType,
+      entryId: event.entryId,
+      timestamp: new Date().toISOString(),
+    })}\n\n`;
+    for (const [client, meta] of sseClients.entries()) {
+      if (meta.projectId && meta.projectId !== event.projectId) continue;
       try {
         client.write(payload);
       } catch {
@@ -179,8 +235,438 @@ async function startServer() {
     }
   };
 
+  const identityService = new TrustedIdentityService({ db: teamDb });
+  const sharedMindService = new SharedProjectMindService({
+    db: teamDb,
+    identityService,
+    teamService,
+    onProjectMindChanged: (event) => broadcastSharedMindUpdate(event),
+  });
+  const useCloudSql = isCloudSqlConfigured();
+  const cloudSqlSharedMindService = useCloudSql
+    ? new CloudSqlSharedMindService({
+        onProjectMindChanged: (event) => broadcastSharedMindUpdate(event),
+      })
+    : null;
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  // --- Individual Team Accounts & Unified Shared Project Mind API ---
+  app.get('/api/auth/status', (_req, res) => {
+    if (cloudSqlSharedMindService) {
+      res.json(cloudSqlSharedMindService.getAuthConfigurationStatus());
+      return;
+    }
+    res.json(identityService.getAuthConfigurationStatus());
+  });
+
+  app.get('/api/auth/me', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!cloudSqlSharedMindService || !req.firebaseUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const profile = await cloudSqlSharedMindService.getSignedInAccountProfile(req.firebaseUser);
+      res.json(profile);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/logout', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (cloudSqlSharedMindService && req.firebaseUser) {
+        await cloudSqlSharedMindService.revokeUserSessions(req.firebaseUser);
+      }
+      const token = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      if (token) {
+        identityService.revokeSessionByToken(token, 'User signed out.');
+      }
+      res.setHeader('Set-Cookie', formatSessionSetCookieHeader('', { clear: true, secure: req.secure }));
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/team/shared-mind/:projectId', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const projectId = String(req.params.projectId || '').trim();
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId is required.' });
+        return;
+      }
+      if (cloudSqlSharedMindService) {
+        const snapshot = await cloudSqlSharedMindService.getWorkspaceSnapshot(projectId, {
+          firebaseUser: req.firebaseUser ?? null,
+        });
+        res.json(snapshot);
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const snapshot = sharedMindService.getWorkspaceSnapshot(projectId, {
+        sessionToken,
+        memberId: typeof req.query.memberId === 'string' ? req.query.memberId : undefined,
+      });
+      res.json(snapshot);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/entries', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindProposeSchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.proposeOrPublishEntry({
+          ...input,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+            actorType: input.actorType ?? 'human',
+          },
+        });
+        const workspace = await cloudSqlSharedMindService.getWorkspaceSnapshot(input.projectId, {
+          firebaseUser: req.firebaseUser ?? null,
+        });
+        res.status(201).json({ entry: result.entry, event: result.event, deduplicated: result.deduplicated, workspace });
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.proposeOrPublishEntry({
+        ...input,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+          actorType: input.actorType ?? 'human',
+        },
+      });
+      const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
+        sessionToken,
+        memberId: input.actorMemberId ?? null,
+      });
+      res.status(201).json({ entry: result.entry, event: result.event, deduplicated: result.deduplicated, workspace });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/entries/verify', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindVerifySchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.verifyOrRejectEntry({
+          ...input,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+            actorType: 'human',
+          },
+        });
+        const workspace = await cloudSqlSharedMindService.getWorkspaceSnapshot(input.projectId, {
+          firebaseUser: req.firebaseUser ?? null,
+        });
+        res.json({ entry: result.entry, event: result.event, workspace });
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.verifyOrRejectEntry({
+        ...input,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+          actorType: 'human',
+        },
+      });
+      const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
+        sessionToken,
+        memberId: input.actorMemberId ?? null,
+      });
+      res.json({ entry: result.entry, event: result.event, workspace });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/entries/update', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindUpdateSchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.updateEntryWithVersionCheck({
+          ...input,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+            actorType: input.actorType ?? 'human',
+          },
+        });
+        const workspace = await cloudSqlSharedMindService.getWorkspaceSnapshot(input.projectId, {
+          firebaseUser: req.firebaseUser ?? null,
+        });
+        res.json({ ...result, workspace });
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.updateEntryWithVersionCheck({
+        ...input,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+          actorType: input.actorType ?? 'human',
+        },
+      });
+      const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
+        sessionToken,
+        memberId: input.actorMemberId ?? null,
+      });
+      res.json({ ...result, workspace });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/conflicts/resolve', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindResolveConflictSchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.resolveConflict({
+          ...input,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+            actorType: 'human',
+          },
+        });
+        const workspace = await cloudSqlSharedMindService.getWorkspaceSnapshot(input.projectId, {
+          firebaseUser: req.firebaseUser ?? null,
+        });
+        res.json({ ...result, workspace });
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.resolveConflict({
+        ...input,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+          actorType: 'human',
+        },
+      });
+      const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
+        sessionToken,
+        memberId: input.actorMemberId ?? null,
+      });
+      res.json({ ...result, workspace });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/sync/delta', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindSyncDeltaSchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.getSyncDelta({
+          projectId: input.projectId,
+          sinceSeq: input.sinceSeq,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+            clientId: input.clientId ?? null,
+          },
+        });
+        res.json(result);
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.getSyncDelta({
+        projectId: input.projectId,
+        sinceSeq: input.sinceSeq,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+          clientId: input.clientId ?? null,
+        },
+      });
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/sync/reconcile', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindReconcileOfflineSchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.reconcileOfflineQueue({
+          projectId: input.projectId,
+          lastAckedSeq: input.lastAckedSeq,
+          queuedOperations: input.queuedOperations,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+          },
+        });
+        res.json(result);
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.reconcileOfflineQueue({
+        projectId: input.projectId,
+        lastAckedSeq: input.lastAckedSeq,
+        queuedOperations: input.queuedOperations,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+        },
+      });
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/eod-sync', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindEodSyncSchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.runEndOfDaySync({
+          ...input,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+            actorType: 'human',
+          },
+        });
+        const workspace = await cloudSqlSharedMindService.getWorkspaceSnapshot(input.projectId, {
+          firebaseUser: req.firebaseUser ?? null,
+        });
+        res.status(201).json({ checkpoint: result.checkpoint, event: result.event, workspace });
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.runEndOfDaySync({
+        ...input,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+          actorType: 'human',
+        },
+      });
+      const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
+        sessionToken,
+        memberId: input.actorMemberId ?? null,
+      });
+      res.status(201).json({ checkpoint: result.checkpoint, event: result.event, workspace });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/retrieve', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const input = SharedMindRetrieveContextSchema.parse(req.body);
+      if (cloudSqlSharedMindService) {
+        const result = await cloudSqlSharedMindService.retrieveRelevantContextForAgent({
+          ...input,
+          actor: {
+            firebaseUser: req.firebaseUser ?? null,
+          },
+        });
+        res.json(result);
+        return;
+      }
+      const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+      const result = sharedMindService.retrieveRelevantContextForAgent({
+        ...input,
+        actor: {
+          sessionToken,
+          memberId: input.actorMemberId ?? null,
+        },
+      });
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/team/shared-mind/memberships/:projectId', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!cloudSqlSharedMindService) {
+        res.json([]);
+        return;
+      }
+      const projectId = String(req.params.projectId || '').trim();
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId is required.' });
+        return;
+      }
+      const memberships = await cloudSqlSharedMindService.listProjectMemberships(projectId);
+      res.json(memberships);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.patch('/api/team/shared-mind/memberships', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!cloudSqlSharedMindService || !req.firebaseUser) {
+        res.status(400).json({ error: 'Membership management requires authenticated cloud workspace.' });
+        return;
+      }
+      const body = req.body as { projectId?: string; targetAccountId?: string; role?: 'owner' | 'lead' | 'developer' | 'reviewer'; revoke?: boolean };
+      if (!body.projectId || !body.targetAccountId) {
+        res.status(400).json({ error: 'projectId and targetAccountId are required.' });
+        return;
+      }
+      const result = await cloudSqlSharedMindService.updateOrRevokeMembership({
+        projectId: String(body.projectId).trim(),
+        targetAccountId: String(body.targetAccountId).trim(),
+        role: body.role,
+        revoke: Boolean(body.revoke),
+        actor: { firebaseUser: req.firebaseUser, actorType: 'human' },
+      });
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/team/shared-mind/private-agent/:projectId', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!cloudSqlSharedMindService || !req.firebaseUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const projectId = String(req.params.projectId || '').trim();
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId is required.' });
+        return;
+      }
+      const result = await cloudSqlSharedMindService.getPersonalAgentPrivateContext(projectId, req.firebaseUser);
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/shared-mind/private-agent/:projectId', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!cloudSqlSharedMindService || !req.firebaseUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const projectId = String(req.params.projectId || '').trim();
+      const body = req.body as { prompt?: string; response?: string };
+      if (!projectId || !body.prompt?.trim()) {
+        res.status(400).json({ error: 'projectId and prompt are required.' });
+        return;
+      }
+      const result = await cloudSqlSharedMindService.appendPersonalAgentPrivateTurn({
+        projectId,
+        firebaseUser: req.firebaseUser,
+        prompt: body.prompt.trim(),
+        response: (body.response ?? '').trim(),
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
   });
 
   app.get('/api/download-windows-package', sendWindowsZip);
@@ -188,12 +674,15 @@ async function startServer() {
 
   // --- Multi-Agent Team Collaboration Hub API ---
   app.get('/api/team/stream', (req, res) => {
+    const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim()
+      ? req.query.projectId.trim()
+      : null;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
-    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
-    sseClients.add(res);
+    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, projectId })}\n\n`);
+    sseClients.set(res, { projectId });
     req.on('close', () => {
       sseClients.delete(res);
     });
@@ -1002,7 +1491,7 @@ async function startServer() {
   });
 
   const shutdown = () => {
-    for (const client of sseClients) {
+    for (const client of sseClients.keys()) {
       try {
         client.end();
       } catch {

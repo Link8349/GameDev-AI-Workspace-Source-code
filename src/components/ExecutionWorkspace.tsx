@@ -52,14 +52,18 @@ import type {
   SwitchTaskProviderInput,
   SwitchTaskProviderResult,
   TeamWorkspaceSnapshot,
+  UnityApprovalRequestRecord,
   UnityBuildInput,
   UnityCreateProjectInput,
+  UnityDecideApprovalInput,
   UnityInstallEditorInput,
   UnityInstallPipelineInput,
   UnityInvokePipelineInput,
   UnityJobRecord,
   UnityOpenProjectInput,
   UnityRecompileInput,
+  UnityRequestApprovalInput,
+  UnityRevokeApprovalInput,
   UnityTestRunInput,
   UnityWorkspaceSnapshot,
 } from '../../shared/types';
@@ -99,13 +103,16 @@ interface ExecutionWorkspaceProps {
   onReplayTask: (input: ReplayExecutionTaskInput) => Promise<ExecutionReplayResult>;
   onCancelTask: (input: CancelExecutionTaskInput) => Promise<ExecutionTaskDetail>;
   onRefreshUnity?: () => Promise<void>;
+  onRequestUnityApproval?: (input: UnityRequestApprovalInput) => Promise<UnityApprovalRequestRecord>;
+  onDecideUnityApproval?: (input: UnityDecideApprovalInput) => Promise<UnityApprovalRequestRecord>;
+  onRevokeUnityApproval?: (input: UnityRevokeApprovalInput) => Promise<{ revoked: boolean }>;
   onOpenUnityProject?: (input: UnityOpenProjectInput) => Promise<UnityJobRecord>;
   onCreateLocalUnityProject?: (input: UnityCreateProjectInput) => Promise<UnityJobRecord>;
   onInstallUnityEditor?: (input: UnityInstallEditorInput) => Promise<UnityJobRecord>;
   onRunUnityBuild?: (input: UnityBuildInput) => Promise<UnityJobRecord>;
   onRunUnityTests?: (input: UnityTestRunInput) => Promise<UnityJobRecord>;
   onRecompileUnityScripts?: (input: UnityRecompileInput) => Promise<UnityJobRecord>;
-  onCancelUnityJob?: (jobId: string) => Promise<void>;
+  onCancelUnityJob?: (projectId: string, jobId: string) => Promise<void>;
   onInstallUnityPipeline?: (input: UnityInstallPipelineInput) => Promise<UnityJobRecord>;
   onInvokeUnityPipeline?: (input: UnityInvokePipelineInput) => Promise<UnityJobRecord>;
   onOpenFile: (relativePath: string) => void;
@@ -217,6 +224,9 @@ export function ExecutionWorkspace({
   onReplayTask,
   onCancelTask,
   onRefreshUnity,
+  onRequestUnityApproval,
+  onDecideUnityApproval,
+  onRevokeUnityApproval,
   onOpenUnityProject,
   onCreateLocalUnityProject,
   onInstallUnityEditor,
@@ -2062,8 +2072,22 @@ export function ExecutionWorkspace({
             unityWorkspace={unityWorkspace}
             loading={unityLoading}
             actorName={activeMember?.displayName ?? 'Local Developer'}
+            actorMemberId={activeMember?.id ?? activeMemberId ?? null}
+            actorRole={activeMember?.role ?? null}
             onRefresh={async () => {
               if (onRefreshUnity) await onRefreshUnity();
+            }}
+            onRequestApproval={async (input) => {
+              if (!onRequestUnityApproval) throw new Error('Unity approval handler not wired.');
+              return onRequestUnityApproval(input);
+            }}
+            onDecideApproval={async (input) => {
+              if (!onDecideUnityApproval) throw new Error('Unity approval decision handler not wired.');
+              return onDecideUnityApproval(input);
+            }}
+            onRevokeApproval={async (input) => {
+              if (!onRevokeUnityApproval) return { revoked: false };
+              return onRevokeUnityApproval(input);
             }}
             onOpenProject={async (input) => {
               if (!onOpenUnityProject) throw new Error('Unity CLI handler not wired.');
@@ -2089,8 +2113,8 @@ export function ExecutionWorkspace({
               if (!onRecompileUnityScripts) throw new Error('Unity CLI handler not wired.');
               return onRecompileUnityScripts(input);
             }}
-            onCancelJob={async (jobId) => {
-              if (onCancelUnityJob) await onCancelUnityJob(jobId);
+            onCancelJob={async (projectId, jobId) => {
+              if (onCancelUnityJob) await onCancelUnityJob(projectId, jobId);
             }}
             onInstallPipeline={async (input) => {
               if (!onInstallUnityPipeline) throw new Error('Unity CLI handler not wired.');

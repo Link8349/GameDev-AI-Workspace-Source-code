@@ -389,10 +389,11 @@ test('Phase 2 Test D: full 001–012 chain and incremental upgrades (001–003 -
       const applied = conn
         .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
         .all() as Array<{ version: string }>;
-      assert.equal(applied.length, 12);
+      assert.equal(applied.length, 13);
       assert.equal(applied[0].version, '001_initial_schema.sql');
       assert.equal(applied[3].version, '004_execution_hardening.sql');
       assert.equal(applied[11].version, '012_snapshots_project_created_index.sql');
+      assert.equal(applied[12].version, '013_trusted_identity_and_shared_project_mind.sql');
 
       assert.equal(dbStage3.getProject('proj_compat_1')?.name, 'CompatStudio');
       assert.equal(dbStage3.listConversations('proj_compat_1').length, 1);

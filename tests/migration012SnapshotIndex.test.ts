@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WorkspaceDatabase } from '../backend/database/sqliteDatabase';
+import { SQLITE_MIGRATION_COUNT } from '../shared/migrationRegistry';
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'backend', 'database', 'migrations');
 
@@ -40,11 +41,11 @@ test('Phase 3 Migration 012: adds ONLY C1 index with exact columns/order and lea
   try {
     const raw = db.getConnection();
 
-    // Verify Migration 012 is registered alongside 001–011 (12 total)
+    // Verify Migration 012 is registered alongside all shipped migrations (001–013)
     const migrations = raw
       .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
       .all() as Array<{ version: string }>;
-    assert.equal(migrations.length, 12);
+    assert.ok(migrations.length >= 12);
     assert.equal(migrations[11].version, '012_snapshots_project_created_index.sql');
 
     // Verify C1 index exists with exact columns and sort directions (project_id ASC, created_at DESC)
@@ -64,7 +65,7 @@ test('Phase 3 Migration 012: adds ONLY C1 index with exact columns/order and lea
         name: string;
       }>
     ).map((r) => r.name);
-    assert.equal(allIdxNames.length, 57); // 56 pre-existing + 1 (C1)
+    assert.equal(allIdxNames.length, 65); // 56 pre-existing + 1 (012 C1) + 8 (013 trusted identity & shared mind)
     assert.ok(allIdxNames.includes('idx_snapshots_project_created'));
     assert.ok(allIdxNames.includes('idx_snapshots_task')); // Existing index preserved
     assert.ok(!allIdxNames.includes('idx_snapshots_task_created'));
@@ -185,7 +186,7 @@ test('Phase 3 Migration 012: upgrades 001–011 DB cleanly without data loss and
 
     const raw = upgraded.getConnection();
     const mCount = (raw.prepare('SELECT COUNT(*) as c FROM schema_migrations').get() as { c: number }).c;
-    assert.equal(mCount, 12);
+    assert.equal(mCount, SQLITE_MIGRATION_COUNT);
     assert.equal((raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check, 'ok');
     assert.equal(raw.prepare('PRAGMA foreign_key_check').all().length, 0);
   } finally {
@@ -198,7 +199,7 @@ test('Phase 3 Migration 012: upgrades 001–011 DB cleanly without data loss and
     assert.equal(reopened.listFileSnapshots('proj_up').length, 1);
     assert.equal(
       (reopened.getConnection().prepare('SELECT COUNT(*) as c FROM schema_migrations').get() as { c: number }).c,
-      12,
+      SQLITE_MIGRATION_COUNT,
     );
   } finally {
     reopened.close({ checkpointMode: 'NONE' });

@@ -1,0 +1,994 @@
+# QPO — Phase 4.2: Unity CLI Security Remediation & Approval Boundary Hardening
+
+## Authorization
+
+I explicitly authorize implementation of the security and consistency fixes identified in the Phase 4.1 read-only audit.
+
+This is a security remediation phase.
+
+The highest priority is restoring the integrity of the Deterministic Framework and ensuring that no Unity operation can be executed by submitting forged approval data from the renderer.
+
+The application must fail closed whenever authorization, ownership, project identity, command validity, or Pipeline network security cannot be established.
+
+Do not add new Unity features or expand unrelated application functionality during this phase.
+
+---
+
+# PART 1 — Repository and Baseline Verification
+
+Expected Phase 4 branch:
+
+`qa/unity-cli-beginner-help`
+
+Expected HEAD:
+
+`db29d8443f0176ec3457cc3039ab1c3fcd5c4d8a`
+
+Expected base:
+
+`7d05a26f48f9ebb8309566965a7ac20dd1198bd1`
+
+Expected bundle:
+
+`qa-unity-cli-beginner-help.bundle`
+
+Expected bundle SHA-256:
+
+`40480957fe54c549f535f67e6bfeb1cefaf7b8165236980c7c6cf3d7d4a6411e`
+
+The Phase 4.1 audit environment did not contain `.git`.
+
+Therefore:
+
+1. Verify the actual Git repository or verified Phase 4 bundle before modifying anything.
+2. If `.git` is missing, verify and import the complete Phase 4 bundle.
+3. Never reconstruct commits or guess missing source history.
+4. Verify the final Phase 4 checkpoint against the expected commit.
+5. Investigate the `bun.lock` mismatch found in Phase 4.1 (196/197 files matched).
+6. Determine whether the lockfile difference is intentional. Do not overwrite or regenerate it automatically.
+7. Confirm `.data/`, SQLite databases, and user projects remain untouched.
+
+Create a new isolated branch:
+
+`qa/unity-cli-security-hardening`
+
+Base it on the verified Phase 4 commit.
+
+Do not modify:
+- `main`
+- `qa/fix-qa-001-014`
+- `qa/windows11-gemini-cli-phase1`
+- `qa/unity-cli-beginner-help`
+
+Create:
+
+`QPO_PRE_UNITY_CLI_SECURITY_HARDENING`
+
+before implementation.
+
+---
+
+# PART 2 — CRITICAL: Remove Renderer-Controlled Approval Authorization
+
+This is the highest-priority requirement.
+
+## Confirmed Vulnerability
+
+The following renderer-supplied values are currently accepted by Unity execution IPC handlers:
+
+- `approvalGranted: true`
+- `approvedBy: "operator"`
+- `explicitCodeExecutionApproved: true`
+
+The main process trusts these values without validating a persisted authoritative approval record.
+
+This creates a critical authorization bypass.
+
+## Required Remediation
+
+Inspect the existing approval architecture first.
+
+Integrate Unity operations with the existing:
+- PermissionManager.
+- DeterministicExecutionController.
+- ApprovalBatch.
+- Persisted approval database records.
+- Team RBAC.
+- Project fingerprints and task contracts.
+
+Do not invent a separate parallel approval system.
+
+### 2.1 Eliminate Renderer-Supplied Approval Authority
+
+Remove the ability of renderer IPC payloads to establish approval by submitting booleans or arbitrary approver names.
+
+The renderer must never be treated as the authority for:
+- Whether an operation was approved.
+- Who approved it.
+- Whether code execution was explicitly approved.
+- Whether a user has sufficient permissions.
+
+Derive approval identity and authority from the existing trusted application and team authorization model.
+
+### 2.2 Persisted Approval Verification in Main Process
+
+Before executing any consequential Unity operation, the main process must validate an actual persisted approval record.
+
+The approval must be bound to the exact operation, including:
+
+- Operation type.
+- Project ID.
+- Canonical project root.
+- Project state fingerprint.
+- Executable identity.
+- Exact command.
+- Exact argument array.
+- Pipeline command and parameters, where applicable.
+- Requested permission category.
+- Authenticated requester.
+- Authorized approver.
+- Approver's current RBAC role.
+- Plan hash.
+- Expiration time.
+- Unique one-time authorization identifier.
+
+Revalidate project state immediately before execution.
+
+Any change to the project, command arguments, target path, Editor identity, or approved operation must invalidate the previous approval and require a new review.
+
+### 2.3 One-Time Authorization
+
+Approved operations must be:
+- Time limited.
+- Single use.
+- Bound to the exact operation.
+- Invalidated on project switch.
+- Invalidated on approval revocation.
+- Protected against replay and duplicate execution.
+
+Consume authorization atomically before execution.
+
+Never accept an approval record merely because the renderer says it exists.
+
+### 2.4 Team RBAC
+
+Enforce the existing authoritative roles in the main/backend authorization layer.
+
+In particular:
+- Reviewer must remain read-only.
+- Agents cannot approve their own operations.
+- Requesters cannot impersonate approvers.
+- External agents cannot self-approve.
+- Only a role authorized by the actual RBAC configuration can approve the requested operation.
+
+Do not trust `approvedBy` strings or renderer-provided role labels.
+
+If the authenticated identity or permission state cannot be verified, reject execution.
+
+### 2.5 Operation Classification
+
+Classify Unity operations explicitly.
+
+Read-only diagnostics may use read-only authorization.
+
+The following must require a persisted and verified approval:
+
+- Opening projects and launching Editors.
+- Creating projects.
+- Installing Editors.
+- Installing Editor modules.
+- Installing Unity Pipeline.
+- Running builds.
+- Running tests.
+- Recompiling scripts.
+- Invoking mutating Pipeline commands.
+- Running arbitrary Editor commands.
+- Operations that can execute project code.
+
+Do not allow Flexible Mode to bypass the required approval gate.
+
+Autonomy = Approval must remain enforced in every execution mode.
+
+---
+
+# PART 3 — CRITICAL: Protect Every Unity Code-Execution Path
+
+## Confirmed Vulnerability
+
+`unity command script eval` can be reached through multiple execution paths, including renderer IPC, the Unity environment service, Gemini CLI shell access, and generic command execution.
+
+A UI-only block is insufficient.
+
+## Important Unity Security Limitation
+
+Unity's official documentation states that `eval` cannot be globally disabled in the Unity Pipeline command system.
+
+Hiding `eval` from an MCP tool list is not a security boundary when the connected Agent can still invoke shell commands.
+
+Additionally, an Agent that can write C# files into an open Unity project can trigger Editor code execution through compilation and domain reload.
+
+Do not claim that blocking one command makes an unrestricted Agent safe.
+
+## 3.1 Unity Pipeline Script Execution
+
+By default, block arbitrary `unity command script eval` through all application-managed Agent and Unity execution paths.
+
+The restriction must be enforced in the main/backend authorization layer, not just:
+- UI menus.
+- Proposal presets.
+- Renderer validations.
+- Documentation.
+- Agent prompts.
+
+A renderer must not be able to override this restriction by sending `explicitCodeExecutionApproved: true`.
+
+If a future explicit code-execution capability is introduced, it must require a separate, trusted, persisted, narrowly scoped authorization policy. Do not introduce that capability in this phase.
+
+## 3.2 Audit All Execution Surfaces
+
+Inspect:
+
+- Unity CLI adapter.
+- Unity command registry.
+- Unity environment service.
+- Unity build/test service.
+- All `unity:*` IPC channels.
+- Gemini Agent.
+- Gemini CLI Shell tools.
+- MCP servers.
+- Agent Skills.
+- Generic Execution.
+- `shell_command`.
+- `command_test`.
+- Orca execution.
+- Project file mutation paths.
+
+No application-managed pathway may silently bypass the Unity security policy.
+
+## 3.3 Gemini CLI Shell Restrictions
+
+Inspect the exact installed/target Gemini CLI version and its actual supported policy mechanisms.
+
+Evaluate:
+- `tools.core` allowlisting.
+- Policy Engine deny/ask rules.
+- Per-process or per-session settings.
+- Noninteractive/headless behavior.
+- External MCP server permissions.
+- Agent Skill loading.
+
+Do not rely only on prompt instructions or Gemini model behavior.
+
+Do not modify the user's global `~/.gemini/settings.json` or global policies without explicit authorization.
+
+Prefer an application-managed, isolated configuration for Workspace-managed Gemini sessions if the installed CLI supports it reliably.
+
+Preserve required read-only tools and the existing file approval workflow.
+
+If safe Shell restriction cannot be established for an application-managed Unity/Pipeline session, disable that session's Pipeline-connected Agent capability rather than claiming it is protected.
+
+Do not break unrelated Gemini CLI conversations or normal Agent functionality.
+
+## 3.4 Generic Execution: `command_test`
+
+The audit identified a possible path through:
+
+`backend/execution/executionController.ts`
+
+Validation criteria of kind `command_test` must not be treated as harmless merely because they run during verification.
+
+Implement:
+- Exact command and argument validation.
+- Executable allowlisting.
+- Project-root enforcement.
+- Sensitive-operation classification.
+- Persisted approval requirements for consequential external commands.
+- Proper timeout and cancellation.
+- Complete audit logging.
+- No automatic unvalidated command execution in Flexible Mode.
+
+The Deterministic Framework must apply to validation commands as well as action commands.
+
+A verification step must not become an alternative arbitrary execution channel.
+
+Do not remove legitimate safe test workflows.
+
+## 3.5 Orca Boundary
+
+Orca may run external terminals and shell commands outside the Workspace-controlled Unity adapter.
+
+Do not claim the application can intercept every command executed by an external desktop process.
+
+Requirements:
+
+- Keep external Orca trust status fail-closed.
+- Do not automatically expose Unity Pipeline endpoints to Orca.
+- Do not automatically install Unity Agent Skills for Orca.
+- Do not treat external approval prompts as authoritative Workspace approvals.
+- Consequential Unity execution through Orca must remain unavailable unless an independently verified enforcement mechanism exists.
+
+Preserve existing Orca integration functionality outside this restricted Unity boundary.
+
+## 3.6 C# File Writes
+
+An approved C# change may cause Unity Editor code execution after compilation or domain reload.
+
+Treat changes to Editor scripts and other executable project code as consequential operations.
+
+Preserve:
+- Exact diff review.
+- User approval.
+- Pre-change snapshot.
+- Verification.
+- Replay/audit history.
+
+Where the Editor may immediately execute newly written code, disclose that consequence before approval.
+
+Do not claim that a file snapshot alone can reverse arbitrary external side effects caused by executing C#.
+
+---
+
+# PART 4 — High Priority: Unity Pipeline Network Hardening
+
+## 4.1 Minimum Safe Package Version
+
+Unity documentation states:
+
+- Pipeline package 0.8.0 and later binds to localhost.
+- Earlier versions listen on every network interface, although authentication tokens are still required.
+
+Enforce semantic version comparison.
+
+Rules:
+
+- Pipeline versions below 0.8.0 must be rejected for Workspace-managed Pipeline connections.
+- Unknown or malformed versions must fail closed.
+- Do not infer safety from a package being installed.
+- Revalidate when the project package changes.
+
+Provide a clear explanation and upgrade guidance.
+
+## 4.2 Honest Localhost Verification
+
+Fix the current `localhostOnlyVerified` behavior.
+
+It must never be true when:
+- No Editor instances exist.
+- No endpoint is available.
+- Security status is unverified.
+- The address is missing.
+- The endpoint cannot be validated.
+- The listener cannot be independently checked.
+
+Do not treat:
+
+`runningInstances.every(...)`
+
+as proof of security when the array is empty.
+
+Verify the actual endpoint and, where supported, the operating-system listener address and owning process.
+
+An endpoint string reported by Unity CLI JSON is not sufficient proof by itself.
+
+Require:
+- Exact loopback address.
+- Valid port.
+- Expected Unity Editor process ownership.
+- Correct project association.
+- Package version >= 0.8.0.
+
+Reject:
+- `0.0.0.0`
+- `::`
+- Public IP addresses.
+- LAN addresses.
+- Arbitrary hostnames.
+- Unexpected IPv4/IPv6 endpoints.
+
+If independent verification is not available, return:
+
+`UNVERIFIED`
+
+and disable Pipeline command execution.
+
+## 4.3 Network Override Argument Validation
+
+Fix both forms:
+
+- `--bind=VALUE`
+- `--bind VALUE`
+
+Apply the same protection to:
+- `--host`
+- `--endpoint`
+- `--url`
+
+Inspect short aliases and all equivalent options discovered in the installed command's help output.
+
+Use structured argument parsing, not an incomplete regex that checks only one-token assignments.
+
+Reject all non-localhost endpoint overrides.
+
+## 4.4 Recompile Scripts Bypass
+
+`recompileScripts` must not bypass Pipeline, Editor, project identity, and approval policies.
+
+Route it through the same authoritative operation policy.
+
+If Pipeline is not installed or secure, use only a separately verified and appropriately approved local alternative.
+
+Do not invoke unrestricted Editor commands as a fallback.
+
+---
+
+# PART 5 — High Priority: Safe Pipeline Installation
+
+## 5.1 Authentication Preflight
+
+Unity documentation requires:
+
+`unity auth login`
+
+before installing Unity Pipeline.
+
+Before installation:
+
+- Inspect authentication status.
+- Determine whether the CLI is signed in.
+- Display a clear prerequisite message when authentication is missing.
+- Do not automatically open a login flow.
+- Never request passwords or tokens through Gemini chat.
+- Never expose license credentials.
+
+## 5.2 Version-Specific Agent Skill Side Effects
+
+IMPORTANT: Unity CLI behavior changed.
+
+Unity CLI 1.4.0 (December 17, 2026) installs the `unity-pipeline` Agent Skill inside the Unity project’s Agent-specific directory rather than the previous home-level location.
+
+Older CLI versions may behave differently.
+
+Therefore:
+
+1. Detect the exact installed Unity CLI version.
+2. Inspect `unity pipeline install --help`.
+3. Inspect the official release notes for that version.
+4. Determine the exact project and user-level paths affected.
+5. Display all side effects before approval.
+6. Require separate explicit consent for Agent Skill installation and package installation.
+7. Preserve existing user-authored skill files.
+8. Never silently modify global Gemini, Orca, or other Agent settings.
+
+If the installed CLI cannot safely avoid or control an unapproved external side effect, do not execute installation.
+
+Do not assume the previous global-skill behavior applies to every version.
+
+## 5.3 Snapshot and Task Lifecycle
+
+Before changing project dependencies:
+
+- Record a valid task.
+- Capture the pre-change snapshot.
+- Record the exact package changes.
+- Record any project-level Agent Skill changes.
+- Execute only after valid approval.
+- Mark the task completed on success.
+- Mark it failed on failure.
+- Correctly handle cancellation.
+- Clean up abandoned task state.
+
+Never leave a successful installation recorded as `in_progress`.
+
+No actual Pipeline package installation is authorized during this remediation's automated tests.
+
+---
+
+# PART 6 — High Priority: Safe Local Unity Project Creation
+
+## Confirmed Problem
+
+`unity projects create` can add Pipeline and other default scaffolding.
+
+The existing `--no-cloud` behavior alone does not ensure a minimal project.
+
+## Required Fix
+
+Inspect:
+
+`unity projects create --help`
+
+for the exact installed CLI version.
+
+Support explicit creation profiles:
+
+### A. Minimal Local Project
+
+Where supported:
+- Local only.
+- `--no-cloud`.
+- `--bare`.
+
+Explain that `--bare` also omits other default scaffolding.
+
+### B. Unity-Prepared Local Project
+
+- Local only.
+- `--no-cloud`.
+- Display the actual default packages and project settings that will be added.
+- Explicitly disclose Pipeline and other dependencies.
+- Require explicit user choice before creation.
+
+### Cloud
+
+Cloud creation and project linking must remain unavailable unless the user separately enables and approves them.
+
+Never silently create a Unity Cloud project.
+
+Never silently add Pipeline to an existing project.
+
+## Target Path Security
+
+Fix `unity:create-project` arbitrary `targetPath`.
+
+Require:
+- Validated canonical path.
+- User-selected destination or explicitly approved project root.
+- Reparse point/symlink handling.
+- System and application directory rejection.
+- Safe handling of existing non-empty directories.
+- Confirmation before replacing or overwriting anything.
+
+Do not rely on `path.resolve()` alone.
+
+---
+
+# PART 7 — IPC Sender and Job Ownership Hardening
+
+All 13 Unity IPC channels must use a consistent trusted-sender policy.
+
+Verify:
+- The event originated from the expected BrowserWindow.
+- The sender is the main frame.
+- The sender URL matches an explicitly permitted application origin.
+- Unexpected frames and unauthorized senders are rejected.
+
+Support legitimate packaged and development origins without allowing arbitrary remote frames.
+
+## Job Ownership
+
+Fix:
+
+`unity:cancel-job`
+
+Cancellation must verify:
+- Job ID.
+- Owning project ID.
+- Owning project root.
+- Job ownership and current state.
+
+A job in another project must not be cancellable through a forged ID.
+
+## Target Path and Project Identity
+
+Revalidate project ownership and canonical path before every Unity execution.
+
+Do not trust renderer-provided paths merely because they passed Zod validation.
+
+---
+
+# PART 8 — CLI Compatibility and Environment Discovery
+
+## 8.1 Subcommand-Level Help
+
+The current implementation relies mainly on top-level:
+
+`unity --help`
+
+This is insufficient.
+
+Probe actual subcommand help where necessary:
+
+- `unity projects create --help`
+- `unity pipeline install --help`
+- `unity build --help`
+- `unity test --help`
+- `unity command --help`
+- `unity recompile --help`
+- `unity editors --help`
+- Other commands actually used by the adapter.
+
+Capability flags must be enforced before execution.
+
+Never execute a command simply because its command group name appeared in top-level help.
+
+Do not invent command names, subcommands, or flags.
+
+Cache discovery by exact CLI executable and version, and invalidate after CLI upgrades.
+
+## 8.2 Environment Variable Compatibility
+
+The code currently reads:
+
+`UNITY_CLI_PATH`
+
+but Help documents:
+
+`GAMEDEV_UNITY_CLI_BIN`
+
+Fix the inconsistency.
+
+Recommended approach:
+- Support `GAMEDEV_UNITY_CLI_BIN` as the preferred Workspace-specific override.
+- Preserve `UNITY_CLI_PATH` as a backward-compatible fallback.
+- Then resolve PATH and officially supported installation paths.
+- Document the exact precedence.
+
+Add tests for both variables.
+
+## 8.3 Installed Editor and Command Accuracy
+
+Verify all actual commands against current Unity CLI documentation and subcommand help.
+
+Do not assume deprecated list subcommands remain supported.
+
+Correct the installed Editor discovery implementation if necessary.
+
+## 8.4 Platform Module Map
+
+Fix the Linux target-to-module casing mismatch:
+
+`standaloneLinux64`
+
+Ensure lookup normalization and mapping keys agree.
+
+Add Windows and Linux platform-specific regression tests.
+
+---
+
+# PART 9 — Fix Reporting and Data Consistency Issues
+
+## 9.1 Pipeline Installation Task
+
+Fix orphaned `in_progress` tasks.
+
+All installation exit paths must persist an accurate terminal state:
+- completed
+- failed
+- cancelled
+
+Preserve recovery semantics and audit history.
+
+## 9.2 Secret Redaction
+
+Expand redaction tests for:
+- Unity access tokens.
+- Pipeline tokens.
+- Bearer credentials.
+- License serials.
+- Authentication errors.
+- Environment dumps.
+- Stack traces.
+- JSON and structured CLI output.
+
+Never return raw secrets to renderer state or UI logs.
+
+Do not read token contents for diagnostic display.
+
+## 9.3 IPC Schema Accuracy
+
+Reconcile all 13 channels and 11 Unity Zod schemas in:
+
+- `shared/ipcSchemas.ts`
+- `shared/types.ts`
+- `electron/main/ipcHandlers.ts`
+- `electron/preload/index.ts`
+- `src/services/browserPreviewAdapter.ts`
+
+The report must include the actual final changed-file list.
+
+Do not omit modified files from implementation reports.
+
+---
+
+# PART 10 — Correct Beginner Help and Documentation
+
+Update:
+
+- `src/components/HelpDocumentationWorkspace.tsx`
+- `docs/USER_GUIDE.md`
+
+Correct all inaccurate information identified in Phase 4.1.
+
+At minimum:
+
+1. Correct environment variable names and precedence.
+2. Correct every Unity CLI command spelling and flag.
+3. Correct all actual UI button labels.
+4. Document only the five Unity Agent proposal presets that truly exist, unless implementation changes them.
+5. Remove the unsupported claim that Reviewer RBAC currently exists until it is genuinely implemented and tested.
+6. Explain Pipeline 0.8.0 minimum localhost-only behavior.
+7. Explain the version-specific Agent Skill installation location.
+8. Explain authentication prerequisites for Pipeline installation.
+9. Explain `--no-cloud` versus `--bare`.
+10. Explain the limitations of blocking `eval`.
+11. Explain the privileged nature of Editor-connected Agents.
+12. Explain any security modes that remain unavailable or unverified.
+
+Use the installed CLI's actual command output and current official Unity documentation.
+
+Do not describe planned security protections as already active.
+
+Add documentation accuracy tests for these cases.
+
+---
+
+# PART 11 — Checkpoints and Implementation Waves
+
+Create a checkpoint for each independently verified wave.
+
+### Wave 1 — Approval and Authorization Boundary
+
+- Remove renderer-controlled approval authority.
+- Implement main-process persisted approval validation.
+- Enforce RBAC.
+- Verify IPC sender.
+- Bind approval to exact command and project state.
+- Protect one-time execution.
+
+Checkpoint:
+
+`QPO_POST_PHASE_4_2_WAVE_1_APPROVAL_SECURITY`
+
+### Wave 2 — Code Execution and Generic Execution Security
+
+- Protect Unity eval paths.
+- Gemini Shell restrictions.
+- MCP and Skill access review.
+- `command_test` validation.
+- Flexible Mode approval bypass prevention.
+- Orca fail-closed boundary.
+- C# project mutation disclosure.
+
+Checkpoint:
+
+`QPO_POST_PHASE_4_2_WAVE_2_EXECUTION_SECURITY`
+
+### Wave 3 — Pipeline and Project Safety
+
+- Minimum Pipeline version enforcement.
+- Actual localhost verification.
+- Network override argument validation.
+- Pipeline installation side effects.
+- Authentication preflight.
+- Local project `--no-cloud` / `--bare` behavior.
+- Safe target path validation.
+- Recompile security gates.
+
+Checkpoint:
+
+`QPO_POST_PHASE_4_2_WAVE_3_PIPELINE_SECURITY`
+
+### Wave 4 — IPC, Compatibility, Recovery and Documentation
+
+- Sender verification across 13 channels.
+- Job ownership checks.
+- Per-subcommand capability discovery.
+- Environment variable correction.
+- Linux module map correction.
+- Task lifecycle fix.
+- Secret redaction.
+- Help and User Guide corrections.
+
+Checkpoint:
+
+`QPO_POST_PHASE_4_2_WAVE_4_COMPATIBILITY_DOCS`
+
+### Wave 5 — Full Security Regression
+
+Re-run all existing Unity, Gemini, QA and packaging tests.
+
+Checkpoint:
+
+`QPO_POST_PHASE_4_2_SECURITY_FINAL_VERIFIED`
+
+Every checkpoint must contain:
+- Source archive.
+- SHA-256 manifest.
+- Exact source commit.
+- File inventory.
+- Restore verification.
+
+Do not overwrite earlier checkpoints.
+
+If a critical security fix cannot be implemented without a broader architectural change, stop and provide a safe alternative instead of weakening security.
+
+---
+
+# PART 12 — Required Security Regression Tests
+
+Add explicit attack-simulation tests.
+
+## Approval Spoofing
+
+Verify that execution is rejected when:
+- Renderer sends `approvalGranted: true`.
+- Renderer invents `approvedBy: operator`.
+- Renderer sends `explicitCodeExecutionApproved: true`.
+- Approval record is missing.
+- Approval belongs to another project.
+- Approval belongs to another command or argument list.
+- Project fingerprint changes after approval.
+- Approval has expired.
+- Approval has already been consumed.
+- Approver is a Reviewer.
+- Requester attempts self-approval.
+- Approval is revoked after proposal creation.
+
+## IPC Forgery
+
+Reject:
+- Unexpected webContents.
+- Unauthorized frames.
+- Subframes.
+- Remote origins.
+- Invalid project IDs.
+- Cross-project job cancellation.
+- Invalid or system-level target paths.
+
+## Unity Pipeline
+
+Test:
+- Version 0.7.x rejected.
+- Version 0.8.0 accepted only after endpoint verification.
+- Unknown versions rejected.
+- No running instances => localhostOnlyVerified false.
+- Unverified instances => false.
+- 0.0.0.0 rejected.
+- `--bind=0.0.0.0` rejected.
+- `--bind 0.0.0.0` rejected.
+- Equivalent host/url/endpoint overrides rejected.
+- Wrong process owner rejected.
+
+## Installation and Project Creation
+
+Test:
+- Unauthenticated Pipeline installation blocked with instructions.
+- Skill side effects displayed before approval.
+- User-global configuration never silently modified.
+- Version-specific skill paths handled correctly.
+- `--bare` behavior is accurately reported.
+- Cloud creation blocked without separate authorization.
+- Project creation cannot overwrite protected directories.
+
+## Generic Execution
+
+Test:
+- `command_test` cannot execute arbitrary binaries without authorization.
+- Flexible Mode cannot bypass the required human approval.
+- Unity eval denied across all Workspace-managed execution interfaces.
+- MCP hiding alone is never reported as sufficient protection.
+- Orca remains unverified for unsupported Unity execution.
+
+## Documentation
+
+Test every corrected command, environment variable, permission statement, and Unity security disclosure against the implemented code.
+
+---
+
+# PART 13 — Preserve Existing Architecture
+
+Do not change:
+
+- Deterministic Framework: Autonomy = Approval, Verification = Required, Replay = Both.
+- Existing team architecture.
+- Shared-project architecture.
+- Personal Agent context.
+- Git integration.
+- Snapshot and rollback systems.
+- Existing database history.
+- Gemini CLI model hotfix from commit 97ef4eb.
+- Existing editor and animation functionality.
+- Existing user projects.
+- Electron security configuration.
+
+Keep existing Unity CLI capabilities available only where their authorization and trust conditions are satisfied.
+
+Do not weaken the application globally merely to make Unity security tests pass.
+
+No new database migrations unless absolutely necessary. If required, use additive backward-compatible migrations with full restoration tests.
+
+Do not modify `.data/` or the user's actual project data.
+
+---
+
+# PART 14 — Final Testing and Delivery
+
+Run:
+
+- Full test suite.
+- TypeScript checks.
+- Renderer production build.
+- Electron main/preload build.
+- Packaging hygiene tests.
+- Unity security tests.
+- Phase 1 Gemini CLI regression tests.
+- QA-001 through QA-014 regression tests.
+- Help documentation accuracy tests.
+
+Use deterministic mock CLI fixtures where real Unity is unavailable.
+
+Do not report a mock test as a real Unity or Windows test.
+
+Prepare a new Windows 11 QA build only if the existing authorized workflow supports it.
+
+Do not install real Unity packages or modify actual Unity projects during automated remediation.
+
+## Git Restrictions
+
+Continue only on:
+
+`qa/unity-cli-security-hardening`
+
+Do not:
+- Push main.
+- Merge into main.
+- Create public releases.
+- Deploy.
+- Publish installers.
+- Implement Auto-Updater.
+
+If GitHub credentials are unavailable, export a verified Git bundle and manifest.
+
+---
+
+# PART 15 — Final Report
+
+Provide:
+
+1. Exact branch and base commit.
+2. Final commit SHA.
+3. Exact modified files.
+4. Original security issue and implemented fix for every finding.
+5. Main-process authorization evidence.
+6. IPC sender validation evidence.
+7. Unity eval and generic execution security results.
+8. Gemini CLI policy and shell-tool configuration behavior.
+9. Orca trust-boundary limitations.
+10. Pipeline network and version checks.
+11. Pipeline installation side-effect handling.
+12. Project creation safety behavior.
+13. CLI discovery and environment variable corrections.
+14. Documentation corrections.
+15. Attack-simulation regression results.
+16. Full test results and build status.
+17. Checkpoint hashes and restore verification.
+18. Remaining Windows 11 tests.
+19. All unresolved risks.
+
+For every finding, assign:
+
+- FIXED AND VERIFIED.
+- FIXED — NEEDS WINDOWS VERIFICATION.
+- PARTIALLY FIXED.
+- NOT FIXED.
+- BLOCKED.
+
+Include actual evidence and relevant file locations.
+
+Never claim security is verified solely because UI controls hide dangerous operations.
+
+---
+
+# FINAL STOP CONDITION
+
+Stop after all authorized security remediation and regression work is complete.
+
+No merge to main.
+No public release.
+No deployment.
+No Auto-Updater implementation.
+No further unrelated feature development.
+
+Wait for my review and separate approval.
+
+**The overriding requirement is that no AI Agent, Renderer, generic Execution path, or external provider can impersonate a human approval or bypass the Workspace's security and recovery boundaries.**

@@ -88,12 +88,26 @@ test('Help Completeness 4: Dedicated Chapter N & docs/USER_GUIDE.md thoroughly d
 
   const requiredPatterns = [
     /--no-cloud/,
+    /--bare/,
     /com\.unity\.pipeline/,
+    /0\.8\.0/,
     /6000\.0|Unity 6\.0/i,
     /127\.0\.0\.1/,
     /unity command script eval/,
+    /permanently disabled/i,
     /Packages\/manifest\.json/,
     /ProjectSettings\/ProjectVersion\.txt/,
+    /GAMEDEV_UNITY_CLI_BIN/,
+    /UNITY_CLI_PATH/,
+    /unity auth login/,
+    /Refresh Unity Diagnostics/,
+    /Run Unity Build/,
+    /Run Edit Mode Tests/,
+    /Install com\.unity\.pipeline/,
+    /RBAC_REVIEWER_READ_ONLY/,
+    /ORCA_UNITY_EXECUTION_FORBIDDEN/,
+    /GAMEDEV_GEMINI_ISOLATED_SETTINGS/,
+    /Assets\/Editor/,
     /Edit Mode/i,
     /Play Mode/i,
     /NUnit/i,
@@ -107,6 +121,20 @@ test('Help Completeness 4: Dedicated Chapter N & docs/USER_GUIDE.md thoroughly d
   for (const pattern of requiredPatterns) {
     assert.match(inAppText, pattern, `In-app Chapter N must document ${pattern}`);
     assert.match(md, pattern, `docs/USER_GUIDE.md must document ${pattern}`);
+  }
+
+  // Ensure outdated Phase 4.0 inaccuracies do NOT reappear
+  const forbiddenOutdatedPatterns = [
+    /Open in Matching Editor/,
+    /Run Approved Build/,
+    /unity project create --path/,
+    /--test-platform editmode/,
+    /unity command list --format json/,
+    /blocked by default/i,
+  ];
+  for (const pattern of forbiddenOutdatedPatterns) {
+    assert.doesNotMatch(inAppText, pattern, `In-app Chapter N must not contain outdated claim ${pattern}`);
+    assert.doesNotMatch(md, pattern, `docs/USER_GUIDE.md must not contain outdated claim ${pattern}`);
   }
 });
 

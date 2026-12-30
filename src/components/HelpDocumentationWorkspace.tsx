@@ -615,7 +615,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     category: 'chapters',
     availability: 'Available with limitations',
     summary:
-      'Complete beginner guide to the official standalone Unity CLI (`unity`), checking installed Unity Editors and project version compatibility, creating local-only projects (`--no-cloud`), running safe collision-checked Builds and Edit/Play Mode NUnit Tests, setting up Optional Unity Pipeline (`com.unity.pipeline`) on Unity 6.0+, and approving Gemini Agent Unity proposals.',
+      'Complete beginner and security guide to the official standalone Unity CLI (`unity`), environment variable precedence (`GAMEDEV_UNITY_CLI_BIN` then `UNITY_CLI_PATH`), local-only project profiles (`--no-cloud --bare` vs `--no-cloud`), collision-checked Builds, Edit/Play Mode NUnit Tests, Optional Unity Pipeline (`com.unity.pipeline >= 0.8.0` with OS localhost verification), main-process RBAC approvals, and the five Gemini Agent Unity proposal presets.',
     body: [
       {
         heading: 'A. What Is Unity CLI? (Unity CLI vs Unity Hub vs Unity Editor)',
@@ -629,107 +629,133 @@ export const GUIDE_SECTIONS: GuideSection[] = [
           'Legacy Unity Hub CLI (`Unity Hub.exe -- --headless`): An older, deprecated interface. GameDev AI Workspace does NOT build new features around the legacy Hub CLI.',
         ],
         warning:
-          'Experimental Status Notice: Unity\'s official standalone `unity` CLI is marked experimental by Unity. GameDev AI Workspace queries `unity --help` dynamically at runtime so it only uses commands actually supported by the CLI version installed on your PC.',
+          'Experimental Status Notice: Unity\'s official standalone `unity` CLI is marked experimental by Unity. GameDev AI Workspace probes `unity --help` and per-subcommand `--help` (cached by exact executable and CLI version) so it only uses commands and flags verified on your installed CLI.',
       },
       {
-        heading: 'B. Before You Start (Installing & Checking Unity CLI on Windows 11)',
+        heading: 'B. Before You Start (Installing & Executable Discovery Precedence)',
         paragraphs: [
-          'GameDev AI Workspace NEVER installs or updates Unity CLI automatically. To use real Unity CLI features on Windows 11 Desktop, install the official Unity CLI (standalone or Hub-managed) and verify it in Windows Terminal or PowerShell:',
+          'GameDev AI Workspace NEVER installs, updates, or authenticates Unity CLI automatically. Executable discovery uses this exact precedence order: (1) `GAMEDEV_UNITY_CLI_BIN` (preferred Workspace-specific override), (2) `UNITY_CLI_PATH` (backward-compatible legacy fallback), (3) system `PATH`, and (4) official standalone / Unity Hub-managed installation folders.',
         ],
         commands: [
           {
             command: 'unity --version',
-            explanation: 'Prints the installed standalone Unity CLI version. If Windows says "not recognized", add Unity CLI to your PATH or set the GAMEDEV_UNITY_CLI_BIN environment variable.',
+            explanation: 'Prints the installed standalone Unity CLI version. If Windows says "not recognized", add Unity CLI to your PATH or set GAMEDEV_UNITY_CLI_BIN (preferred) or UNITY_CLI_PATH.',
           },
           {
             command: 'unity --help',
-            explanation: 'Lists the exact subcommands supported by your installed CLI version. GameDev AI Workspace inspects this automatically during diagnostics.',
+            explanation: 'Lists top-level subcommands. GameDev AI Workspace also probes subcommand help (e.g., `unity projects create --help`, `unity pipeline install --help`) and caches capabilities per executable + CLI version.',
           },
           {
-            command: 'unity editor list --format json',
-            explanation: 'Lists Unity Editor installations and versions detected on your machine without opening the Editor window.',
+            command: 'unity editors list --format json',
+            explanation: 'Lists installed Unity Editors (automatically falling back to `unity editors --format json` and `unity editors` on CLI releases without a `list` subcommand).',
+          },
+          {
+            command: 'unity auth status --format json',
+            explanation: 'Checks safe authentication state without displaying tokens. Run `unity auth login` in your own terminal before installing Unity Pipeline.',
           },
         ],
         bullets: [
           'In Browser Preview: Unity CLI is honestly reported as "Not Detected" because web browsers cannot run local Windows executables. You can still inspect virtual `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json` files.',
-          'Authentication & Licensing: Sign in to Unity Hub / Unity CLI on your PC outside the app. GameDev AI Workspace shows only safe summary statuses (e.g., Authenticated / License Active) and NEVER displays or logs tokens, passwords, or license serials.',
+          'Authentication & Secret Redaction: Sign in to Unity Hub / Unity CLI externally (`unity auth login`). GameDev AI Workspace shows only safe summary statuses and scrubs Bearer tokens, JWTs, Pipeline tokens, license serials, and sensitive `UNITY_*`/`GAMEDEV_*` environment dumps from logs.',
         ],
       },
       {
         heading: 'C. Step-by-Step: Using Execution → Unity CLI',
         steps: [
           'Open **Top Bar → Execution** and click the **Unity CLI** tab.',
-          'Click **Refresh Diagnostics** to inspect: Unity CLI detection (`Detected` / `Not Detected`), version, resolved executable path, Unity Hub status, installed Editor versions and modules, active project `ProjectSettings/ProjectVersion.txt` compatibility, and safe Auth/License summaries.',
-          'Check the **Project Compatibility** badge: Green (`Compatible`) means an installed Editor matches your project\'s required version; Amber (`Mismatch` or `Missing Editor`) warns you BEFORE opening so Unity never silently upgrades your project to a different version.',
-          'To open your project safely in its matching Editor, click **Open in Matching Editor**.',
-          'To create a brand-new Unity project locally without linking Unity Cloud, use **Create Local Unity Project** — `--no-cloud` is enabled by default so no cloud project is created or uploaded unless you explicitly opt in.',
-          'To run a **Unity Build**: choose a Build Target (e.g., `StandaloneWindows64`), enter an explicit Output Path inside your workspace, check for missing target modules, review the exact command preview, confirm overwrite if the output folder already contains a previous build, and click **Run Approved Build**.',
-          'To run **Unity Tests**: pick **Edit Mode** (fast script/logic tests without entering Play Mode) or **Play Mode** (in-scene runtime tests), click **Run Tests**, and inspect the parsed NUnit Passed / Failed / Skipped / Inconclusive counts plus clickable source error paths and preserved raw logs.',
+          'Click **Refresh Unity Diagnostics** to inspect: Unity CLI detection (`Detected` / `Not Detected`), version, resolved executable path, Unity Hub status, installed Editor versions and modules, active project `ProjectSettings/ProjectVersion.txt` compatibility, and safe Auth/License summaries.',
+          'Check the **Project Compatibility** badge: Green (`Compatible`) means an installed Editor matches your project\'s required version; Amber (`Mismatch` or `Missing Editor`) warns you BEFORE opening so Unity never silently upgrades your project.',
+          'To open your project safely in its matching Editor, click **Open in Unity Editor** (requires main-process approval).',
+          'To create a new local project, click **New Local Unity Project**, choose a safe empty target folder (OS/system directories, the Workspace install directory, symlinks, and existing Unity/Git folders are blocked fail-closed), and select your Creation Profile: **Minimal Local (`--no-cloud --bare`)** (default — keeps the project purely local without cloud or extra Pipeline packages) or **Unity-Prepared Local (`--no-cloud`)** (omits `--bare` and may include Unity Pipeline tooling).',
+          'To install Editors or build modules, click **Install Editor / Modules** (`unity install <version> -m <module>`); external system installs cannot be rolled back by workspace file snapshots.',
+          'To run a **Unity Build**: choose a Build Target (e.g., `StandaloneWindows64` or `StandaloneLinux64`), enter an explicit Output Path inside your workspace, confirm overwrite if files already exist there, and click **Run Unity Build**.',
+          'To run **Unity Tests**: click **Run Edit Mode Tests** (fast script/logic tests) or **Run Play Mode Tests** (in-scene runtime tests), approve the staged request, and inspect parsed NUnit Passed / Failed / Skipped / Inconclusive counts plus clickable source paths and raw logs.',
         ],
         warning:
           'Never Fake Passing Tests: If Unity Editor crashes, times out, or is cancelled before finishing NUnit execution, GameDev AI Workspace marks the run as Failed/Incomplete — NEVER Passed. Overwriting an existing build output ALWAYS requires explicit overwrite confirmation.',
       },
       {
-        heading: 'D. Key Unity CLI Controls & Badges Explained',
+        heading: 'D. Main-Process Approval Authority & RBAC Enforcement',
         bullets: [
-          'Refresh Diagnostics: Re-runs non-destructive discovery (`unity --version`, `unity --help`, installed Editors, project version check, running Editor instances) without modifying any files.',
-          'Local-Only Default (`--no-cloud`): Keeps new Unity projects 100% local on your hard drive. Unity Cloud sync/linking is blocked unless explicitly authorized by you.',
-          'Cancel Active Job: Safely terminates an in-progress Unity build or test process and cleans up child processes without leaving orphan Editor locks.',
-          'Build Overwrite Guard: Checks whether files already exist at your target output path before running a build; blocks accidental overwrites until you explicitly confirm.',
-          'C# Compiler Diagnostics Panel: Parses Unity compiler errors and warnings (`Assets/Scripts/...(line,col): error CS...`) separately from general log noise and preserves the full raw log.',
+          'Zero Renderer Approval Authority: Every consequential Unity operation is staged, cryptographically bound to the exact executable, arguments, and live project fingerprint (`ProjectVersion.txt` + `Packages/manifest.json`), and persisted in SQLite (`approval_requests`) by the Electron main process. Renderer flags like `approvalGranted` are rejected by strict Zod IPC validation.',
+          'One-Time Atomic Consumption & Expiry: Approvals expire after 5 minutes, are invalidated immediately if project state or arguments drift, and are atomically consumed before the Unity process spawns so approvals cannot be replayed.',
+          'Team RBAC Enforced in Main Process: Only team members with role `Owner`, `Lead`, or `Developer` may approve Unity operations. `Reviewer` members are strictly read-only and are rejected by the main process (`RBAC_REVIEWER_READ_ONLY`). AI Agents cannot self-approve (`AGENT_SELF_APPROVAL_BLOCKED`).',
+          'IPC Sender & Job Ownership Verification: All 16 `unity:*` IPC channels verify the sender `webContents`, top-level `mainFrame`, and trusted origin. Cancelling a job (`Cancel Job`) verifies that the job belongs to the requested project.',
         ],
       },
       {
-        heading: 'E. Optional Unity Pipeline (`com.unity.pipeline`) — Controlling a Running Unity 6.0+ Editor',
+        heading: 'E. Optional Unity Pipeline (`com.unity.pipeline >= 0.8.0`) — Security & Side-Effect Rules',
         paragraphs: [
-          'Unity Pipeline (`com.unity.pipeline`) is an **optional** advanced package that lets the Unity CLI talk to an already-open Unity Editor (for example, to recompile scripts or run structured Editor commands). You do NOT need Unity Pipeline for basic Unity CLI diagnostics, builds, or batch tests.',
+          'Unity Pipeline (`com.unity.pipeline`) is an **optional** advanced package that lets Unity CLI send structured commands to an already-open Unity 6.0+ Editor (including **Recompile Scripts** and **Invoke Pipeline Command**). Basic Unity CLI diagnostics, builds, and batch tests work without it.',
         ],
         bullets: [
-          'Strict Requirement: Requires **Unity Editor 6.0 or later (`6000.0+`)**, standalone Unity CLI, and a compatible `com.unity.pipeline` package.',
-          'Safe Opt-In Installation: GameDev AI Workspace NEVER installs `com.unity.pipeline` automatically. When you click **Install Unity Pipeline**, the app checks Unity 6.0+ compatibility, explains that `Packages/manifest.json` will be modified, automatically captures a **pre-change Recovery Snapshot** of `Packages/manifest.json`, asks for your explicit approval, and records the install in Activity Log.',
-          'Localhost-Only Security (`127.0.0.1`): Pipeline commands run with your OS user permissions. GameDev AI Workspace ONLY permits localhost (`127.0.0.1` / `localhost`) endpoints, rejects LAN or external network exposure, never reads or logs Pipeline authentication tokens, and never exposes tokens to the UI renderer.',
+          'Strict Minimum Version (`0.8.0+`): Requires **Unity Editor 6.0+ (`6000.0+`)** AND **`com.unity.pipeline` version `0.8.0` or later**. Earlier versions (`< 0.8.0`, prereleases below `0.8.0`, git URLs, or unknown versions) may listen on all network interfaces and are **blocked fail-closed**.',
+          'Independent Localhost Socket Verification (`127.0.0.1`): GameDev AI Workspace does NOT trust CLI self-reports alone. It performs an independent OS loopback listener check (`netstat`/`ss`). If no Editor is running or localhost-only binding cannot be confirmed (`UNVERIFIED`), `localhostOnlyVerified` is `false` and Pipeline execution is disabled. Any non-loopback `--bind`, `-b`, `--host`, `--listen`, `--endpoint`, or `--url` override is blocked.',
+          'Authentication Preflight (`unity auth login`): Clicking **Install com.unity.pipeline** checks that Unity CLI is authenticated first (`UNITY_AUTH_REQUIRED`). Sign in via `unity auth login` in your own terminal before approving installation.',
+          'Agent Skill Side-Effect Disclosure & Separate Consent: Running `unity pipeline install` can also install Unity Agent Skills — on **Unity CLI 1.4.0+** into project-scoped directories, and on **pre-1.4.0 CLI** into your user home directory (`~/.agents/skills`). GameDev AI Workspace uses `--no-skills` when supported, or blocks installation unless you explicitly check the separate **Agent Skill installation consent** box during approval. It captures a pre-change Recovery Snapshot of `Packages/manifest.json` before running.',
           'Production Build Rule: NEVER enable the Unity Pipeline runtime server in production Player builds — Pipeline is strictly for local Editor tooling.',
-          'No Arbitrary C# Eval by Default: `unity command script eval` is **BLOCKED by default** for Gemini Agent. Always prefer predefined, inspectable structured commands discovered from `unity command list`.',
+          'Permanent Disablement of `unity command script eval` & Its Limitations: `unity command script eval` is **PERMANENTLY DISABLED** across all Workspace execution interfaces, generic execution, and approval paths. However, blocking `eval` alone does NOT make C# edits risk-free: any modification to `.cs` files — especially Editor scripts under `Assets/Editor/**/*.cs` — will still compile and execute code inside Unity Editor on domain reload. For this reason, `Assets/Editor/**/*.cs` writes always require explicit human approval (even in Flexible Mode) and `.cs` modifications disclose compilation and snapshot-rollback limitations.',
         ],
         commands: [
           {
-            command: 'unity project create --path C:\\Dev\\MyGame --no-cloud',
-            explanation: 'Creates a local-only Unity project without creating or linking a Unity Cloud project.',
+            command: 'unity projects create MyGame --path C:\\Dev\\MyGame --no-cloud --bare',
+            explanation: 'Minimal Local profile (default): creates a strictly local Unity project without cloud linking or automatic Pipeline scaffolding.',
           },
           {
-            command: 'unity test run --project-path . --test-platform editmode --format json',
-            explanation: 'Runs Unity Edit Mode tests and outputs structured results for NUnit parsing.',
+            command: 'unity build --project C:\\Dev\\MyGame --target StandaloneWindows64 --output C:\\Dev\\MyGame\\Builds\\Win64\\Game.exe',
+            explanation: 'Runs an approved, collision-checked Unity Player build.',
           },
           {
-            command: 'unity command list --format json',
-            explanation: 'Lists structured Editor commands exposed by a compatible running Unity 6.0+ Editor with com.unity.pipeline installed.',
+            command: 'unity test run --project C:\\Dev\\MyGame --mode editmode --format json',
+            explanation: 'Runs Unity Edit Mode NUnit tests (`--mode playmode` for Play Mode) with structured output.',
+          },
+          {
+            command: 'unity install 6000.0.32f1 -m windows-il2cpp',
+            explanation: 'Installs a Unity Editor version and platform build module (Linux uses `-m linux-il2cpp` for `StandaloneLinux64`).',
+          },
+          {
+            command: 'unity open C:\\Dev\\MyGame',
+            explanation: 'Opens the Unity project in its matching installed Editor.',
+          },
+          {
+            command: 'unity command --list --project C:\\Dev\\MyGame --format json',
+            explanation: 'Discovers structured Editor commands from a localhost-verified Unity 6.0+ Editor running `com.unity.pipeline >= 0.8.0`.',
           },
         ],
       },
       {
-        heading: 'F. How Gemini Agent Uses Unity CLI Safely',
+        heading: 'F. Privileged Editor-Connected Agents, Gemini CLI & Orca Boundaries',
+        paragraphs: [
+          'An AI Agent connected to a live Unity Editor or local shell is a **privileged operator** running with your OS user permissions. Hiding MCP tools or UI buttons alone is NEVER sufficient security enforcement.',
+        ],
         steps: [
-          'Open **Top Bar → Gemini Agent** with a Unity project active. The compact **Unity Context Bar** above the chat displays your project\'s required Unity version, CLI detection status, and Pipeline status.',
-          'Click **Propose Unity Action** to stage a structured Unity tool proposal (Environment Diagnostics, Run Edit Mode Tests, Run Play Mode Tests, Build Project, Recompile Running Editor, or Run Structured Pipeline Command).',
-          'Inspect the staged **Unity Proposal Card**: it clearly displays the Permission Category (Read-Only, Build, Test, Dependency Edit, Editor Command), exact command arguments preview, rollback limitation disclosure, and security warnings.',
-          'Click **Approve & Execute** to run the action through the unified backend, or click **Reject** to discard it. Gemini Agent can NEVER approve or execute its own Unity proposals.',
+          'Open **Top Bar → Gemini Agent** with a Unity project active. The **Unity Context Bar** shows required Unity version, CLI status, and Pipeline status.',
+          'Click **Propose Unity Action** to stage one of the **five implemented Unity proposal presets**: **Run Edit Mode Tests**, **Recompile Scripts**, **Build Windows x64**, **Open Unity Editor**, or **Install Pipeline (6.0+)**.',
+          'Review the staged **Unity Proposal Card** (Permission Category, exact command preview, rollback disclosure, and warnings) and click **Approve & Execute** (or **Reject**). Every execution still routes through the main-process `UnityApprovalAuthority`.',
+        ],
+        bullets: [
+          'Gemini CLI Shell Restriction Boundary: GameDev AI Workspace NEVER reads or mutates your personal `~/.gemini/settings.json`. Unless an isolated settings file is explicitly configured via `GAMEDEV_GEMINI_ISOLATED_SETTINGS` with shell execution disabled, `shellRestrictionVerified` remains `false` (fail-closed) and autonomous Pipeline-connected Agent execution stays disallowed.',
+          'Orca-Managed Execution Boundary: Orca CLI does NOT have verified Unity approval/mutation interception hooks, so Unity CLI and Unity Pipeline execution through Orca is explicitly denied (`ORCA_UNITY_EXECUTION_FORBIDDEN`).',
+          'Generic Execution Hardening: `command_test` verification and generic tool execution reject raw shell interpreters (`sh`, `bash`, `cmd.exe`, `powershell`, `pwsh`), reject `--yolo` and non-localhost bind flags, and reject direct `unity command script eval` or unapproved Unity mutations. Flexible Mode NEVER auto-authorizes tasks with `command_test` or `Assets/Editor/**/*.cs` modifications.',
         ],
       },
       {
         heading: 'G. Common Unity CLI Errors & How to Recover',
         bullets: [
-          '"Unity CLI Not Detected": Install the official standalone `unity` CLI on Windows 11, verify `unity --version` in PowerShell, or set `GAMEDEV_UNITY_CLI_BIN` to the full path of `unity.exe`, then click Refresh Diagnostics.',
-          '"Editor Version Mismatch": Your project\'s `ProjectSettings/ProjectVersion.txt` requests an Editor version not currently installed. Install that matching Editor via Unity Hub rather than silently forcing a version upgrade.',
-          '"Missing Build Target Module": For example, building for Android or WebGL without that module installed in Unity Hub. Install the required module via Unity Hub (with explicit approval) before retrying the build.',
-          '"Unity Pipeline Requires Unity 6.0+": Your project uses Unity 2022.3 LTS or earlier. Use standard Unity CLI Builds and Tests (which do not require Pipeline) or upgrade a separate branch to Unity 6.0+.',
-          '"Need to Undo Pipeline Package Install": Open Bottom Panel → Recovery → Pre-Change File Snapshots and click "Restore File" on `Packages/manifest.json`.',
+          '"Unity CLI Not Detected": Install the official standalone `unity` CLI on Windows 11, verify `unity --version` in PowerShell, or set `GAMEDEV_UNITY_CLI_BIN` (preferred) or `UNITY_CLI_PATH` to `unity.exe`, then click **Refresh Unity Diagnostics**.',
+          '"PIPELINE_VERSION_UNSAFE" or "PIPELINE_ENDPOINT_UNVERIFIED": Upgrade `com.unity.pipeline` to `0.8.0+`, ensure the Unity 6.0+ Editor is open locally on `127.0.0.1`, and click **Refresh Unity Diagnostics**.',
+          '"UNITY_AUTH_REQUIRED": Sign in via `unity auth login` in PowerShell before approving **Install com.unity.pipeline**.',
+          '"UNAPPROVED_AGENT_SKILL_SIDE_EFFECT": Review the Agent Skill install path disclosure (project-scoped on CLI `1.4.0+`, `~/.agents/skills` on pre-`1.4.0`) and check the separate Agent Skill consent box if you wish to proceed, or upgrade to a CLI supporting `--no-skills`.',
+          '"Editor Version Mismatch": Install the matching Editor version from `ProjectSettings/ProjectVersion.txt` via Unity Hub or **Install Editor / Modules** instead of forcing an upgrade.',
+          '"Need to Undo Pipeline Package Install": Open **Bottom Panel → Recovery → Pre-Change File Snapshots** and click **Restore File** on `Packages/manifest.json`.',
         ],
       },
       {
-        heading: 'H. Honest Limitations & Availability',
+        heading: 'H. Honest Limitations, Unverified Modes & Availability',
         bullets: [
-          'Unity CLI Detection, Diagnostics, Builds, Edit/Play Tests, Optional Pipeline Bridge, and Gemini Agent Unity Proposals: `Available with limitations` (requires real Windows 11 Desktop + user-installed standalone `unity` CLI + Unity Editor; Browser Preview inspects virtual files only).',
-          'Rollback Scope Honesty: File mutations like `Packages/manifest.json` have pre-change snapshots, but external Unity Editor/module installations and external build artifacts cannot be automatically rolled back by file snapshots — this limitation is always disclosed before approval.',
+          'Native Unity CLI & Optional Pipeline: `Available with limitations` — real execution requires Windows 11 Electron Desktop + user-installed standalone `unity` CLI + Unity Editor. Browser Preview honestly reports `Not Detected` and does not simulate passing builds or tests.',
+          'Windows 11 Live Verification Status: Automated security tests verify approval spoofing, IPC forgery, Pipeline version/localhost guards, and command safety using deterministic local fixtures; live end-to-end validation against a real Windows 11 Unity 6.0+ Editor requires testing on Windows 11 with Unity installed.',
+          'Unverified / Unavailable Modes: Arbitrary `unity command script eval` is permanently disabled; Orca-managed Unity execution is blocked (`ORCA_UNITY_EXECUTION_FORBIDDEN`); unattended Gemini CLI Pipeline automation remains fail-closed unless an isolated shell-disabled policy is verified.',
         ],
       },
     ],
@@ -1230,13 +1256,13 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         heading: 'Step-by-Step Instructions',
         steps: [
           'Open **Top Bar → Execution** and switch to the **Unity CLI** tab.',
-          'Click **Refresh Diagnostics** and review four key items: CLI status (`Detected` + version), Installed Editors, Project Compatibility (`ProjectVersion.txt`), and Safe Auth/License Summary.',
-          'Scroll to **Unity Test Runner**, choose **Edit Mode**, and click **Run Tests** (confirming approval when prompted). Inspect the NUnit Passed / Failed / Skipped / Inconclusive summary and any source-file error links.',
-          'Scroll to **Unity Build Workflow**, select your target (e.g., `StandaloneWindows64`), enter a clean Output Path (e.g., `Builds/Windows64/Game.exe`), confirm overwrite protection if files already exist there, and click **Run Build**.',
-          'Switch to **Top Bar → Gemini Agent**, check the **Unity Context Bar**, click **Propose Unity Action**, stage a **Run Edit Mode Tests** proposal, inspect its permission badge and exact command preview, and click **Approve & Execute** (or **Reject** to cancel).',
+          'Click **Refresh Unity Diagnostics** and review four key items: CLI status (`Detected` + version), Installed Editors, Project Compatibility (`ProjectVersion.txt`), and Safe Auth/License Summary.',
+          'Scroll to **Unity Test Runner** and click **Run Edit Mode Tests** (or **Run Play Mode Tests**), confirming the main-process approval dialog. Inspect the NUnit Passed / Failed / Skipped / Inconclusive summary and any source-file error links.',
+          'Scroll to **Unity Build Workflow**, select your target (e.g., `StandaloneWindows64`), enter a clean Output Path (e.g., `Builds/Windows64/Game.exe`), confirm overwrite protection if files already exist there, and click **Run Unity Build**.',
+          'Switch to **Top Bar → Gemini Agent**, check the **Unity Context Bar**, click **Propose Unity Action**, stage one of the five presets (such as **Run Edit Mode Tests**), inspect its permission badge and exact command preview, and click **Approve & Execute** (or **Reject** to cancel).',
         ],
         warning:
-          'Never skip checking Editor version compatibility or overwrite warnings. If you also want to control a running Unity 6.0+ Editor via Optional Unity Pipeline (`com.unity.pipeline`), install it only after reviewing the automatic pre-change `Packages/manifest.json` snapshot and verifying localhost (`127.0.0.1`) binding.',
+          'Never skip checking Editor version compatibility or overwrite warnings. If you also want to control a running Unity 6.0+ Editor via Optional Unity Pipeline (`com.unity.pipeline >= 0.8.0`), sign in via `unity auth login` first, review the automatic pre-change `Packages/manifest.json` snapshot and Agent Skill side-effect disclosure, and verify OS-confirmed localhost (`127.0.0.1`) binding.',
       },
       {
         heading: 'Success Checklist',
@@ -1355,10 +1381,10 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         heading: '3. Git & Unity CLI / Pipeline Issues',
         bullets: [
           'Symptom: Git "Commit Changes" button stays disabled → Cause: Either there are no modified files or the commit message is empty/whitespace. Fix: Type a real commit message describing your change.',
-          'Symptom: Unity CLI shows "Not Detected" → Fix: Install the official standalone `unity` CLI on Windows 11, verify `unity --version` in PowerShell, or set `GAMEDEV_UNITY_CLI_BIN`, then click "Refresh Diagnostics".',
+          'Symptom: Unity CLI shows "Not Detected" → Fix: Install the official standalone `unity` CLI on Windows 11, verify `unity --version` in PowerShell, or set `GAMEDEV_UNITY_CLI_BIN` (preferred) / `UNITY_CLI_PATH`, then click "Refresh Unity Diagnostics".',
           'Symptom: Unity Build stops with "Output path already exists" → Cause: Built-in overwrite guard protecting an earlier build. Fix: Pick a fresh folder name OR explicitly tick overwrite confirmation if you intend to replace the previous build.',
           'Symptom: Unity Test run ended early or Editor crashed → Status is honestly marked Failed/Incomplete (never Passed). Open the preserved raw log in Execution → Unity CLI to inspect compiler or Editor crash lines.',
-          'Symptom: Unity Pipeline install rejected → Cause: Project Editor version is below Unity 6.0 (`6000.0`), or active role is `Reviewer`. Fix: Use standard Unity CLI Builds/Tests, or switch to an approved Unity 6.0+ project.',
+          'Symptom: Unity Pipeline install or command rejected → Cause: Project Editor version is below Unity 6.0 (`6000.0`), `com.unity.pipeline` is below `0.8.0`, `unity auth` is not signed in, Agent Skill consent was not granted, localhost socket verification is `UNVERIFIED`, or active role is read-only `Reviewer`. Fix: Sign in via `unity auth login`, upgrade to `com.unity.pipeline >= 0.8.0`, verify localhost Editor connection, or use standard Unity CLI Builds/Tests.',
         ],
         warning:
           'When NOT to Blindly Retry: Do NOT repeatedly re-run a failed paid cloud generation job, a failed Unity Editor upgrade, or a failed Git merge without first reading the error message in Bottom Panel → Output or Activity Log. Retrying without fixing the cause can waste cloud budget or leave half-finished build folders.',

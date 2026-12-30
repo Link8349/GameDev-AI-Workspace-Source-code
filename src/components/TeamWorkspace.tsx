@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   Bot,
+  Brain,
   CheckCircle2,
   Cloud,
   FileCode2,
@@ -34,8 +35,9 @@ import type {
   UpdateTeamHostingInput,
   UpdateTeamMemberInput,
 } from '../../shared/types';
+import { SharedProjectMindPanel } from './SharedProjectMindPanel';
 
-export type TeamWorkspaceTab = 'overview' | 'members' | 'knowledge' | 'sync';
+export type TeamWorkspaceTab = 'overview' | 'shared-mind' | 'members' | 'knowledge' | 'sync';
 
 interface TeamWorkspaceProps {
   projectId: string;
@@ -369,13 +371,18 @@ export function TeamWorkspace({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <label htmlFor="active-team-member-select" className="text-[11px] text-slate-400">
-            Acting as
+          <label
+            htmlFor="active-team-member-select"
+            className="text-[11px] text-slate-400"
+            title="Local workspace preview selector only. Never grants authenticated identity or Unity approval authority."
+          >
+            Previewing as
           </label>
           <select
             id="active-team-member-select"
             value={activeMember.id}
             onChange={(e) => onSelectActiveMember(e.target.value)}
+            title="Local display preview selector only (decoupled from authenticated OIDC identity and RBAC)"
             className="px-2 py-1 text-xs bg-[#0e1116] border border-[#252d3d] rounded text-slate-200 focus:border-blue-500 focus:outline-none"
           >
             {snapshot.members.map((m) => (
@@ -403,6 +410,7 @@ export function TeamWorkspace({
           {(
             [
               { id: 'overview', label: 'Team Workspace', icon: Activity, count: snapshot.activity.length },
+              { id: 'shared-mind', label: 'Shared Project Mind', icon: Brain, count: 0 },
               { id: 'members', label: 'Team Members', icon: Users, count: snapshot.members.length },
               { id: 'knowledge', label: 'Shared Knowledge', icon: BookOpen, count: snapshot.knowledge.length },
               { id: 'sync', label: 'Synchronization', icon: Cloud, count: snapshot.conflicts.length },
@@ -1442,6 +1450,18 @@ export function TeamWorkspace({
               </div>
             </section>
           </div>
+        )}
+
+        {/* TAB 5: UNIFIED SHARED PROJECT MIND (PART E) */}
+        {activeTab === 'shared-mind' && (
+          <SharedProjectMindPanel
+            projectId={projectId}
+            teamId={team.id}
+            activeMemberId={activeMember.id}
+            activeMemberRole={activeMember.role}
+            availableFilePaths={availableFilePaths}
+            onOpenFile={onOpenFile}
+          />
         )}
       </div>
     </div>

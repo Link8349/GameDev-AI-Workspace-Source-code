@@ -17,7 +17,7 @@ import {
 } from '../src/utils/webCryptoSha256';
 import { BrowserPreviewWorkspaceAdapter } from '../src/services/browserPreviewAdapter';
 
-test('QA-011: Authoritative migration registry matches every .sql file in backend/database/migrations/ (001-012)', () => {
+test('QA-011: Authoritative migration registry matches every .sql file in backend/database/migrations/ (001-013)', () => {
   const migrationsDir = path.resolve(process.cwd(), 'backend/database/migrations');
   const diskFiles = fs
     .readdirSync(migrationsDir)
@@ -25,8 +25,8 @@ test('QA-011: Authoritative migration registry matches every .sql file in backen
     .sort();
 
   assert.deepEqual([...SQLITE_MIGRATION_FILES], diskFiles);
-  assert.equal(SQLITE_MIGRATION_COUNT, 12);
-  assert.equal(SQLITE_MIGRATION_RANGE_LABEL, 'Migrations 001–012');
+  assert.equal(SQLITE_MIGRATION_COUNT, 13);
+  assert.equal(SQLITE_MIGRATION_RANGE_LABEL, 'Migrations 001–013');
 
   const modalsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Modals.tsx'), 'utf-8');
   assert.doesNotMatch(modalsSrc, /Migrations 001–010/);

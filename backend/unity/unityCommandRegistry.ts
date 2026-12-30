@@ -11,7 +11,7 @@ export const UNITY_CLI_EXPERIMENTAL_NOTICE =
 
 export const UNITY_CLI_INSTALL_GUIDANCE: readonly string[] = [
   'Install the official standalone Unity CLI (`unity`) via Unity Hub or Unity\'s official Unity CLI documentation: https://docs.unity.com/en-us/unity-cli/unity-cli',
-  'Verify the `unity` binary is on your Windows PATH (or managed by Unity Hub) by running `unity --version` in PowerShell.',
+  'Verify the `unity` binary is on your Windows PATH (or set `GAMEDEV_UNITY_CLI_BIN`, preferred, or legacy `UNITY_CLI_PATH` to the full `unity.exe` path) by running `unity --version` in PowerShell.',
   'Legacy Unity Hub CLI (`Unity Hub.exe -- --headless`) is deprecated and is intentionally not used by this integration.',
   'GameDev AI Workspace never installs, updates, or authenticates Unity CLI automatically without your explicit approval.',
 ];
@@ -49,6 +49,8 @@ export const ALLOWED_UNITY_TOP_LEVEL_COMMANDS = new Set<string>([
 /**
  * Flags that must NEVER be passed silently by automated callers.
  */
+export const MINIMUM_SAFE_PIPELINE_VERSION = '0.8.0';
+
 export const FORBIDDEN_UNITY_FLAGS = [
   '--yolo',
   '--skip-approval',
@@ -59,7 +61,19 @@ export const FORBIDDEN_UNITY_FLAGS = [
   '--enable-player-pipeline',
   '--pipeline-in-player',
   '--force-cloud',
+  '--listen-all',
 ] as const;
+
+const NETWORK_BIND_VALUE_FLAGS = new Set([
+  '--bind',
+  '-b',
+  '--bind-address',
+  '--host',
+  '--listen',
+  '--endpoint',
+  '--url',
+  '--address',
+]);
 
 /**
  * Maps a Unity operation kind to its explicit permission category for Agent/Approval gating.
@@ -163,11 +177,45 @@ export function parseUnityHelpOutput(
     supportedFormats,
     commands: discovered,
     supportsNoCloudFlag: /--no-cloud\b/i.test(helpText),
+    supportsBareFlag: /--bare\b/i.test(helpText),
+    supportsNoSkillsFlag: /--no-skills?\b|--skip-skills?\b/i.test(helpText),
+    subcommandHelpProbed: [],
     supportsPipelineSubcommand: hasCmd(['pipeline', 'command']),
     supportsBuildSubcommand: hasCmd(['build']),
     supportsTestSubcommand: hasCmd(['test', 'tests']),
     experimentalWarning: UNITY_CLI_EXPERIMENTAL_NOTICE,
   };
+}
+
+/**
+ * Extracts child subcommand names from a subcommand `--help` output (e.g. `unity projects --help`).
+ */
+export function extractSubcommandNamesFromHelp(helpText: string): string[] {
+  const lines = helpText.split(/\r?\n/);
+  const found: string[] = [];
+  const seen = new Set<string>();
+  let inSection = false;
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (/^(commands|available commands|subcommands)\s*:?\s*$/i.test(trimmed)) {
+      inSection = true;
+      continue;
+    }
+    if (inSection && /^(options|flags|global options|examples|usage)\s*:?\s*$/i.test(trimmed)) {
+      inSection = false;
+      continue;
+    }
+    if (!inSection && !/^\s{2,}[a-z][a-z0-9_-]*\s{2,}/.test(rawLine)) {
+      continue;
+    }
+    const match = rawLine.match(/^\s{1,8}([a-z][a-z0-9_-]{1,30})(?:\s+<[^>]+>|\s+\[[^\]]+\])?\s{2,}(.+)$/);
+    if (!match) continue;
+    const name = match[1].toLowerCase();
+    if (seen.has(name) || name === 'usage' || name === 'options' || name === 'help') continue;
+    seen.add(name);
+    found.push(name);
+  }
+  return found;
 }
 
 /**
@@ -180,33 +228,61 @@ export function validateUnityCliArgs(args: readonly string[]): { ok: true } | { 
     return { ok: false, reason: 'Unity CLI argument array must not be empty.' };
   }
 
-  const isScriptEvalCall =
-    args[0]?.trim().toLowerCase() === 'command' &&
-    args[1]?.trim().toLowerCase() === 'script' &&
-    args[2]?.trim().toLowerCase() === 'eval';
+  const first = args[0].trim().toLowerCase();
+  const second = args[1]?.trim().toLowerCase() ?? '';
+  const third = args[2]?.trim().toLowerCase() ?? '';
 
-  for (const arg of args) {
+  if (first === 'command' && second === 'script' && third === 'eval') {
+    return {
+      ok: false,
+      reason:
+        'Arbitrary C# execution via `unity command script eval` is permanently disabled by GameDev AI Workspace security policy.',
+    };
+  }
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
     if (typeof arg !== 'string') {
       return { ok: false, reason: 'All Unity CLI arguments must be strings.' };
     }
     if (arg.includes('\0') || arg.includes('\r') || arg.includes('\n')) {
       return { ok: false, reason: 'Unity CLI arguments must not contain NUL or newline characters.' };
     }
-    if (!isScriptEvalCall && /(?:&&|\|\||[;`|]|\$\()/.test(arg)) {
+    if (/(?:&&|\|\||[;`|]|\$\()/.test(arg)) {
       return { ok: false, reason: `Unity CLI argument contains forbidden shell metacharacters: "${arg}".` };
     }
-    const lower = arg.trim().toLowerCase();
+    const trimmed = arg.trim();
+    const lower = trimmed.toLowerCase();
     for (const forbidden of FORBIDDEN_UNITY_FLAGS) {
       if (lower === forbidden || lower.startsWith(`${forbidden}=`)) {
         return { ok: false, reason: `Flag "${arg}" is blocked by workspace security policy.` };
       }
     }
-    if (/^--bind\s*=?\s*(0\.0\.0\.0|::)$/i.test(lower) || /^--host\s*=?\s*(0\.0\.0\.0|::)$/i.test(lower)) {
-      return { ok: false, reason: 'Binding Unity Pipeline to non-loopback network interfaces is blocked.' };
+
+    // Two-token and `=` network bind/host/endpoint/url flag inspection: strictly localhost only
+    const eqIndex = trimmed.indexOf('=');
+    if (eqIndex > 0) {
+      const flagPart = trimmed.slice(0, eqIndex).toLowerCase();
+      const valuePart = trimmed.slice(eqIndex + 1).trim();
+      if (NETWORK_BIND_VALUE_FLAGS.has(flagPart)) {
+        if (!isLocalhostPipelineAddress(valuePart)) {
+          return {
+            ok: false,
+            reason: `Non-loopback network binding/endpoint "${arg}" is blocked. Only localhost (127.0.0.1 / ::1) is permitted.`,
+          };
+        }
+      }
+    } else if (NETWORK_BIND_VALUE_FLAGS.has(lower)) {
+      const nextVal = args[i + 1];
+      if (typeof nextVal !== 'string' || !nextVal.trim() || !isLocalhostPipelineAddress(nextVal)) {
+        return {
+          ok: false,
+          reason: `Non-loopback or missing network binding value for "${arg} ${nextVal ?? ''}" is blocked. Only localhost (127.0.0.1 / ::1) is permitted.`,
+        };
+      }
     }
   }
 
-  const first = args[0].trim().toLowerCase();
   if (first !== '--version' && first !== '--help' && first !== '-h' && first !== '-v') {
     if (!ALLOWED_UNITY_TOP_LEVEL_COMMANDS.has(first)) {
       return {
@@ -243,12 +319,24 @@ export function isLocalhostPipelineAddress(address: string | null | undefined): 
 export function redactUnitySecrets(rawText: string): string {
   if (!rawText) return '';
   let text = rawText;
-  // Bearer / Authorization headers
-  text = text.replace(/(Authorization\s*[:=]\s*Bearer\s+)[^\s"'`]+/gi, '$1[REDACTED]');
+  // Bearer / Authorization headers (plain header or JSON value)
+  text = text.replace(/(["']?Authorization["']?\s*[:=]\s*["']?Bearer\s+)[^\s"',`}]+/gi, '$1[REDACTED]');
   text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/gi, '$1[REDACTED]');
-  // Pipeline / Unity auth tokens & serials in key=value or JSON format
+  // JWT tokens (header.payload.signature)
+  text = text.replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]');
+  // Sensitive environment dumps (UNITY_* / GAMEDEV_* secrets/tokens/keys/passwords/serials)
   text = text.replace(
-    /((?:unity[_-]?(?:token|auth|serial|password|license[_-]?key|api[_-]?key)|pipeline[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|x-api-key|x-pipeline-token|serial|token)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
+    /\b((?:UNITY|GAMEDEV)_[A-Z0-9_]*(?:TOKEN|KEY|SECRET|PASS|PASSWORD|SERIAL|LICENSE|AUTH)\s*=\s*["']?)[^\s"',}]+/gi,
+    '$1[REDACTED]',
+  );
+  // Query-string credentials (?token=..., &access_token=..., &api_key=..., &secret=...)
+  text = text.replace(
+    /([?&](?:token|access_token|refresh_token|id_token|pipeline_token|api_key|key|secret|password|auth)=)[^&\s"'`]+/gi,
+    '$1[REDACTED]',
+  );
+  // Pipeline / Unity auth tokens, passwords, secrets & serials in key=value or JSON (camelCase & snake_case)
+  text = text.replace(
+    /((?:unity[_-]?(?:token|auth|serial|password|license[_-]?key|api[_-]?key)|pipeline[_-]?token|pipelineToken|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|id[_-]?token|idToken|auth[_-]?token|authToken|client[_-]?secret|clientSecret|license[_-]?key|licenseKey|api[_-]?key|apiKey|x-api-key|x-pipeline-token|authorization|password|secret|serial|token)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
     '$1[REDACTED]',
   );
   // Unity license serial pattern (e.g., XX-XXXX-XXXX-XXXX-XXXX-XXXX)
@@ -271,4 +359,60 @@ export function isUnity6OrLater(version: string | null | undefined): boolean {
   if (Number.isNaN(major)) return false;
   // Unity 6 uses major version 6000 (e.g., 6000.0.23f1, 6000.1.0f1)
   return major >= 6000;
+}
+
+/**
+ * Strictly parses a semantic version string (major.minor.patch with optional prerelease).
+ * Rejects URLs, git refs, file: paths, and malformed strings (fail-closed).
+ */
+export function parseStrictSemver(
+  version: string | null | undefined,
+): { major: number; minor: number; patch: number; prerelease: string | null } | null {
+  if (!version) return null;
+  const trimmed = version.trim();
+  if (/^(?:https?:|git\+|file:|ssh:|git@)/i.test(trimmed)) return null;
+  const match = trimmed.match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (!match) return null;
+  return {
+    major: Number.parseInt(match[1], 10),
+    minor: Number.parseInt(match[2], 10),
+    patch: Number.parseInt(match[3], 10),
+    prerelease: match[4] ?? null,
+  };
+}
+
+/**
+ * Enforces Unity's localhost-only security baseline: `com.unity.pipeline` MUST be `>= 0.8.0`.
+ * Earlier versions (< 0.8.0), prereleases below 0.8.0, git/file URLs, or unknown versions fail closed.
+ */
+export function isPipelineVersionSafe(version: string | null | undefined): boolean {
+  const parsed = parseStrictSemver(version);
+  if (!parsed) return false;
+  if (parsed.major > 0) return true;
+  if (parsed.minor > 8) return true;
+  if (parsed.minor < 8) return false;
+  // minor === 8: 0.8.0+ without prerelease on 0.8.0 itself (0.8.0-exp.1 < 0.8.0 in semver)
+  if (parsed.patch > 0) return true;
+  return parsed.prerelease === null;
+}
+
+/**
+ * Checks whether a Unity CLI version string is at least `minMajor.minMinor.minPatch`.
+ * Returns `null` when CLI version cannot be parsed so callers can fail closed conservatively.
+ */
+export function isUnityCliVersionAtLeast(
+  version: string | null | undefined,
+  minMajor: number,
+  minMinor: number,
+  minPatch = 0,
+): boolean | null {
+  if (!version) return null;
+  const match = version.trim().match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  const major = Number.parseInt(match[1], 10);
+  const minor = Number.parseInt(match[2], 10);
+  const patch = Number.parseInt(match[3], 10);
+  if (major !== minMajor) return major > minMajor;
+  if (minor !== minMinor) return minor > minMinor;
+  return patch >= minPatch;
 }

@@ -48,6 +48,9 @@ export interface UnityCommandManifest {
   supportedFormats: UnityCliOutputFormat[];
   commands: UnityDiscoveredCommand[];
   supportsNoCloudFlag: boolean;
+  supportsBareFlag?: boolean;
+  supportsNoSkillsFlag?: boolean;
+  subcommandHelpProbed?: string[];
   supportsPipelineSubcommand: boolean;
   supportsBuildSubcommand: boolean;
   supportsTestSubcommand: boolean;
@@ -119,7 +122,7 @@ export interface UnityRunningEditorInstance {
   pipelineConnected: boolean;
   /** Validated localhost-only bind address (127.0.0.1 / localhost). Never exposes tokens. */
   bindAddress: string | null;
-  securityStatus: 'localhost_verified' | 'non_localhost_blocked' | 'unverified';
+  securityStatus: 'localhost_verified' | 'non_localhost_blocked' | 'wrong_owner_blocked' | 'unverified';
 }
 
 export interface UnityPipelineCommandSchema {
@@ -142,11 +145,14 @@ export interface UnityPipelineStatus {
   installedInProject: boolean;
   packageName: string;
   packageVersion: string | null;
+  requiredPackageMinimum?: string;
+  packageVersionSafe?: boolean;
   editorVersionEligible: boolean;
   requiredEditorMinimum: string;
   runningInstances: UnityRunningEditorInstance[];
   connectedInstance: UnityRunningEditorInstance | null;
   localhostOnlyVerified: boolean;
+  endpointVerificationMode?: 'os_verified' | 'unverified' | 'blocked';
   scriptEvalEnabled: boolean;
   securityNotice: string;
   availableCommands: UnityPipelineCommandSchema[];
@@ -245,37 +251,129 @@ export interface UnityJobRecord {
   errorMessage: string | null;
 }
 
+export type UnityRequesterType = 'human' | 'agent' | 'external_provider';
+
+export type UnityApprovalStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'expired'
+  | 'revoked'
+  | 'consumed'
+  | 'failed';
+
+export type UnityProjectCreationProfile = 'minimal_local' | 'unity_prepared_local';
+
+export interface UnityApprovalRequestRecord {
+  id: string;
+  projectId: string;
+  canonicalProjectRoot: string;
+  projectStateFingerprint: string;
+  operationKind: UnityOperationKind;
+  permissionCategory: UnityPermissionCategory;
+  title: string;
+  executablePath: string;
+  args: string[];
+  commandPreview: string;
+  planHash: string;
+  authorizationNonce: string;
+  requesterType: UnityRequesterType;
+  requesterId: string;
+  status: UnityApprovalStatus;
+  approverMemberId: string | null;
+  approverDisplayName: string | null;
+  approverRole: string | null;
+  allowAgentSkillInstall: boolean;
+  separateAgentSkillApproved: boolean;
+  rollbackNotice: string;
+  warnings: string[];
+  affectedFiles: string[];
+  createdAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  consumedAt: string | null;
+  rejectionReason: string | null;
+}
+
+export interface UnityRequestApprovalInput {
+  projectId: string;
+  operationKind: Exclude<UnityOperationKind, 'inspect_environment' | 'inspect_project' | 'pipeline_script_eval'>;
+  requesterType?: UnityRequesterType;
+  requesterId?: string;
+  // Operation-specific parameters used by main process to build & bind exact args[]
+  editorVersion?: string | null;
+  targetPath?: string;
+  template?: string | null;
+  creationProfile?: UnityProjectCreationProfile;
+  confirmNonEmptyDirectory?: boolean;
+  allowUnityCloud?: boolean;
+  version?: string;
+  modules?: string[];
+  target?: string;
+  buildProfile?: string | null;
+  outputPath?: string;
+  confirmOverwrite?: boolean;
+  mode?: 'editmode' | 'playmode';
+  testFilter?: string | null;
+  packageVersion?: string | null;
+  allowAgentSkillInstall?: boolean;
+  group?: string;
+  command?: string;
+  args?: Record<string, string | number | boolean>;
+  timeoutMs?: number;
+}
+
+export interface UnityDecideApprovalInput {
+  projectId: string;
+  approvalId: string;
+  decision: 'approve' | 'reject';
+  approverMemberId: string;
+  approveAgentSkillInstall?: boolean;
+  reason?: string;
+}
+
+export interface UnityRevokeApprovalInput {
+  projectId: string;
+  approvalId: string;
+  reason?: string;
+}
+
+export interface UnityCancelJobInput {
+  projectId: string;
+  jobId: string;
+}
+
 export interface UnityWorkspaceSnapshot {
   projectId: string;
   diagnostics: UnityCliDiagnosticsReport;
   buildProfiles: UnityBuildProfileInfo[];
   recentJobs: UnityJobRecord[];
   activeJobId: string | null;
+  pendingApprovals?: UnityApprovalRequestRecord[];
 }
 
 export interface UnityOpenProjectInput {
   projectId: string;
   editorVersion?: string | null;
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  approvalId: string;
 }
 
 export interface UnityCreateProjectInput {
-  projectId?: string;
+  projectId: string;
   targetPath: string;
   template?: string | null;
   editorVersion?: string | null;
+  creationProfile?: UnityProjectCreationProfile;
+  confirmNonEmptyDirectory?: boolean;
   allowUnityCloud?: boolean;
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  approvalId: string;
 }
 
 export interface UnityInstallEditorInput {
   projectId: string;
   version: string;
   modules?: string[];
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  approvalId: string;
 }
 
 export interface UnityBuildInput {
@@ -284,8 +382,7 @@ export interface UnityBuildInput {
   buildProfile?: string | null;
   outputPath: string;
   confirmOverwrite?: boolean;
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  approvalId: string;
   timeoutMs?: number;
 }
 
@@ -293,22 +390,20 @@ export interface UnityTestRunInput {
   projectId: string;
   mode: 'editmode' | 'playmode';
   testFilter?: string | null;
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  approvalId: string;
   timeoutMs?: number;
 }
 
 export interface UnityRecompileInput {
   projectId: string;
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  approvalId: string;
 }
 
 export interface UnityInstallPipelineInput {
   projectId: string;
   packageVersion?: string | null;
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  allowAgentSkillInstall?: boolean;
+  approvalId: string;
 }
 
 export interface UnityInvokePipelineInput {
@@ -316,10 +411,7 @@ export interface UnityInvokePipelineInput {
   group: string;
   command: string;
   args?: Record<string, string | number | boolean>;
-  /** Must be explicitly true ONLY for `script eval` when user explicitly approves code execution. */
-  explicitCodeExecutionApproved?: boolean;
-  approvalGranted: boolean;
-  approvedBy?: string | null;
+  approvalId: string;
   timeoutMs?: number;
 }
 

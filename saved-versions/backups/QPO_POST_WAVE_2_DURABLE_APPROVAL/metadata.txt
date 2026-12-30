@@ -1,0 +1,6 @@
+checkpoint_name=QPO_POST_WAVE_2_DURABLE_APPROVAL
+created_at=2026-12-30T05:24:43Z
+file_count=201
+snapshot_sha256=db1b5ad42b3cc9a4db3ecd0f44e0ff873ce6c169c609e08c219f26c93bc02717
+manifest_sha256=cbf7c04d2b79d45148589d8846364f4890df02717611593201c9a89a428fc750
+restore_verified=true

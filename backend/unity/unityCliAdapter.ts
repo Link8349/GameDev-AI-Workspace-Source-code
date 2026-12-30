@@ -85,6 +85,9 @@ export function buildUnityCliCandidatePaths(
   if (explicitPath?.trim()) {
     push(explicitPath.trim(), 'explicit');
   }
+  if (env.GAMEDEV_UNITY_CLI_BIN?.trim()) {
+    push(env.GAMEDEV_UNITY_CLI_BIN.trim(), 'explicit');
+  }
   if (env.UNITY_CLI_PATH?.trim()) {
     push(env.UNITY_CLI_PATH.trim(), 'explicit');
   }

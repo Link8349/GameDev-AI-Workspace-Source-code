@@ -116,6 +116,12 @@ export interface GeminiCliStatus {
   transportMode: 'acp' | 'stream-json' | 'unavailable';
   activeSessionId: string | null;
   isRunning: boolean;
+  /** True ONLY when an isolated Workspace-managed Gemini policy explicitly disables arbitrary shell execution. */
+  shellRestrictionVerified?: boolean;
+  /** Fail-closed: false unless shell execution restrictions are independently verified. */
+  pipelineAgentAllowed?: boolean;
+  isolatedSettingsPath?: string | null;
+  securityBoundaryNote?: string;
 }
 
 export interface ToolExecutionEvent {
@@ -503,6 +509,15 @@ export interface WorkspaceBridgeApi {
   getUnityWorkspace: (projectId: string) => Promise<import('./unityTypes').UnityWorkspaceSnapshot>;
   refreshUnityDiagnostics: (projectId: string) => Promise<import('./unityTypes').UnityWorkspaceSnapshot>;
   listUnityModules: (editorVersion: string) => Promise<import('./unityTypes').UnityModuleDescriptor[]>;
+  requestUnityApproval: (
+    input: import('./unityTypes').UnityRequestApprovalInput,
+  ) => Promise<import('./unityTypes').UnityApprovalRequestRecord>;
+  decideUnityApproval: (
+    input: import('./unityTypes').UnityDecideApprovalInput,
+  ) => Promise<import('./unityTypes').UnityApprovalRequestRecord>;
+  revokeUnityApproval: (
+    input: import('./unityTypes').UnityRevokeApprovalInput,
+  ) => Promise<{ revoked: boolean }>;
   openUnityProject: (input: import('./unityTypes').UnityOpenProjectInput) => Promise<{
     job: import('./unityTypes').UnityJobRecord;
     workspace: import('./unityTypes').UnityWorkspaceSnapshot;
@@ -527,7 +542,7 @@ export interface WorkspaceBridgeApi {
     job: import('./unityTypes').UnityJobRecord;
     workspace: import('./unityTypes').UnityWorkspaceSnapshot;
   }>;
-  cancelUnityJob: (jobId: string) => Promise<{ cancelled: boolean }>;
+  cancelUnityJob: (projectId: string, jobId: string) => Promise<{ cancelled: boolean }>;
   installUnityPipeline: (input: import('./unityTypes').UnityInstallPipelineInput) => Promise<{
     job: import('./unityTypes').UnityJobRecord;
     workspace: import('./unityTypes').UnityWorkspaceSnapshot;
@@ -544,6 +559,87 @@ export interface WorkspaceBridgeApi {
     parameters: Record<string, string | number | boolean | null>;
     affectedFiles?: string[];
   }) => Promise<import('./unityTypes').UnityAgentToolProposal>;
+
+  // --- Phase 4.4: Trusted Identity & Shared Project Mind ---
+  getAuthStatus: () => Promise<import('./identityAndMindTypes').OidcProviderConfigurationStatus>;
+  getSharedMindWorkspace: (projectId: string) => Promise<import('./identityAndMindTypes').SharedMindWorkspaceSnapshot>;
+  proposeSharedMindEntry: (input: {
+    projectId: string;
+    teamId?: string;
+    category: import('./identityAndMindTypes').SharedMindCategory;
+    title: string;
+    content: string;
+    sourceRefs?: import('./identityAndMindTypes').SharedMindSourceRef[];
+    sourceCommit?: string | null;
+    knowledgeKind?: import('./identityAndMindTypes').SharedMindKnowledgeKind;
+    publishAsCanonical?: boolean;
+    idempotencyKey?: string;
+    actorMemberId?: string;
+    actorType?: 'human' | 'agent';
+  }) => Promise<{
+    entry: import('./identityAndMindTypes').SharedMindEntry;
+    workspace: import('./identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }>;
+  verifySharedMindEntry: (input: {
+    projectId: string;
+    entryId: string;
+    decision: 'verify' | 'reject';
+    note?: string;
+    actorMemberId?: string;
+  }) => Promise<{
+    entry: import('./identityAndMindTypes').SharedMindEntry;
+    workspace: import('./identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }>;
+  updateSharedMindEntry: (input: {
+    projectId: string;
+    entryId: string;
+    baseVersion: number;
+    title: string;
+    content: string;
+    sourceRefs?: import('./identityAndMindTypes').SharedMindSourceRef[];
+    actorMemberId?: string;
+  }) => Promise<{
+    conflicted: boolean;
+    entry: import('./identityAndMindTypes').SharedMindEntry;
+    conflict: import('./identityAndMindTypes').SharedMindConflictRecord | null;
+    workspace: import('./identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }>;
+  resolveSharedMindConflict: (input: {
+    projectId: string;
+    conflictId: string;
+    resolution: 'keep_server' | 'accept_incoming' | 'merged';
+    mergedTitle?: string;
+    mergedContent?: string;
+    resolutionNote?: string;
+    actorMemberId?: string;
+  }) => Promise<{
+    conflict: import('./identityAndMindTypes').SharedMindConflictRecord;
+    workspace: import('./identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }>;
+  runSharedMindEodSync: (input: {
+    projectId: string;
+    teamId?: string;
+    summary: string;
+    completedWork?: string[];
+    incompleteWork?: string[];
+    blockers?: string[];
+    recommendedNextSteps?: string[];
+    mustNotChange?: string[];
+    unresolvedQuestions?: string[];
+    checkpointType?: 'eod_handoff' | 'manual' | 'recovery';
+    actorMemberId?: string;
+  }) => Promise<{
+    checkpoint: import('./identityAndMindTypes').SharedMindCheckpointRecord;
+    workspace: import('./identityAndMindTypes').SharedMindWorkspaceSnapshot;
+  }>;
+  retrieveSharedMindContext: (input: {
+    projectId: string;
+    query?: string;
+    categories?: import('./identityAndMindTypes').SharedMindCategory[];
+    tokenBudget?: number;
+    includeProposed?: boolean;
+    actorMemberId?: string;
+  }) => Promise<import('./identityAndMindTypes').SharedMindRetrievedContext>;
 }
 
 // --- Multi-Agent Team Collaboration Types ---
@@ -2804,3 +2900,4 @@ export interface UpdateAnimationBudgetInput {
 
 export * from './tokenTypes';
 export * from './unityTypes';
+export * from './identityAndMindTypes';

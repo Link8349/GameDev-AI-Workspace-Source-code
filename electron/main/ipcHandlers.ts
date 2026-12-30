@@ -56,6 +56,12 @@ import {
   SetDefaultExecutionProviderSchema,
   SetExecutionModeSchema,
   SetFileClaimSchema,
+  SharedMindEodSyncSchema,
+  SharedMindProposeSchema,
+  SharedMindResolveConflictSchema,
+  SharedMindRetrieveContextSchema,
+  SharedMindUpdateSchema,
+  SharedMindVerifySchema,
   CompareTokenBenchmarkSchema,
   ExportTokenBenchmarkReportSchema,
   PreviewContextEngineeringSchema,
@@ -64,6 +70,7 @@ import {
   UnityBuildSchema,
   UnityCancelJobSchema,
   UnityCreateProjectSchema,
+  UnityDecideApprovalSchema,
   UnityInstallEditorSchema,
   UnityInstallPipelineSchema,
   UnityInvokePipelineSchema,
@@ -71,6 +78,8 @@ import {
   UnityOpenProjectSchema,
   UnityProposeAgentActionSchema,
   UnityRecompileSchema,
+  UnityRequestApprovalSchema,
+  UnityRevokeApprovalSchema,
   UnityTestRunSchema,
   UpdateAnimationBudgetSchema,
   UpdateTeamHostingSchema,
@@ -79,7 +88,9 @@ import {
   UpsertArtDirectionProfileSchema,
   UpsertCharacterProfileSchema,
 } from '../../shared/ipcSchemas';
+import { assertTrustedIpcSender } from './ipcSecurity';
 import type { ApprovalBatch, ChatMessage, Conversation } from '../../shared/types';
+import { TrustedIdentityService } from '../../backend/auth/identityService';
 import { buildEngineeredContext, updateConversationSummaryIncrementally } from '../../backend/tokens/contextEngineering';
 import { evaluateModelGateAndRoute } from '../../backend/tokens/orchestrationOptimizer';
 import type { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
@@ -96,6 +107,7 @@ import type { GitService } from '../../backend/git/gitService';
 import type { RecoveryService } from '../../backend/history/recoveryService';
 import type { PermissionManager } from '../../backend/permissions/permissionManager';
 import type { ProjectService } from '../../backend/projects/projectService';
+import { SharedProjectMindService } from '../../backend/team/sharedProjectMindService';
 import type { TeamCollaborationService } from '../../backend/team/teamService';
 
 export interface MainServices {
@@ -107,6 +119,8 @@ export interface MainServices {
   recoveryService: RecoveryService;
   geminiAdapter: GeminiAgentAdapter;
   teamService: TeamCollaborationService;
+  identityService?: TrustedIdentityService;
+  sharedMindService?: SharedProjectMindService;
   executionController: DeterministicExecutionController;
   artDirectionService: ArtDirectionService;
   animationStudioService: AnimationStudioService;
@@ -1081,32 +1095,65 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     const buildProfiles = await unityBuildTest.discoverBuildProfiles(project.rootPath);
     const recentJobs = unityEnv.listRecentJobs(projectId);
     const activeJobId = recentJobs.find((j) => j.status === 'running')?.id ?? null;
+    const pendingApprovals = unityEnv.listPendingApprovals(projectId);
     return {
       projectId,
       diagnostics,
       buildProfiles,
       recentJobs,
       activeJobId,
+      pendingApprovals,
     };
   };
 
-  ipcMain.handle('unity:workspace', async (_ev, rawInput) => {
+  ipcMain.handle('unity:workspace', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     return buildUnityWorkspaceSnapshot(projectId);
   });
 
-  ipcMain.handle('unity:refresh-diagnostics', async (_ev, rawInput) => {
+  ipcMain.handle('unity:refresh-diagnostics', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     return buildUnityWorkspaceSnapshot(projectId);
   });
 
-  ipcMain.handle('unity:list-modules', async (_ev, rawInput) => {
+  ipcMain.handle('unity:list-modules', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { editorVersion } = UnityListModulesSchema.parse(rawInput);
     const { unityEnv } = requireUnityServices();
     return unityEnv.listModulesForEditor(editorVersion);
   });
 
-  ipcMain.handle('unity:open-project', async (_ev, rawInput) => {
+  ipcMain.handle('unity:request-approval', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = UnityRequestApprovalSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    return unityEnv.requestOperationApproval(project.rootPath, input);
+  });
+
+  ipcMain.handle('unity:decide-approval', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = UnityDecideApprovalSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    projectService.getProject(input.projectId);
+    return unityEnv.decideOperationApproval({
+      ...input,
+      actorType: 'human',
+    });
+  });
+
+  ipcMain.handle('unity:revoke-approval', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = UnityRevokeApprovalSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    projectService.getProject(input.projectId);
+    return { revoked: unityEnv.revokeOperationApproval(input.projectId, input.approvalId, input.reason) };
+  });
+
+  ipcMain.handle('unity:open-project', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityOpenProjectSchema.parse(rawInput);
     const { unityEnv } = requireUnityServices();
     const project = projectService.getProject(input.projectId);
@@ -1115,23 +1162,28 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return { job, workspace };
   });
 
-  ipcMain.handle('unity:create-project', async (_ev, rawInput) => {
+  ipcMain.handle('unity:create-project', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityCreateProjectSchema.parse(rawInput);
     const { unityEnv } = requireUnityServices();
+    projectService.getProject(input.projectId);
     const job = await unityEnv.createLocalUnityProject(input);
-    const workspace = input.projectId ? await buildUnityWorkspaceSnapshot(input.projectId) : null;
-    return { job, workspace };
-  });
-
-  ipcMain.handle('unity:install-editor', async (_ev, rawInput) => {
-    const input = UnityInstallEditorSchema.parse(rawInput);
-    const { unityEnv } = requireUnityServices();
-    const job = await unityEnv.installEditorOrModules(input);
     const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
     return { job, workspace };
   });
 
-  ipcMain.handle('unity:run-build', async (_ev, rawInput) => {
+  ipcMain.handle('unity:install-editor', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = UnityInstallEditorSchema.parse(rawInput);
+    const { unityEnv } = requireUnityServices();
+    const project = projectService.getProject(input.projectId);
+    const job = await unityEnv.installEditorOrModules(project.rootPath, input);
+    const workspace = await buildUnityWorkspaceSnapshot(input.projectId);
+    return { job, workspace };
+  });
+
+  ipcMain.handle('unity:run-build', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityBuildSchema.parse(rawInput);
     const { unityBuildTest } = requireUnityServices();
     const project = projectService.getProject(input.projectId);
@@ -1140,7 +1192,8 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return { job, workspace };
   });
 
-  ipcMain.handle('unity:run-tests', async (_ev, rawInput) => {
+  ipcMain.handle('unity:run-tests', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityTestRunSchema.parse(rawInput);
     const { unityBuildTest } = requireUnityServices();
     const project = projectService.getProject(input.projectId);
@@ -1149,7 +1202,8 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return { job, workspace };
   });
 
-  ipcMain.handle('unity:recompile-scripts', async (_ev, rawInput) => {
+  ipcMain.handle('unity:recompile-scripts', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityRecompileSchema.parse(rawInput);
     const { unityBuildTest } = requireUnityServices();
     const project = projectService.getProject(input.projectId);
@@ -1158,13 +1212,16 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return { job, workspace };
   });
 
-  ipcMain.handle('unity:cancel-job', async (_ev, rawInput) => {
-    const { jobId } = UnityCancelJobSchema.parse(rawInput);
+  ipcMain.handle('unity:cancel-job', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const { projectId, jobId } = UnityCancelJobSchema.parse(rawInput);
     const { unityBuildTest } = requireUnityServices();
-    return { cancelled: unityBuildTest.cancelJob(jobId) };
+    const project = projectService.getProject(projectId);
+    return { cancelled: unityBuildTest.cancelJob(projectId, jobId, project.rootPath) };
   });
 
-  ipcMain.handle('unity:install-pipeline', async (_ev, rawInput) => {
+  ipcMain.handle('unity:install-pipeline', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityInstallPipelineSchema.parse(rawInput);
     const { unityEnv } = requireUnityServices();
     const project = projectService.getProject(input.projectId);
@@ -1173,7 +1230,8 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return { job, workspace };
   });
 
-  ipcMain.handle('unity:invoke-pipeline', async (_ev, rawInput) => {
+  ipcMain.handle('unity:invoke-pipeline', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityInvokePipelineSchema.parse(rawInput);
     const { unityEnv } = requireUnityServices();
     const project = projectService.getProject(input.projectId);
@@ -1182,9 +1240,93 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return { job, workspace };
   });
 
-  ipcMain.handle('unity:propose-agent-action', async (_ev, rawInput) => {
+  ipcMain.handle('unity:propose-agent-action', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UnityProposeAgentActionSchema.parse(rawInput);
     const { unityEnv } = requireUnityServices();
     return unityEnv.buildAgentToolProposal(input);
+  });
+
+  // --- Phase 4.4: Trusted Identity & Shared Project Mind IPC Handlers ---
+  const identitySvc = services.identityService ?? new TrustedIdentityService({ db });
+  const sharedMindSvc =
+    services.sharedMindService ??
+    new SharedProjectMindService({
+      db,
+      identityService: identitySvc,
+      teamService,
+    });
+
+  ipcMain.handle('auth:status', async (ev) => {
+    assertTrustedIpcSender(ev, getWindow);
+    return identitySvc.getAuthConfigurationStatus();
+  });
+
+  ipcMain.handle('shared-mind:workspace', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const { projectId } = ProjectIdSchema.parse(rawInput);
+    return sharedMindSvc.getWorkspaceSnapshot(projectId);
+  });
+
+  ipcMain.handle('shared-mind:propose-entry', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = SharedMindProposeSchema.parse(rawInput);
+    const res = sharedMindSvc.proposeOrPublishEntry({
+      ...input,
+      actor: {
+        memberId: input.actorMemberId ?? null,
+        actorType: input.actorType ?? 'human',
+      },
+    });
+    return { entry: res.entry, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+  });
+
+  ipcMain.handle('shared-mind:verify-entry', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = SharedMindVerifySchema.parse(rawInput);
+    const res = sharedMindSvc.verifyOrRejectEntry({
+      ...input,
+      actor: { memberId: input.actorMemberId ?? null, actorType: 'human' },
+    });
+    return { entry: res.entry, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+  });
+
+  ipcMain.handle('shared-mind:update-entry', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = SharedMindUpdateSchema.parse(rawInput);
+    const res = sharedMindSvc.updateEntryWithVersionCheck({
+      ...input,
+      actor: { memberId: input.actorMemberId ?? null, actorType: input.actorType ?? 'human' },
+    });
+    return { ...res, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+  });
+
+  ipcMain.handle('shared-mind:resolve-conflict', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = SharedMindResolveConflictSchema.parse(rawInput);
+    const res = sharedMindSvc.resolveConflict({
+      ...input,
+      actor: { memberId: input.actorMemberId ?? null, actorType: 'human' },
+    });
+    return { conflict: res.conflict, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+  });
+
+  ipcMain.handle('shared-mind:eod-sync', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = SharedMindEodSyncSchema.parse(rawInput);
+    const res = sharedMindSvc.runEndOfDaySync({
+      ...input,
+      actor: { memberId: input.actorMemberId ?? null, actorType: 'human' },
+    });
+    return { checkpoint: res.checkpoint, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+  });
+
+  ipcMain.handle('shared-mind:retrieve-context', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = SharedMindRetrieveContextSchema.parse(rawInput);
+    return sharedMindSvc.retrieveRelevantContextForAgent({
+      ...input,
+      actor: { memberId: input.actorMemberId ?? null },
+    });
   });
 }

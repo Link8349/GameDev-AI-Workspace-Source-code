@@ -908,7 +908,14 @@ const safeUnityVersion = z
   .max(40)
   .regex(/^[0-9]{4}\.[0-9]+\.[0-9a-zA-Z]+$/, 'Invalid Unity version format');
 
-const safeUnityActor = z.string().trim().min(1).max(120);
+const safeUnityApprovalId = z
+  .string()
+  .trim()
+  .min(6)
+  .max(128)
+  .regex(/^uap_[a-zA-Z0-9_-]+$/, 'Invalid Unity approvalId format');
+
+const safeUnityMemberId = z.string().trim().min(1).max(128);
 
 export const UnityOperationKindEnum = z.enum([
   'inspect_environment',
@@ -925,97 +932,340 @@ export const UnityOperationKindEnum = z.enum([
   'pipeline_script_eval',
 ]);
 
-export const UnityListModulesSchema = z.object({
-  editorVersion: safeUnityVersion,
-});
+export const UnityApprovableOperationKindEnum = z.enum([
+  'open_project',
+  'create_project',
+  'install_editor',
+  'install_modules',
+  'build_player',
+  'run_tests',
+  'recompile_scripts',
+  'install_pipeline',
+  'invoke_pipeline_command',
+]);
 
-export const UnityOpenProjectSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  editorVersion: safeUnityVersion.nullable().optional(),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-});
+export const UnityProjectCreationProfileEnum = z.enum(['minimal_local', 'unity_prepared_local']);
 
-export const UnityCreateProjectSchema = z.object({
-  projectId: z.string().min(1).max(128).optional(),
-  targetPath: z
-    .string()
-    .trim()
-    .min(2)
-    .max(512)
-    .refine((val) => !val.includes('\0'), 'Invalid path'),
-  template: z.string().trim().max(80).nullable().optional(),
-  editorVersion: safeUnityVersion.nullable().optional(),
-  allowUnityCloud: z.boolean().optional(),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-});
+export const UnityListModulesSchema = z
+  .object({
+    editorVersion: safeUnityVersion,
+  })
+  .strict();
 
-export const UnityInstallEditorSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  version: safeUnityVersion,
-  modules: z
-    .array(z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,60}$/i, 'Invalid module identifier'))
-    .max(20)
-    .optional(),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-});
+export const UnityRequestApprovalSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    operationKind: UnityApprovableOperationKindEnum,
+    requesterType: z.enum(['human', 'agent', 'external_provider']).optional(),
+    requesterId: z.string().trim().min(1).max(128).optional(),
+    editorVersion: safeUnityVersion.nullable().optional(),
+    targetPath: z
+      .string()
+      .trim()
+      .min(2)
+      .max(512)
+      .refine((val) => !val.includes('\0'), 'Invalid path')
+      .optional(),
+    template: z.string().trim().max(80).nullable().optional(),
+    creationProfile: UnityProjectCreationProfileEnum.optional(),
+    confirmNonEmptyDirectory: z.boolean().optional(),
+    allowUnityCloud: z.boolean().optional(),
+    version: safeUnityVersion.optional(),
+    modules: z
+      .array(z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,60}$/i, 'Invalid module identifier'))
+      .max(20)
+      .optional(),
+    target: z.string().trim().regex(/^[A-Za-z0-9_-]{2,40}$/, 'Invalid build target').optional(),
+    buildProfile: z.string().trim().max(120).nullable().optional(),
+    outputPath: safeRelativePath.optional(),
+    confirmOverwrite: z.boolean().optional(),
+    mode: z.enum(['editmode', 'playmode']).optional(),
+    testFilter: z.string().trim().max(160).nullable().optional(),
+    packageVersion: z.string().trim().max(40).nullable().optional(),
+    allowAgentSkillInstall: z.boolean().optional(),
+    group: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command group').optional(),
+    command: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command name').optional(),
+    args: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+    timeoutMs: z.number().int().min(5_000).max(1_800_000).optional(),
+  })
+  .strict();
 
-export const UnityBuildSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  target: z.string().trim().regex(/^[A-Za-z0-9_-]{2,40}$/, 'Invalid build target'),
-  buildProfile: z.string().trim().max(120).nullable().optional(),
-  outputPath: safeRelativePath,
-  confirmOverwrite: z.boolean().optional(),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-  timeoutMs: z.number().int().min(10_000).max(1_800_000).optional(),
-});
+export const UnityDecideApprovalSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    approvalId: safeUnityApprovalId,
+    decision: z.enum(['approve', 'reject']),
+    approverMemberId: safeUnityMemberId,
+    approveAgentSkillInstall: z.boolean().optional(),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
 
-export const UnityTestRunSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  mode: z.enum(['editmode', 'playmode']),
-  testFilter: z.string().trim().max(160).nullable().optional(),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-  timeoutMs: z.number().int().min(10_000).max(1_800_000).optional(),
-});
+export const UnityRevokeApprovalSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    approvalId: safeUnityApprovalId,
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
 
-export const UnityRecompileSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-});
+export const UnityOpenProjectSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    editorVersion: safeUnityVersion.nullable().optional(),
+    approvalId: safeUnityApprovalId,
+  })
+  .strict();
 
-export const UnityCancelJobSchema = z.object({
-  jobId: z.string().trim().min(1).max(128),
-});
+export const UnityCreateProjectSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    targetPath: z
+      .string()
+      .trim()
+      .min(2)
+      .max(512)
+      .refine((val) => !val.includes('\0'), 'Invalid path'),
+    template: z.string().trim().max(80).nullable().optional(),
+    editorVersion: safeUnityVersion.nullable().optional(),
+    creationProfile: UnityProjectCreationProfileEnum.optional(),
+    confirmNonEmptyDirectory: z.boolean().optional(),
+    allowUnityCloud: z.boolean().optional(),
+    approvalId: safeUnityApprovalId,
+  })
+  .strict();
 
-export const UnityInstallPipelineSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  packageVersion: z.string().trim().max(40).nullable().optional(),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-});
+export const UnityInstallEditorSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    version: safeUnityVersion,
+    modules: z
+      .array(z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,60}$/i, 'Invalid module identifier'))
+      .max(20)
+      .optional(),
+    approvalId: safeUnityApprovalId,
+  })
+  .strict();
 
-export const UnityInvokePipelineSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  group: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command group'),
-  command: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command name'),
-  args: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
-  explicitCodeExecutionApproved: z.boolean().optional(),
-  approvalGranted: z.boolean(),
-  approvedBy: safeUnityActor.nullable().optional(),
-  timeoutMs: z.number().int().min(5_000).max(300_000).optional(),
-});
+export const UnityBuildSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    target: z.string().trim().regex(/^[A-Za-z0-9_-]{2,40}$/, 'Invalid build target'),
+    buildProfile: z.string().trim().max(120).nullable().optional(),
+    outputPath: safeRelativePath,
+    confirmOverwrite: z.boolean().optional(),
+    approvalId: safeUnityApprovalId,
+    timeoutMs: z.number().int().min(10_000).max(1_800_000).optional(),
+  })
+  .strict();
 
-export const UnityProposeAgentActionSchema = z.object({
-  projectId: z.string().min(1).max(128),
-  operationKind: UnityOperationKindEnum,
-  title: z.string().trim().min(2).max(200),
-  rationale: z.string().trim().min(2).max(1000),
-  parameters: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
-  affectedFiles: z.array(z.string().max(400)).max(24).optional(),
-});
+export const UnityTestRunSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    mode: z.enum(['editmode', 'playmode']),
+    testFilter: z.string().trim().max(160).nullable().optional(),
+    approvalId: safeUnityApprovalId,
+    timeoutMs: z.number().int().min(10_000).max(1_800_000).optional(),
+  })
+  .strict();
+
+export const UnityRecompileSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    approvalId: safeUnityApprovalId,
+  })
+  .strict();
+
+export const UnityCancelJobSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    jobId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export const UnityInstallPipelineSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    packageVersion: z.string().trim().max(40).nullable().optional(),
+    allowAgentSkillInstall: z.boolean().optional(),
+    approvalId: safeUnityApprovalId,
+  })
+  .strict();
+
+export const UnityInvokePipelineSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    group: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command group'),
+    command: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/, 'Invalid pipeline command name'),
+    args: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+    approvalId: safeUnityApprovalId,
+    timeoutMs: z.number().int().min(5_000).max(300_000).optional(),
+  })
+  .strict();
+
+export const UnityProposeAgentActionSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    operationKind: UnityOperationKindEnum,
+    title: z.string().trim().min(2).max(200),
+    rationale: z.string().trim().min(2).max(1000),
+    parameters: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+    affectedFiles: z.array(z.string().max(400)).max(24).optional(),
+  })
+  .strict();
+
+// --- Phase 4.4: Trusted Identity & Shared Project Mind Schemas ---
+
+export const SharedMindCategoryEnum = z.enum([
+  'project_identity_goals',
+  'architecture_decisions',
+  'game_design_mechanics',
+  'art_direction_assets',
+  'animation_rigging',
+  'unity_engine_config',
+  'files_module_relationships',
+  'development_standards',
+  'active_tasks_ownership',
+  'current_project_state',
+  'known_bugs_limitations',
+  'build_test_history',
+  'approval_recovery_history',
+  'decisions_rationale',
+  'team_knowledge_handoffs',
+]);
+
+export const SharedMindKnowledgeKindEnum = z.enum([
+  'verified_fact',
+  'human_approved_decision',
+  'agent_proposal',
+  'unverified_hypothesis',
+  'superseded',
+]);
+
+export const SharedMindSourceRefSchema = z
+  .object({
+    kind: z.enum(['file', 'git_commit', 'snapshot', 'task', 'approval', 'doc_section', 'test_report']),
+    ref: z.string().trim().min(1).max(400),
+    label: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+export const SharedMindProposeSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    teamId: z.string().min(1).max(128).optional(),
+    category: SharedMindCategoryEnum,
+    title: z.string().trim().min(2).max(200),
+    content: z.string().trim().min(4).max(12_000),
+    sourceRefs: z.array(SharedMindSourceRefSchema).max(20).optional(),
+    sourceCommit: z.string().trim().max(64).nullable().optional(),
+    sourceFileHashes: z.record(z.string().max(300), z.string().max(128)).optional(),
+    knowledgeKind: SharedMindKnowledgeKindEnum.optional(),
+    publishAsCanonical: z.boolean().optional(),
+    idempotencyKey: z.string().trim().min(1).max(160).optional(),
+    actorMemberId: z.string().trim().max(128).optional(),
+    actorType: z.enum(['human', 'agent']).optional(),
+  })
+  .strict();
+
+export const SharedMindVerifySchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    entryId: z.string().trim().min(1).max(128),
+    decision: z.enum(['verify', 'reject']),
+    note: z.string().trim().max(600).optional(),
+    actorMemberId: z.string().trim().max(128).optional(),
+  })
+  .strict();
+
+export const SharedMindUpdateSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    entryId: z.string().trim().min(1).max(128),
+    baseVersion: z.number().int().min(0).max(1_000_000),
+    title: z.string().trim().min(2).max(200),
+    content: z.string().trim().min(4).max(12_000),
+    sourceRefs: z.array(SharedMindSourceRefSchema).max(20).optional(),
+    sourceCommit: z.string().trim().max(64).nullable().optional(),
+    idempotencyKey: z.string().trim().min(1).max(160).optional(),
+    actorMemberId: z.string().trim().max(128).optional(),
+    actorType: z.enum(['human', 'agent']).optional(),
+  })
+  .strict();
+
+export const SharedMindResolveConflictSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    conflictId: z.string().trim().min(1).max(128),
+    resolution: z.enum(['keep_server', 'accept_incoming', 'merged']),
+    mergedTitle: z.string().trim().max(200).optional(),
+    mergedContent: z.string().trim().max(12_000).optional(),
+    resolutionNote: z.string().trim().max(600).optional(),
+    actorMemberId: z.string().trim().max(128).optional(),
+  })
+  .strict();
+
+export const SharedMindSyncDeltaSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    sinceSeq: z.number().int().min(0).max(10_000_000),
+    clientId: z.string().trim().max(128).optional(),
+    actorMemberId: z.string().trim().max(128).optional(),
+  })
+  .strict();
+
+export const SharedMindReconcileOfflineSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    lastAckedSeq: z.number().int().min(0).max(10_000_000),
+    actorMemberId: z.string().trim().max(128).optional(),
+    queuedOperations: z
+      .array(
+        z
+          .object({
+            idempotencyKey: z.string().trim().min(1).max(160),
+            operation: z.enum(['propose_entry', 'update_entry', 'verified_project_event']),
+            entryId: z.string().trim().max(128).optional(),
+            baseVersion: z.number().int().min(0).optional(),
+            category: SharedMindCategoryEnum,
+            title: z.string().trim().min(2).max(200),
+            content: z.string().trim().min(2).max(12_000),
+            sourceRefs: z.array(SharedMindSourceRefSchema).max(20).optional(),
+            sourceCommit: z.string().trim().max(64).nullable().optional(),
+            knowledgeKind: SharedMindKnowledgeKindEnum.optional(),
+            queuedAt: z.string().trim().min(1).max(64),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+
+export const SharedMindEodSyncSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    teamId: z.string().min(1).max(128).optional(),
+    summary: z.string().trim().min(4).max(4000),
+    completedWork: z.array(z.string().trim().max(400)).max(30).optional(),
+    incompleteWork: z.array(z.string().trim().max(400)).max(30).optional(),
+    blockers: z.array(z.string().trim().max(400)).max(30).optional(),
+    recommendedNextSteps: z.array(z.string().trim().max(400)).max(30).optional(),
+    mustNotChange: z.array(z.string().trim().max(400)).max(30).optional(),
+    unresolvedQuestions: z.array(z.string().trim().max(400)).max(30).optional(),
+    checkpointType: z.enum(['eod_handoff', 'manual', 'recovery']).optional(),
+    actorMemberId: z.string().trim().max(128).optional(),
+  })
+  .strict();
+
+export const SharedMindRetrieveContextSchema = z
+  .object({
+    projectId: z.string().min(1).max(128),
+    query: z.string().trim().max(500).optional(),
+    categories: z.array(SharedMindCategoryEnum).max(15).optional(),
+    tokenBudget: z.number().int().min(256).max(32_000).optional(),
+    includeProposed: z.boolean().optional(),
+    actorMemberId: z.string().trim().max(128).optional(),
+  })
+  .strict();
+
 

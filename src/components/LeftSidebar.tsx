@@ -24,6 +24,7 @@ import {
   Pencil,
   Users,
   BookOpen,
+  Brain,
   Cloud,
   Bot,
 } from 'lucide-react';
@@ -842,6 +843,7 @@ export function LeftSidebar({
                 {(
                   [
                     { id: 'overview', label: 'Team Workspace', icon: Users },
+                    { id: 'shared-mind', label: 'Shared Project Mind', icon: Brain },
                     { id: 'members', label: 'Team Members & Agents', icon: Bot },
                     { id: 'knowledge', label: 'Shared Knowledge', icon: BookOpen },
                     { id: 'sync', label: 'Synchronization', icon: Cloud },

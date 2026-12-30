@@ -113,6 +113,123 @@ export const DEFAULT_RESTRICTED_OPERATIONS: ExecutionOperationKind[] = [
   'git_revert',
 ];
 
+const BLOCKED_SHELL_EXECUTABLES = new Set([
+  'sh',
+  'bash',
+  'zsh',
+  'dash',
+  'ksh',
+  'fish',
+  'cmd',
+  'cmd.exe',
+  'powershell',
+  'powershell.exe',
+  'pwsh',
+  'pwsh.exe',
+  'wscript',
+  'wscript.exe',
+  'cscript',
+  'cscript.exe',
+  'mshta',
+  'mshta.exe',
+  'rundll32',
+  'rundll32.exe',
+]);
+
+const FORBIDDEN_EXECUTION_FLAGS = [
+  '--yolo',
+  '--skip-approval',
+  '--dangerously-skip-permissions',
+  '--bypass-permissions',
+  '--enable-lan',
+  '--allow-remote',
+  '--bind-all',
+  '--expose-network',
+  '--enable-player-pipeline',
+];
+
+export function isUnityCSharpScriptPath(relativePath: string): boolean {
+  return relativePath.trim().toLowerCase().endsWith('.cs');
+}
+
+export function isUnityEditorScriptPath(relativePath: string): boolean {
+  const normalized = relativePath.replace(/\\/g, '/').toLowerCase();
+  return normalized.endsWith('.cs') && /(?:^|\/)editor\//.test(normalized);
+}
+
+/**
+ * Validates executables and arguments for generic `shell_command` steps and `command_test`
+ * verification criteria so neither path can bypass Unity CLI approval, invoke `unity command script eval`,
+ * launch interactive shell wrappers, or bind Unity Pipeline to non-localhost addresses.
+ */
+export function validateExecutionCommandSafety(
+  command: string,
+  args: readonly string[],
+): { ok: true } | { ok: false; reason: string } {
+  const trimmedCmd = command.trim();
+  if (!trimmedCmd) {
+    return { ok: false, reason: 'Command executable must not be empty.' };
+  }
+  if (/[\0\r\n]/.test(trimmedCmd)) {
+    return { ok: false, reason: 'Command executable contains invalid control characters.' };
+  }
+  const baseName = path.basename(trimmedCmd).toLowerCase();
+  if (BLOCKED_SHELL_EXECUTABLES.has(baseName)) {
+    return {
+      ok: false,
+      reason: `Raw shell interpreter "${baseName}" is blocked in execution and verification commands to prevent command injection and approval bypass.`,
+    };
+  }
+
+  const normalizedArgs = args.map((a) => String(a));
+  for (let i = 0; i < normalizedArgs.length; i += 1) {
+    const arg = normalizedArgs[i];
+    if (/[\0\r\n]/.test(arg)) {
+      return { ok: false, reason: 'Command argument contains NUL or newline characters.' };
+    }
+    const lower = arg.trim().toLowerCase();
+    for (const flag of FORBIDDEN_EXECUTION_FLAGS) {
+      if (lower === flag || lower.startsWith(`${flag}=`)) {
+        return { ok: false, reason: `Forbidden security-bypass flag "${arg}" is blocked.` };
+      }
+    }
+    if (
+      (lower === '--bind' || lower === '-b' || lower === '--host') &&
+      normalizedArgs[i + 1] &&
+      /^(0\.0\.0\.0|::|\*)$/i.test(normalizedArgs[i + 1].trim())
+    ) {
+      return { ok: false, reason: 'Non-loopback network binding flags are blocked.' };
+    }
+    if (/^--(?:bind|host)=(0\.0\.0\.0|::|\*)$/i.test(lower)) {
+      return { ok: false, reason: 'Non-loopback network binding flags are blocked.' };
+    }
+  }
+
+  // Block `unity command script eval` and unauthorized direct `unity` mutations in generic execution paths
+  const isUnityBinary = baseName === 'unity' || baseName === 'unity.exe' || baseName === 'unity.cmd';
+  const joinedLower = [baseName, ...normalizedArgs.map((a) => a.trim().toLowerCase())].join(' ');
+  if (/\bcommand\s+script\s+eval\b/.test(joinedLower)) {
+    return {
+      ok: false,
+      reason:
+        'Arbitrary C# execution via `unity command script eval` is permanently disabled across all execution paths.',
+    };
+  }
+  if (isUnityBinary) {
+    const sub = normalizedArgs[0]?.trim().toLowerCase() ?? '';
+    const readOnlyUnitySub = new Set(['--version', '--help', 'editors', 'modules', 'auth', 'license', 'status']);
+    if (!readOnlyUnitySub.has(sub)) {
+      return {
+        ok: false,
+        reason:
+          `Consequential Unity CLI command "unity ${sub}" cannot run through generic command execution; it must use the dedicated main-process Unity approval workflow.`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
 export class ExecutionAuthorizationError extends Error {
   public readonly code:
     | 'ROLE_DENIED'
@@ -1169,18 +1286,25 @@ export class DeterministicExecutionController {
     const plannedSteps: PlannedExecutionStep[] = input.steps.map((step, index) => {
       const normTarget = this.assertSafeRelativePath(accessor, step.targetPath);
       const normSecondary = step.secondaryPath ? this.assertSafeRelativePath(accessor, step.secondaryPath) : undefined;
-      const requiresSensitive = SENSITIVE_EXECUTION_OPERATIONS.has(step.operationType);
+      const isMutatingCSharp =
+        (step.operationType === 'file_create' || step.operationType === 'file_modify') &&
+        isUnityCSharpScriptPath(normTarget);
+      const isEditorCSharp = isMutatingCSharp && isUnityEditorScriptPath(normTarget);
+      const requiresSensitive = SENSITIVE_EXECUTION_OPERATIONS.has(step.operationType) || isEditorCSharp;
       const isNonIdempotent = NON_IDEMPOTENT_SIDE_EFFECT_OPERATIONS.has(step.operationType);
       const stepId = `step_${index + 1}_${crypto.createHash('sha256').update(`${taskId}:${index}:${normTarget}`).digest('hex').slice(0, 8)}`;
       const idempotencyKey =
         step.idempotencyKey?.trim() ||
         `${taskId}:step_${index + 1}:${step.operationType}:${normTarget}`;
+      const csharpDisclosure = isMutatingCSharp
+        ? ' [SECURITY NOTICE: Modifying Unity C# scripts triggers code compilation/execution in Unity Editor on domain reload; file snapshots restore source code only and cannot reverse Editor runtime side effects.]'
+        : '';
 
       return {
         id: stepId,
         index,
         title: step.title,
-        description: step.description,
+        description: `${step.description}${csharpDisclosure}`,
         operationType: step.operationType,
         toolName: step.toolName?.trim() || this.defaultToolNameForOperation(step.operationType),
         targetPath: normTarget,
@@ -1233,6 +1357,13 @@ export class DeterministicExecutionController {
     const requiredApprovals: string[] = [];
     if (executionMode === 'controlled' || executionMode === 'strict_deterministic') {
       requiredApprovals.push('execution_plan_approval');
+    }
+    const hasCommandTestCriteria = validationCriteria.some((c) => c.kind === 'command_test');
+    if (hasCommandTestCriteria) {
+      requiredApprovals.push('command_test_verification');
+    }
+    if (plannedSteps.some((s) => (s.operationType === 'file_create' || s.operationType === 'file_modify') && isUnityCSharpScriptPath(s.targetPath))) {
+      requiredApprovals.push('unity_csharp_execution_disclosure');
     }
     for (const s of plannedSteps) {
       if (s.requiresSensitiveApproval) {
@@ -1326,6 +1457,21 @@ export class DeterministicExecutionController {
           `Planned step "${step.title}" targets "${step.targetPath}", which is outside declared targetFiles.`,
         );
       }
+      if (step.operationType === 'shell_command' && step.commandArgs && step.commandArgs.length > 0) {
+        const cmdSafety = validateExecutionCommandSafety(step.commandArgs[0], step.commandArgs.slice(1));
+        if (!cmdSafety.ok) {
+          validationIssues.push(`Unsafe shell_command step "${step.title}": ${cmdSafety.reason}`);
+        }
+      }
+    }
+
+    for (const criterion of validationCriteria) {
+      if (criterion.kind === 'command_test' && criterion.command?.trim()) {
+        const cmdSafety = validateExecutionCommandSafety(criterion.command, criterion.args ?? []);
+        if (!cmdSafety.ok) {
+          validationIssues.push(`Unsafe command_test criterion "${criterion.label}": ${cmdSafety.reason}`);
+        }
+      }
     }
 
     if (validationIssues.length > 0) {
@@ -1353,7 +1499,7 @@ export class DeterministicExecutionController {
     }
 
     // 4c. Route based on Execution Mode
-    const hasSensitiveSteps = plannedSteps.some((s) => s.requiresSensitiveApproval);
+    const hasSensitiveSteps = plannedSteps.some((s) => s.requiresSensitiveApproval) || hasCommandTestCriteria;
     if (executionMode === 'flexible' && !hasSensitiveSteps) {
       // Flexible mode permits routine non-destructive steps within granted permissions
       task.approvedStepIds = plannedSteps.map((s) => s.id);
@@ -1816,6 +1962,11 @@ export class DeterministicExecutionController {
         const msg = 'Approved shell_command step is missing an executable in commandArgs[0].';
         this.recordDeniedToolCall(task, input, normalizedPath, 'rejected', msg, startMs);
         throw new ExecutionAuthorizationError('COMMAND_DENIED', msg);
+      }
+      const cmdSafety = validateExecutionCommandSafety(argv[0], argv.slice(1));
+      if (!cmdSafety.ok) {
+        this.recordDeniedToolCall(task, input, normalizedPath, 'rejected', cmdSafety.reason, startMs);
+        throw new ExecutionAuthorizationError('COMMAND_DENIED', cmdSafety.reason);
       }
       if (input.accessor.mode === 'disk') {
         const [bin, ...args] = argv;
@@ -2900,49 +3051,92 @@ export class DeterministicExecutionController {
             toolUnavailable: true,
             details: 'Verification tool command is missing or unconfigured.',
           });
-        } else if (accessor.mode !== 'disk') {
+        } else if (!task.approvedPlanHash) {
           checks.push({
             criterionId: criterion.id,
             label: criterion.label,
             passed: false,
-            toolUnavailable: true,
-            details: `Verification tool "${cmd}" is unavailable in virtual preview mode.`,
+            toolUnavailable: false,
+            details: `Blocked command_test "${cmd}": task plan has no verified approval hash.`,
           });
         } else {
-          try {
-            const { stdout } = await execFileAsync(cmd, args, {
-              cwd: accessor.projectRoot,
-              shell: false,
-              timeout: 15_000,
-              maxBuffer: 1024 * 1024,
+          const cmdSafety = validateExecutionCommandSafety(cmd, args);
+          if (!cmdSafety.ok) {
+            this.db.insertActivityLog({
+              id: `act_${crypto.randomUUID().slice(0, 12)}`,
+              projectId: task.projectId,
+              taskId: task.id,
+              actor: 'system',
+              eventType: 'approval_rejected',
+              summary: `Blocked unsafe command_test "${cmd}": ${cmdSafety.reason}`,
+              targetPath: accessor.projectRoot,
+              result: 'rejected',
+              details: JSON.stringify({ criterionId: criterion.id, command: cmd, args }),
+              timestamp: new Date().toISOString(),
             });
             checks.push({
               criterionId: criterion.id,
               label: criterion.label,
-              passed: true,
+              passed: false,
               toolUnavailable: false,
-              details: `Verification tool "${cmd}" exited 0${stdout ? `: ${String(stdout).trim().slice(0, 160)}` : ''}`,
+              details: `Security policy blocked verification command "${cmd}": ${cmdSafety.reason}`,
             });
-          } catch (err) {
-            const e = err as NodeJS.ErrnoException & { code?: string | number; stderr?: string; stdout?: string };
-            const isUnavailable = e.code === 'ENOENT' || e.code === 'EACCES' || e.code === 'ENOTDIR';
-            if (isUnavailable) {
-              checks.push({
-                criterionId: criterion.id,
-                label: criterion.label,
-                passed: false,
-                toolUnavailable: true,
-                details: `Verification tool unavailable: "${cmd}" (${String(e.code)})`,
+          } else if (accessor.mode !== 'disk') {
+            checks.push({
+              criterionId: criterion.id,
+              label: criterion.label,
+              passed: false,
+              toolUnavailable: true,
+              details: `Verification tool "${cmd}" is unavailable in virtual preview mode.`,
+            });
+          } else {
+            try {
+              const { stdout } = await execFileAsync(cmd, args, {
+                cwd: accessor.projectRoot,
+                shell: false,
+                timeout: 15_000,
+                maxBuffer: 1024 * 1024,
               });
-            } else {
-              const outputSnippet = String(e.stderr || e.stdout || e.message || 'non-zero exit').trim().slice(0, 240);
+              this.db.insertActivityLog({
+                id: `act_${crypto.randomUUID().slice(0, 12)}`,
+                projectId: task.projectId,
+                taskId: task.id,
+                actor: 'system',
+                eventType: 'tool_call',
+                summary: `Verification command_test "${cmd}" exited 0`,
+                targetPath: accessor.projectRoot,
+                result: 'success',
+                details: JSON.stringify({ criterionId: criterion.id, command: cmd, args }),
+                timestamp: new Date().toISOString(),
+              });
               checks.push({
                 criterionId: criterion.id,
                 label: criterion.label,
-                passed: false,
+                passed: true,
                 toolUnavailable: false,
-                details: `Mandatory verification test "${cmd}" failed (code ${String(e.code ?? 'error')}): ${outputSnippet}`,
+                details: `Verification tool "${cmd}" exited 0${stdout ? `: ${String(stdout).trim().slice(0, 160)}` : ''}`,
               });
+            } catch (err) {
+              const e = err as NodeJS.ErrnoException & { code?: string | number; stderr?: string; stdout?: string };
+              const isUnavailable = e.code === 'ENOENT' || e.code === 'EACCES' || e.code === 'ENOTDIR';
+              if (isUnavailable) {
+                checks.push({
+                  criterionId: criterion.id,
+                  label: criterion.label,
+                  passed: false,
+                  toolUnavailable: true,
+                  details: `Verification tool unavailable: "${cmd}" (${String(e.code)})`,
+                });
+              } else {
+                const outputSnippet = String(e.stderr || e.stdout || e.message || 'non-zero exit').trim().slice(0, 240);
+                checks.push({
+                  criterionId: criterion.id,
+                  label: criterion.label,
+                  passed: false,
+                  toolUnavailable: false,
+                  details: `Mandatory verification test "${cmd}" failed (code ${String(e.code ?? 'error')}): ${outputSnippet}`,
+                });
+              }
             }
           }
         }
