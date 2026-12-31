@@ -8,13 +8,17 @@
     "type": "git",
     "url": "https://github.com/Link8349/GameDev-AI-Workspace-Source-code.git"
   },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "type": "module",
   "main": "dist-electron/main/index.cjs",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "tsx server.ts",
-    "build": "node scripts/build-windows-zip.mjs && vite build",
+    "start": "node scripts/start-server.mjs",
+    "build": "node scripts/build-windows-zip.mjs && vite build && node scripts/build-server.mjs",
     "build:zip": "node scripts/build-windows-zip.mjs",
+    "build:server": "node scripts/build-server.mjs",
     "build:electron": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron.mjs",
     "gen:dev-context": "node scripts/generate-dev-context.mjs",
     "package:win": "npm run build && npm run build:electron && electron-builder --config electron/electron-builder.json --win --x64 --publish never",
@@ -23,7 +27,7 @@
     "verify:release-artifacts": "node scripts/verify-release-artifacts.mjs",
     "test": "tsx --test tests/*.test.ts",
     "preview": "vite preview",
-    "clean": "rm -rf dist dist-electron release server.js",
+    "clean": "rm -rf dist dist-electron dist-server release server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
