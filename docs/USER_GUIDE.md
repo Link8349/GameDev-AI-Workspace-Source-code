@@ -1,7 +1,7 @@
 # GameDev AI Workspace — Operational User Guide
 
-**Documentation Version:** `v1.2.0`  
-**Target Release Scope:** v1.2.0 (Native Unity CLI & Optional Unity Pipeline Integration; Complete Beginner Operational User Guide; Animation Art Studio with 2D Frame-by-Frame, Module B: 2D Skeletal Animation, and Module C: 3D Character Animation Active; Token Benchmark & Context Engineering Lab; Project Art Direction System; Hybrid Native Gemini + Orca Execution Architecture; Deterministic Execution Framework; Safe Git Worktrees; and Team Collaboration)
+**Documentation Version:** `v1.2.1`  
+**Target Release Scope:** v1.2.1 (Windows 11 Auto-Updater & GitHub Releases Pipeline; Security Hardening; Native Unity CLI & Optional Unity Pipeline Integration; Complete Beginner Operational User Guide; Animation Art Studio with 2D Frame-by-Frame, Module B: 2D Skeletal Animation, and Module C: 3D Character Animation Active; Token Benchmark & Context Engineering Lab; Project Art Direction System; Hybrid Native Gemini + Orca Execution Architecture; Deterministic Execution Framework; Safe Git Worktrees; and Team Collaboration)
 
 > **Truthfulness Policy:** This guide documents ONLY features that exist and operate in the current codebase. Every capability is explicitly labeled using one of four statuses:
 > - **Available** — Implemented and functional in the current release.
@@ -80,7 +80,7 @@
 | Cloud Generation Providers, Cost Controls & Budgets (Chapter L) | **Available with limitations** *(Requires external configuration or credentials)* | Provider registry with `gemini_cloud_image` (`GEMINI_API_KEY` server-side only; raster visual only, `supportsStructuredSkeletalRig: false`, `supportsStructured3DMotion: false`), `local_skeletal_2d_authoring`, `local_motion_3d_authoring` ($0 cloud cost, `supportsStructured3DMotion: true`, `supportsReferenceVideoToMotion: false`, `supportsNativeFbxExport: false`), `local_test_fixture_2d`, `local_test_fixture_3d` (non-production fixtures), `planned_3d_motion_cloud` (`BLOCKED_BY_MISSING_CREDENTIALS`), per-job/project/user budget limits (`COST_LIMIT_REACHED`), idempotency deduplication, and local vs remote cancellation tracking. |
 | Token Benchmark & Context Engineering Lab (Chapter M) | **Available with limitations** | Runs reproducible Benchmark Suites (A–H; Suite D Blender is explicitly Deferred), compares context-engineering strategies in the Context Engineering Lab, enforces token Governance & Budgets, exports JSON/Markdown reports, and distinguishes `Provider-Reported`, `Locally Estimated`, and `Workflow Proxy` provenance without fabricating provider metrics. |
 | Native Unity CLI & Optional Unity Pipeline Integration (Chapter N) | **Available with limitations** *(Requires external configuration or credentials)* | Official standalone `unity` CLI detection (`GAMEDEV_UNITY_CLI_BIN` → `UNITY_CLI_PATH` → `PATH`), dynamic `--help` & per-subcommand capability probing, installed Editor & `ProjectVersion.txt` compatibility, main-process persisted RBAC approval authority (`Owner`/`Lead`/`Developer`; `Reviewer` rejected), local-only project profiles (`--no-cloud --bare` default vs `--no-cloud`), collision-checked Builds, Edit/Play Mode NUnit Tests, Optional Unity Pipeline (`com.unity.pipeline >= 0.8.0`, Unity 6.0+ / `6000.0+`, OS-verified `127.0.0.1` localhost-only, `unity auth` preflight, Agent Skill consent, pre-change `Packages/manifest.json` snapshot, `unity command script eval` permanently disabled), and 5 Gemini Agent Unity proposal presets. Requires user-installed `unity` CLI & Unity Editor on Windows 11 Desktop; Browser Preview honestly reports `Not Detected`. |
-| Help, Settings, Modals, Utilities & Status Indicators (Chapter O) | **Available** | Beginner-friendly searchable manual (`v1.2.0`), category filters, Glossary, Troubleshooting Playbook, Contextual Help tooltips, Destructive Action confirmation modals (Cancel focused by default), Markdown export, and Print/PDF. |
+| Help, Settings, Modals, Utilities & Status Indicators (Chapter O) | **Available** | Beginner-friendly searchable manual (`v1.2.1`), category filters, Glossary, Troubleshooting Playbook, Contextual Help tooltips, Destructive Action confirmation modals (Cancel focused by default), Markdown export, and Print/PDF. |
 | Desktop Auto-Updater (Windows 11) | **Available with limitations** | Full Windows 11 auto-update pipeline implemented: `electron-updater` service, Top Bar status indicator, Desktop Updates modal (`Top Bar → Updates`), approval-gated download progress, pre-install safety guards, pre-update SQLite backup, and GitHub Actions `v*` tag release workflow (`.github/workflows/release.yml` publishing NSIS Setup, `.blockmap`, `latest.yml`, Portable `.exe`, and `SHA256SUMS.txt`; see `docs/RELEASE_AND_AUTO_UPDATE.md`). Releases ship as `Unsigned QA Build` until Windows Authenticode secrets (`WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD`) are configured in GitHub Actions, and live Windows 11 installer verification requires a real `v*` tag release on Windows 11. |
 
 ---
@@ -563,7 +563,7 @@ An AI Agent with live Unity Editor or shell access is a **privileged operator** 
 - **Search Bar**: Filters all Chapters (A–O), Tutorials (1–15), Glossary entries, and Troubleshooting tips live.
 - **Category Filter Tabs & Quick-Jump Buttons**: Jump directly to **5-Min Quickstart**, **Git Sync Guide (Tutorial 15)**, **Unity CLI Guide (Chapter N)**, **Glossary**, or **Troubleshooting**.
 - **Contextual Help (`?`) Buttons**: Inline popovers across Execution, Unity CLI, Art Direction, and Animation Studio with direct links into the matching chapter.
-- **Export `.md` & Print / PDF**: Export the complete `v1.2.0` manual to Markdown or save as PDF.
+- **Export `.md` & Print / PDF**: Export the complete `v1.2.1` manual to Markdown or save as PDF.
 
 ### O.2 Modals & Dialogs Reference
 1. **Register Local Game Project** (`Top Bar → Register Project`): Registers a local disk folder (Desktop) or virtual project (Browser Preview, persisted in `localStorage` across reloads) with Unity, Unreal, or Custom engine selection. Inputs and errors reset cleanly on reopen.
@@ -585,7 +585,7 @@ An AI Agent with live Unity Editor or shell access is a **privileged operator** 
 
 ## Practical Tutorials and End-to-End Workflows
 
-> **Note:** Tutorials 1–15 cover all verified workflows implemented through v1.2.0 (Project Setup, Deterministic Execution, Approvals, Recovery, Team Collaboration, Art Direction, 2D/Skeletal/3D Animation Studio, Unity Export, Asset Lineage, Recipes, Local Operation Replay, Native Unity CLI & Pipeline, 5-Minute Beginner Quickstart, and Full Git Remote Sync & Conflict Resolution). VFX & Environment Animation remains **Planned / Not yet implemented** for Global Phase 7.
+> **Note:** Tutorials 1–15 cover all verified workflows implemented through v1.2.1 (Project Setup, Deterministic Execution, Approvals, Recovery, Team Collaboration, Art Direction, 2D/Skeletal/3D Animation Studio, Unity Export, Asset Lineage, Recipes, Local Operation Replay, Native Unity CLI & Pipeline, 5-Minute Beginner Quickstart, and Full Git Remote Sync & Conflict Resolution). VFX & Environment Animation remains **Planned / Not yet implemented** for Global Phase 7.
 
 ### Tutorial 1: Connecting a New Unity Project and Asking the Agent to Analyze It
 

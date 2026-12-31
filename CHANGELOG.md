@@ -2,6 +2,20 @@
 
 All notable changes to **GameDev AI Workspace** are documented in this file.
 
+## [1.2.1] - 2026-12-31
+
+### Added
+- **Windows 11 Auto-Updater & Release Pipeline:** Added `electron-updater` integration targeting GitHub Releases with NSIS differential `.blockmap` updates, manual approval gates for Download and Install, pre-update SQLite database backup, active-work safety checks, Portable release notifications, and automated `.github/workflows/release.yml` verification (`latest.yml`, SHA-512, `SHA256SUMS.txt`, and `RELEASE_NOTES.md`).
+- **Git Remote Sync Guide:** Added Tutorial 15 covering Git remote configuration, pull/push, and conflict resolution in both the in-app Help workspace and `docs/USER_GUIDE.md`.
+
+### Security
+- **API Network & Authentication Hardening:** Bound the Express server to `127.0.0.1` by default (honoring `HOST` / Cloud Run `K_SERVICE`), rejected non-loopback state-changing requests missing an `Origin` header with `403`, required authentication on state-changing `/api/team/*`, `/api/execution/*`, `/api/art-direction/*`, `/api/animation/*`, and `/api/tokens/*` endpoints, made `GET /api/team/workspace/:projectId` strictly read-only, and added bounded SSE client limits.
+- **Server-Derived RBAC Identity:** Derived team actor identity from the authenticated session (and trusted local identity in Electron main process) instead of trusting client-supplied `actorMemberId`.
+- **Electron Window Navigation & IPC Origin Guards:** Added `will-navigate`, `will-redirect`, `will-attach-webview`, and `setWindowOpenHandler` allow-list guards on the Electron main window, and tightened `isTrustedRendererOrigin()` to match the exact resolved `dist/index.html` path.
+
+### Fixed
+- **CI Lockfile & Documentation Sync:** Synchronized `package-lock.json` (including `electron-updater` and database/auth packages) so `npm ci` passes cleanly across all workflows, aligned migration range documentation to `Migrations 001–013`, updated documentation completeness tests, and added `saved-versions/` and `*.sqlite*` to `.gitignore`.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

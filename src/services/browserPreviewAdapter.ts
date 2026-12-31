@@ -836,7 +836,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     return {
       runtime: 'browser-preview' as const,
       platform: 'web-sandbox',
-      appVersion: '1.2.0',
+      appVersion: '1.2.1',
     };
   }
 
@@ -845,7 +845,7 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
       status: 'unsupported',
       distribution: 'browser_preview',
       autoUpdateSupported: false,
-      currentVersion: '1.2.0',
+      currentVersion: '1.2.1',
       availableVersion: null,
       releaseName: null,
       releaseDate: null,

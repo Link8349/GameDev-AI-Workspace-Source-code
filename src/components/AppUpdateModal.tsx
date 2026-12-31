@@ -73,7 +73,7 @@ export function AppUpdateModal({
     status: 'unsupported',
     distribution: 'browser_preview',
     autoUpdateSupported: false,
-    currentVersion: '1.2.0',
+    currentVersion: '1.2.1',
     availableVersion: null,
     releaseName: null,
     releaseDate: null,

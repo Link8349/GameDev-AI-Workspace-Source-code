@@ -1,7 +1,7 @@
 {
   "name": "gamedev-ai-workspace",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Local-first Windows desktop IDE connecting Gemini CLI to Unity and Unreal Engine projects with Multi-Agent Team Collaboration and Deterministic Agent Execution.",
   "author": "GameDev AI Workspace",
   "repository": {

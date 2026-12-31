@@ -789,7 +789,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
           'Search Bar: Type any word (for example `unity pipeline`, `rollback`, `SHA-256`, `Art Bible`, or `Ctrl+S`) to filter chapters, tutorials, glossary terms, and troubleshooting tips instantly.',
           'Category Filter Tabs: Quickly switch between All sections, Operational Chapters (A–O), Practical Tutorials (1–15), Beginner Glossary & Troubleshooting, and Planned Roadmap — or use the Quick-Jump buttons (**5-Min Quickstart**, **Git Sync Guide**, **Unity CLI Guide**, **Glossary**, **Troubleshooting**).',
           'Contextual Help (`?`) Buttons: Found inside Execution, Unity CLI, Art Direction, and Animation Studio. Clicking a `?` tooltip gives a quick explanation and a direct link to open the matching Help chapter.',
-          'Export `.md` & Print / PDF: Export the entire synchronized guide (`v1.2.0`) as a Markdown file or print/save it as a PDF for offline reading. The standalone file in the repository is `docs/USER_GUIDE.md`.',
+          `Export \`.md\` & Print / PDF: Export the entire synchronized guide (\`${GUIDE_VERSION}\`) as a Markdown file or print/save it as a PDF for offline reading. The standalone file in the repository is \`docs/USER_GUIDE.md\`.`,
         ],
       },
       {

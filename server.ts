@@ -202,7 +202,7 @@ export async function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}
   const recoveryService = new RecoveryService(teamDb);
   const tokenEfficiencyService = new TokenEfficiencyService({
     db: teamDb,
-    appVersion: '1.2.0',
+    appVersion: '1.2.1',
     workspaceRootDir: ROOT_DIR,
   });
   const teamService = new TeamCollaborationService(teamDb);
