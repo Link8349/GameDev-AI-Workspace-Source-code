@@ -408,8 +408,19 @@ test('Safe Git Worktree lifecycle: creation, unmanaged detection, dirty removal 
 
     const listed = await fx.controller.listManagedWorktrees(fx.projectId);
     const managedEntry = listed.worktrees.find((w) => w.id === created.id);
+    const canonicalKey = (p: string) => {
+      const resolved = path.resolve(p);
+      let real = resolved;
+      try {
+        real = fs.realpathSync.native(resolved);
+      } catch {
+        // fallback to path.resolve
+      }
+      return process.platform === 'win32' ? real.toLowerCase() : real;
+    };
+    const unmanagedKey = canonicalKey(unmanagedPath);
     const unmanagedEntry = listed.worktrees.find(
-      (w) => path.resolve(w.worktreePath) === path.resolve(unmanagedPath),
+      (w) => canonicalKey(w.worktreePath) === unmanagedKey,
     );
     const mainEntry = listed.worktrees.find((w) => w.isMain);
 

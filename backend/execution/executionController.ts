@@ -883,16 +883,27 @@ export class DeterministicExecutionController {
       };
     }
 
+    const canonicalizePathKey = (targetPath: string): string => {
+      const resolved = path.resolve(targetPath);
+      let canonical = resolved;
+      try {
+        canonical = fs.realpathSync.native(resolved);
+      } catch {
+        // Directory may not exist on disk; fall back to path.resolve
+      }
+      return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+    };
+
     const diskWorktrees = await this.gitService.listWorktrees(projectMeta.rootPath);
-    const byResolvedPath = new Map(diskWorktrees.map((w) => [path.resolve(w.worktreePath), w]));
+    const byResolvedPath = new Map(diskWorktrees.map((w) => [canonicalizePathKey(w.worktreePath), w]));
     const matchedPaths = new Set<string>();
     const merged: ManagedWorktreeRecord[] = [];
 
     for (const rec of persisted) {
-      const resolved = path.resolve(rec.worktreePath);
-      const live = byResolvedPath.get(resolved);
+      const resolvedKey = canonicalizePathKey(rec.worktreePath);
+      const live = byResolvedPath.get(resolvedKey);
       if (live) {
-        matchedPaths.add(resolved);
+        matchedPaths.add(resolvedKey);
         const nextState: ManagedWorktreeRecord['lifecycleState'] = live.isPrunable
           ? 'stale'
           : live.isDirty
@@ -931,7 +942,8 @@ export class DeterministicExecutionController {
     // Surface unmanaged Git worktrees (including the main working tree) honestly without mutating them
     for (const live of diskWorktrees) {
       const resolved = path.resolve(live.worktreePath);
-      if (matchedPaths.has(resolved)) continue;
+      const resolvedKey = canonicalizePathKey(resolved);
+      if (matchedPaths.has(resolvedKey)) continue;
       const hashId = crypto.createHash('sha256').update(`${projectId}:${resolved}`).digest('hex').slice(0, 10);
       merged.push({
         id: live.isMain ? `wt_main_${hashId}` : `wt_unmanaged_${hashId}`,

@@ -1,0 +1,2260 @@
+Run npm test
+
+> gamedev-ai-workspace@1.2.1 test
+> tsx --test tests/*.test.ts
+
+TAP version 13
+# Subtest: agentLiveActivity transitions cleanly through preparing -> running -> tool -> streaming -> completed
+ok 1 - agentLiveActivity transitions cleanly through preparing -> running -> tool -> streaming -> completed
+  ---
+  duration_ms: 2.4267
+  type: 'test'
+  ...
+# Subtest: agentLiveActivity isolates events by projectId and conversationId and ignores post-terminal events
+ok 2 - agentLiveActivity isolates events by projectId and conversationId and ignores post-terminal events
+  ---
+  duration_ms: 0.3016
+  type: 'test'
+  ...
+# Subtest: agentLiveActivity handles awaiting_approval and cancellation cleanly
+ok 3 - agentLiveActivity handles awaiting_approval and cancellation cleanly
+  ---
+  duration_ms: 0.2906
+  type: 'test'
+  ...
+# Subtest: formatElapsedDuration formats sub-10s, seconds, and minutes cleanly
+ok 4 - formatElapsedDuration formats sub-10s, seconds, and minutes cleanly
+  ---
+  duration_ms: 0.243
+  type: 'test'
+  ...
+# (node:5460) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Mandatory Acceptance 30.2: Complete Asset Lineage persists across multiple revisions, Unity 2D import, and Git checkpoint without leaking private prompts
+ok 5 - Mandatory Acceptance 30.2: Complete Asset Lineage persists across multiple revisions, Unity 2D import, and Git checkpoint without leaking private prompts
+  ---
+  duration_ms: 2816.2283
+  type: 'test'
+  ...
+# Subtest: Mandatory Acceptance 30.3: Visual Consistency Validator evaluates all 5 controlled PNG dataset scenarios with real pixel measurements, honest UNVERIFIED subjective checks, and hard approval blocking
+ok 6 - Mandatory Acceptance 30.3: Visual Consistency Validator evaluates all 5 controlled PNG dataset scenarios with real pixel measurements, honest UNVERIFIED subjective checks, and hard approval blocking
+  ---
+  duration_ms: 4846.522
+  type: 'test'
+  ...
+# Subtest: Operation Replay re-processes preserved immutable raw frames with new dimensions/FPS at zero cloud cost
+ok 7 - Operation Replay re-processes preserved immutable raw frames with new dimensions/FPS at zero cloud cost
+  ---
+  duration_ms: 1772.7942
+  type: 'test'
+  ...
+# Subtest: Cloud credentials, cost budgets, idempotency deduplication, cancellation semantics, planned categories, RBAC, and anti-agent-self-approval are strictly enforced
+ok 8 - Cloud credentials, cost budgets, idempotency deduplication, cancellation semantics, planned categories, RBAC, and anti-agent-self-approval are strictly enforced
+  ---
+  duration_ms: 1552.4035
+  type: 'test'
+  ...
+# Subtest: Unity 2D Import enforces path boundaries, explicit overwrite confirmation, 4-check post-import validation, and selective rollback preserving external edits
+ok 9 - Unity 2D Import enforces path boundaries, explicit overwrite confirmation, 4-check post-import validation, and selective rollback preserving external edits
+  ---
+  duration_ms: 2650.3782
+  type: 'test'
+  ...
+# Subtest: Migration 008 upgrades a Phase 3 (001-007) database backward-compatibly without losing Art Direction data
+ok 10 - Migration 008 upgrades a Phase 3 (001-007) database backward-compatibly without losing Art Direction data
+  ---
+  duration_ms: 9590.7062
+  type: 'test'
+  ...
+# Subtest: User Guide v1.2.1 accurately documents Chapters G, I, J, K, L, Tutorials 7-10 & 12, 2D Skeletal & 3D Character Active, and marks VFX as Planned / Not yet implemented
+ok 11 - User Guide v1.2.1 accurately documents Chapters G, I, J, K, L, Tutorials 7-10 & 12, 2D Skeletal & 3D Character Active, and marks VFX as Planned / Not yet implemented
+  ---
+  duration_ms: 1.4149
+  type: 'test'
+  ...
+# (node:9772) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: resolveServerBindHost defaults to 127.0.0.1, honors HOST, and uses 0.0.0.0 only on Cloud Run (K_SERVICE)
+ok 12 - resolveServerBindHost defaults to 127.0.0.1, honors HOST, and uses 0.0.0.0 only on Cloud Run (K_SERVICE)
+  ---
+  duration_ms: 0.8271
+  type: 'test'
+  ...
+# Subtest: verifySameOrigin rejects state-changing requests lacking Origin from non-loopback sockets with 403
+ok 13 - verifySameOrigin rejects state-changing requests lacking Origin from non-loopback sockets with 403
+  ---
+  duration_ms: 0.3526
+  type: 'test'
+  ...
+# Subtest: SseConnectionRegistry enforces per-IP and global connection limits and cleans up on unregister
+ok 14 - SseConnectionRegistry enforces per-IP and global connection limits and cleans up on unregister
+  ---
+  duration_ms: 0.4137
+  type: 'test'
+  ...
+# Subtest: Electron main-process trusted actor derivation refuses spoofed Owner actorMemberId from non-owner session
+ok 15 - Electron main-process trusted actor derivation refuses spoofed Owner actorMemberId from non-owner session
+  ---
+  duration_ms: 1042.776
+  type: 'test'
+  ...
+# Subtest: HTTP API hardening: non-loopback no-Origin -> 403, unauthenticated mutations -> 401, spoofed Owner actorMemberId -> 403, read-only GET workspace, and SSE cap
+ok 16 - HTTP API hardening: non-loopback no-Origin -> 403, unauthenticated mutations -> 401, spoofed Owner actorMemberId -> 403, read-only GET workspace, and SSE cap
+  ---
+  duration_ms: 1461.3997
+  type: 'test'
+  ...
+# Subtest: Phase A: electron-builder.json configures GitHub Releases publish and NSIS differential blockmaps
+ok 17 - Phase A: electron-builder.json configures GitHub Releases publish and NSIS differential blockmaps
+  ---
+  duration_ms: 1.5592
+  type: 'test'
+  ...
+# Subtest: Phase A: package.json declares electron-updater and matching GitHub repository URL
+ok 18 - Phase A: package.json declares electron-updater and matching GitHub repository URL
+  ---
+  duration_ms: 0.607
+  type: 'test'
+  ...
+# Subtest: Phase A: isAllowedUpdateReleaseUrl strictly allowlists this repository releases over HTTPS
+ok 19 - Phase A: isAllowedUpdateReleaseUrl strictly allowlists this repository releases over HTTPS
+  ---
+  duration_ms: 0.3553
+  type: 'test'
+  ...
+# Subtest: Phase A: resolveUpdateDistribution distinguishes NSIS installed, Portable, Dev, and Browser Preview
+ok 20 - Phase A: resolveUpdateDistribution distinguishes NSIS installed, Portable, Dev, and Browser Preview
+  ---
+  duration_ms: 0.1773
+  type: 'test'
+  ...
+# Subtest: Phase A: Update Zod schemas enforce explicit human approval on download and install
+ok 21 - Phase A: Update Zod schemas enforce explicit human approval on download and install
+  ---
+  duration_ms: 4.2721
+  type: 'test'
+  ...
+# Subtest: evaluateUpdateInstallSafety passes when workspace has no unsaved or active work
+ok 22 - evaluateUpdateInstallSafety passes when workspace has no unsaved or active work
+  ---
+  duration_ms: 0.7662
+  type: 'test'
+  ...
+# Subtest: evaluateUpdateInstallSafety blocks immediate restart for unsaved files, active tasks, and Git merge conflicts
+ok 23 - evaluateUpdateInstallSafety blocks immediate restart for unsaved files, active tasks, and Git merge conflicts
+  ---
+  duration_ms: 0.7235
+  type: 'test'
+  ...
+# Subtest: getTopBarUpdateBadge maps all updater statuses to compact, accurate indicators
+ok 24 - getTopBarUpdateBadge maps all updater statuses to compact, accurate indicators
+  ---
+  duration_ms: 0.3945
+  type: 'test'
+  ...
+# Subtest: distribution and signing labels remain clear and honest
+ok 25 - distribution and signing labels remain clear and honest
+  ---
+  duration_ms: 0.1135
+  type: 'test'
+  ...
+# Subtest: Help documentation and USER_GUIDE.md include synchronized Tutorial 15 Git Remote Sync guide and Desktop Updates docs
+ok 26 - Help documentation and USER_GUIDE.md include synchronized Tutorial 15 Git Remote Sync guide and Desktop Updates docs
+  ---
+  duration_ms: 1.7395
+  type: 'test'
+  ...
+# (node:4248) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Mandatory Acceptance Demonstration 30.1 — Art Bible Enforcement End-to-End
+ok 27 - Mandatory Acceptance Demonstration 30.1 — Art Bible Enforcement End-to-End
+  ---
+  duration_ms: 1319.649
+  type: 'test'
+  ...
+# Subtest: Reference Asset Library enforces explicit roles, SHA-256 hashing, path confinement, and safe preview validation
+ok 28 - Reference Asset Library enforces explicit roles, SHA-256 hashing, path confinement, and safe preview validation
+  ---
+  duration_ms: 712.5436
+  type: 'test'
+  ...
+# Subtest: Persistent Character Identity reuses identical character attributes and reference SHA-256 hashes across multiple animations
+ok 29 - Persistent Character Identity reuses identical character attributes and reference SHA-256 hashes across multiple animations
+  ---
+  duration_ms: 1209.2632
+  type: 'test'
+  ...
+# Subtest: Basic Recipe System supports creation, versioning, reuse, non-mutation of prior contracts, and fresh approval per reuse
+ok 30 - Basic Recipe System supports creation, versioning, reuse, non-mutation of prior contracts, and fresh approval per reuse
+  ---
+  duration_ms: 1077.1973
+  type: 'test'
+  ...
+# Subtest: RBAC blocks reviewers, blocks agent self-approval, and keeps private prompts out of team activity
+ok 31 - RBAC blocks reviewers, blocks agent self-approval, and keeps private prompts out of team activity
+  ---
+  duration_ms: 961.717
+  type: 'test'
+  ...
+# Subtest: Migration 007 upgrades a real Phase-2 (001–006) SQLite database cleanly without losing existing records
+ok 32 - Migration 007 upgrades a real Phase-2 (001–006) SQLite database cleanly without losing existing records
+  ---
+  duration_ms: 1873.6315
+  type: 'test'
+  ...
+# Subtest: User Guide v1.2.1 documents implemented Chapters F, G, H, I, J, K, L, Tutorials 6-12, 2D Skeletal & 3D Character Active, and keeps VFX Planned
+ok 33 - User Guide v1.2.1 documents implemented Chapters F, G, H, I, J, K, L, Tutorials 6-12, 2D Skeletal & 3D Character Active, and keeps VFX Planned
+  ---
+  duration_ms: 1.1159
+  type: 'test'
+  ...
+# (node:6952) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: BUG-1 Regression: GeminiCloudImageProvider uses gemini-4-image and extracts output_image, steps, and legacy outputs
+ok 34 - BUG-1 Regression: GeminiCloudImageProvider uses gemini-4-image and extracts output_image, steps, and legacy outputs
+  ---
+  duration_ms: 1.3139
+  type: 'test'
+  ...
+# Subtest: BUG-2 Regression: parseGeminiStreamLine parses JSON session_id, assistant message, tool_use, and plain text lines
+ok 35 - BUG-2 Regression: parseGeminiStreamLine parses JSON session_id, assistant message, tool_use, and plain text lines
+  ---
+  duration_ms: 0.3204
+  type: 'test'
+  ...
+# Subtest: BUG-5 Regression: RecoveryService captures and restores binary PNG assets bit-for-bit losslessly
+ok 36 - BUG-5 Regression: RecoveryService captures and restores binary PNG assets bit-for-bit losslessly
+  ---
+  duration_ms: 544.9981
+  type: 'test'
+  ...
+# (node:7112) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 6 E2E (Humanoid): Author 3D motion -> Enforce approvals -> Validate 7 char3d_* checks -> Revise -> Retarget -> Unity 3D Export -> Selective Rollback -> Lineage Manifest
+ok 37 - Phase 6 E2E (Humanoid): Author 3D motion -> Enforce approvals -> Validate 7 char3d_* checks -> Revise -> Retarget -> Unity 3D Export -> Selective Rollback -> Lineage Manifest
+  ---
+  duration_ms: 4179.361
+  type: 'test'
+  ...
+# Subtest: Phase 6 Generic Rig & Capability Truthfulness: Generic quadruped uses Unity animationType=2; cloud image & ref-video-to-motion rejected truthfully
+ok 38 - Phase 6 Generic Rig & Capability Truthfulness: Generic quadruped uses Unity animationType=2; cloud image & ref-video-to-motion rejected truthfully
+  ---
+  duration_ms: 2167.1651
+  type: 'test'
+  ...
+# Subtest: Phase 6 Controlled 3D Defect Dataset (local_test_fixture_3d): all 4 defects FAIL their target criterion and hard-block approval
+ok 39 - Phase 6 Controlled 3D Defect Dataset (local_test_fixture_3d): all 4 defects FAIL their target criterion and hard-block approval
+  ---
+  duration_ms: 4672.8728
+  type: 'test'
+  ...
+# Subtest: Phase 6 Migration 010: upgrades a Phase 5 (001–009) SQLite DB without data loss and activates 3D character tables
+ok 40 - Phase 6 Migration 010: upgrades a Phase 5 (001–009) SQLite DB without data loss and activates 3D character tables
+  ---
+  duration_ms: 8508.0185
+  type: 'test'
+  ...
+# Subtest: Phase 6 Availability & User Guide v1.2.1: 3D Character active, VFX remains 501 Planned
+ok 41 - Phase 6 Availability & User Guide v1.2.1: 3D Character active, VFX remains 501 Planned
+  ---
+  duration_ms: 467.2138
+  type: 'test'
+  ...
+# Subtest: Auth middleware rejects malformed or invalid tokens and accepts verified Firebase principals
+ok 42 - Auth middleware rejects malformed or invalid tokens and accepts verified Firebase principals
+  ---
+  duration_ms: 1.1476
+  type: 'test'
+  ...
+# Subtest: Same-origin CSRF middleware rejects cross-origin POST and allows matching host
+ok 43 - Same-origin CSRF middleware rejects cross-origin POST and allows matching host
+  ---
+  duration_ms: 0.3541
+  type: 'test'
+  ...
+# Subtest: Cloud SQL Shared Project Mind enforces multi-user accounts, atomic seq, optimistic conflicts, private agent isolation, and revocation
+ok 44 - Cloud SQL Shared Project Mind enforces multi-user accounts, atomic seq, optimistic conflicts, private agent isolation, and revocation # SKIP Cloud SQL environment variables not set in this shell
+  ---
+  duration_ms: 0.3563
+  type: 'test'
+  ...
+# Subtest: 1. per-project cache isolation prevents Project A data leaking into Project B
+ok 45 - 1. per-project cache isolation prevents Project A data leaking into Project B
+  ---
+  duration_ms: 2.1609
+  type: 'test'
+  ...
+# Subtest: 2. cache hit and miss behavior avoids redundant fetches on repeated access
+ok 46 - 2. cache hit and miss behavior avoids redundant fetches on repeated access
+  ---
+  duration_ms: 0.306
+  type: 'test'
+  ...
+# Subtest: 3. in-flight request deduplication shares one network request across concurrent callers
+ok 47 - 3. in-flight request deduplication shares one network request across concurrent callers
+  ---
+  duration_ms: 0.3173
+  type: 'test'
+  ...
+# Subtest: 4. Animation Studio co-loads both animation_studio and art_direction concurrently without duplicate art fetches
+ok 48 - 4. Animation Studio co-loads both animation_studio and art_direction concurrently without duplicate art fetches
+  ---
+  duration_ms: 0.6659
+  type: 'test'
+  ...
+# Subtest: 5. failed request transitions entry to error state and clears in-flight lock
+ok 49 - 5. failed request transitions entry to error state and clears in-flight lock
+  ---
+  duration_ms: 0.5337
+  type: 'test'
+  ...
+# Subtest: 6. user-triggered retry after failure recovers cleanly to loaded state
+ok 50 - 6. user-triggered retry after failure recovers cleanly to loaded state
+  ---
+  duration_ms: 0.4272
+  type: 'test'
+  ...
+# Subtest: 7. authoritative mutation updates slice directly and invalidation triggers fresh fetch on next access
+ok 51 - 7. authoritative mutation updates slice directly and invalidation triggers fresh fetch on next access
+  ---
+  duration_ms: 0.4579
+  type: 'test'
+  ...
+# Subtest: 8. scoped invalidation affects only targeted slice and leaves unrelated slices loaded
+ok 52 - 8. scoped invalidation affects only targeted slice and leaves unrelated slices loaded
+  ---
+  duration_ms: 0.2857
+  type: 'test'
+  ...
+# Subtest: 9. bounded LRU eviction drops least-recently-used idle projects and explicit project removal evicts all slices
+ok 53 - 9. bounded LRU eviction drops least-recently-used idle projects and explicit project removal evicts all slices
+  ---
+  duration_ms: 0.8116
+  type: 'test'
+  ...
+# Subtest: 10. LRU eviction never evicts a project with an active in-flight request
+ok 54 - 10. LRU eviction never evicts a project with an active in-flight request
+  ---
+  duration_ms: 0.8142
+  type: 'test'
+  ...
+# Subtest: 11. Project A -> Project B response race prevents slow Project A load from overwriting Project B state
+ok 55 - 11. Project A -> Project B response race prevents slow Project A load from overwriting Project B state
+  ---
+  duration_ms: 0.2992
+  type: 'test'
+  ...
+# Subtest: 12. Project B -> Project A rapid round-trip race discards stale Project B and earlier Project A responses
+ok 56 - 12. Project B -> Project A rapid round-trip race discards stale Project B and earlier Project A responses
+  ---
+  duration_ms: 0.2565
+  type: 'test'
+  ...
+# Subtest: 13. superseded per-slice response does not overwrite newer authoritative or refetched cache data
+ok 57 - 13. superseded per-slice response does not overwrite newer authoritative or refetched cache data
+  ---
+  duration_ms: 0.2693
+  type: 'test'
+  ...
+# Subtest: 14. refreshing one slice does not cancel or discard an unrelated valid concurrent slice request
+ok 58 - 14. refreshing one slice does not cancel or discard an unrelated valid concurrent slice request
+  ---
+  duration_ms: 0.1967
+  type: 'test'
+  ...
+# Subtest: 15. stale SSE event marks cached slice stale and triggers refresh on next entry
+ok 59 - 15. stale SSE event marks cached slice stale and triggers refresh on next entry
+  ---
+  duration_ms: 1.2471
+  type: 'test'
+  ...
+# Subtest: 16. active workspace SSE event refreshes only the active deferred slice immediately
+ok 60 - 16. active workspace SSE event refreshes only the active deferred slice immediately
+  ---
+  duration_ms: 0.2065
+  type: 'test'
+  ...
+# Subtest: 17. unopened workspace SSE event marks slice stale with zero background refreshes (including non-active projects)
+ok 61 - 17. unopened workspace SSE event marks slice stale with zero background refreshes (including non-active projects)
+  ---
+  duration_ms: 0.2625
+  type: 'test'
+  ...
+# Subtest: 18. SSE reconnect marks all deferred slices stale and reconciles only global + currently active deferred workspace
+ok 62 - 18. SSE reconnect marks all deferred slices stale and reconciles only global + currently active deferred workspace
+  ---
+  duration_ms: 0.7025
+  type: 'test'
+  ...
+# Subtest: 19. SSE team and execution scopes are strictly separated with no fall-through double-fetch
+ok 63 - 19. SSE team and execution scopes are strictly separated with no fall-through double-fetch
+  ---
+  duration_ms: 0.1308
+  type: 'test'
+  ...
+# Subtest: 20. project load and routine mutations omit duplicate listProjects() unless explicitly requested
+ok 64 - 20. project load and routine mutations omit duplicate listProjects() unless explicitly requested
+  ---
+  duration_ms: 0.2568
+  type: 'test'
+  ...
+# Subtest: 21. non-structural file save skips fileTree scan, open-tab readFile, and unrelated workspaces while preserving git/snapshots/activity
+ok 65 - 21. non-structural file save skips fileTree scan, open-tab readFile, and unrelated workspaces while preserving git/snapshots/activity
+  ---
+  duration_ms: 0.142
+  type: 'test'
+  ...
+# Subtest: 22. structural file mutations (create/rename/delete) refresh fileTree, openTabs, git, snapshots, activity, and team claims
+ok 66 - 22. structural file mutations (create/rename/delete) refresh fileTree, openTabs, git, snapshots, activity, and team claims
+  ---
+  duration_ms: 0.0984
+  type: 'test'
+  ...
+# Subtest: 23. approval and rollback mutations preserve complete Category B freshness for safety
+ok 67 - 23. approval and rollback mutations preserve complete Category B freshness for safety
+  ---
+  duration_ms: 0.1848
+  type: 'test'
+  ...
+# Subtest: 24. idle -> loading -> error -> loading -> loaded -> stale -> loading -> loaded transitions are exact
+ok 68 - 24. idle -> loading -> error -> loading -> loaded -> stale -> loading -> loaded transitions are exact
+  ---
+  duration_ms: 0.3597
+  type: 'test'
+  ...
+# Subtest: 25. switching projects immediately reads target project cache entry and never leaks prior project payload
+ok 69 - 25. switching projects immediately reads target project cache entry and never leaks prior project payload
+  ---
+  duration_ms: 0.4798
+  type: 'test'
+  ...
+# Subtest: 26. self-mutation echo tracker suppresses single authoritative echo but delivers subsequent teammate events
+ok 70 - 26. self-mutation echo tracker suppresses single authoritative echo but delivers subsequent teammate events
+  ---
+  duration_ms: 0.4199
+  type: 'test'
+  ...
+# Subtest: 27. app-scoped Orca diagnostics loads lazily, deduplicates, survives project eviction, and supports manual re-check
+ok 71 - 27. app-scoped Orca diagnostics loads lazily, deduplicates, survives project eviction, and supports manual re-check
+  ---
+  duration_ms: 0.5991
+  type: 'test'
+  ...
+# (node:8800) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Migration 003 upgrades v1.0.0 + v1.1.0 database without losing existing data
+ok 72 - Migration 003 upgrades v1.0.0 + v1.1.0 database without losing existing data
+  ---
+  duration_ms: 782.1842
+  type: 'test'
+  ...
+# Subtest: State machine strictly rejects invalid lifecycle transitions
+ok 73 - State machine strictly rejects invalid lifecycle transitions
+  ---
+  duration_ms: 0.7842
+  type: 'test'
+  ...
+# Subtest: Unauthorized operations: blocks traversal, read-only reviewer, unplanned edits, and unapproved sensitive ops
+ok 74 - Unauthorized operations: blocks traversal, read-only reviewer, unplanned edits, and unapproved sensitive ops
+  ---
+  duration_ms: 1796.7634
+  type: 'test'
+  ...
+# Subtest: Unexpected project state drift blocks execution and requires revalidation without overwriting external edits
+ok 75 - Unexpected project state drift blocks execution and requires revalidation without overwriting external edits
+  ---
+  duration_ms: 1103.7587
+  type: 'test'
+  ...
+# Subtest: Idempotency key prevents duplicate tool execution on retries
+ok 76 - Idempotency key prevents duplicate tool execution on retries
+  ---
+  duration_ms: 1087.9233
+  type: 'test'
+  ...
+# Subtest: Interrupted task recovery transitions crashed EXECUTING task to ROLLBACK_REQUIRED and releases locks
+ok 77 - Interrupted task recovery transitions crashed EXECUTING task to ROLLBACK_REQUIRED and releases locks
+  ---
+  duration_ms: 1279.4592
+  type: 'test'
+  ...
+# Subtest: Concurrent agent modifications are blocked by task locks and teammate file claims
+ok 78 - Concurrent agent modifications are blocked by task locks and teammate file claims
+  ---
+  duration_ms: 1479.1534
+  type: 'test'
+  ...
+# Subtest: Failed post-task validation transitions task to ROLLBACK_REQUIRED with diagnostic report
+ok 79 - Failed post-task validation transitions task to ROLLBACK_REQUIRED with diagnostic report
+  ---
+  duration_ms: 1272.0347
+  type: 'test'
+  ...
+# Subtest: Rollback safety restores task files while preserving unrelated user files and newer external edits
+ok 80 - Rollback safety restores task files while preserving unrelated user files and newer external edits
+  ---
+  duration_ms: 1333.7858
+  type: 'test'
+  ...
+# Subtest: Execution replay reproduces deterministic file steps and blocks non-idempotent ops without renewed authorization
+ok 81 - Execution replay reproduces deterministic file steps and blocks non-idempotent ops without renewed authorization
+  ---
+  duration_ms: 3615.0106
+  type: 'test'
+  ...
+# Subtest: Electron Window Navigation Guard & Exact Renderer Origin Security (Pass 3)
+    # Subtest: 1. isTrustedRendererOrigin matches ONLY the exact resolved dist/index.html path (POSIX and Windows)
+    ok 1 - 1. isTrustedRendererOrigin matches ONLY the exact resolved dist/index.html path (POSIX and Windows)
+      ---
+      duration_ms: 1.9142
+      type: 'test'
+      ...
+    # Subtest: 2. Clicking a file:// or external link inside the Electron window does NOT navigate the main window
+    ok 2 - 2. Clicking a file:// or external link inside the Electron window does NOT navigate the main window
+      ---
+      duration_ms: 0.6393
+      type: 'test'
+      ...
+    # Subtest: 3. setWindowOpenHandler always denies child windows and routes ONLY allow-listed release URLs to openExternal
+    ok 3 - 3. setWindowOpenHandler always denies child windows and routes ONLY allow-listed release URLs to openExternal
+      ---
+      duration_ms: 1.455
+      type: 'test'
+      ...
+    # Subtest: 4. assertTrustedIpcSender enforces exact dist/index.html match and rejects foreign local index.html pages
+    ok 4 - 4. assertTrustedIpcSender enforces exact dist/index.html match and rejects foreign local index.html pages
+      ---
+      duration_ms: 0.9973
+      type: 'test'
+      ...
+    # Subtest: 5. electron/main/index.ts wires attachWindowNavigationGuards inside createMainWindow before loading the window
+    ok 5 - 5. electron/main/index.ts wires attachWindowNavigationGuards inside createMainWindow before loading the window
+      ---
+      duration_ms: 1.5219
+      type: 'test'
+      ...
+    1..5
+ok 82 - Electron Window Navigation Guard & Exact Renderer Origin Security (Pass 3)
+  ---
+  duration_ms: 7.8575
+  type: 'suite'
+  ...
+# Subtest: Unit 6A: electron/electron-builder.json contains the approved minimal non-runtime artifact exclusions and preserves all required rules
+ok 83 - Unit 6A: electron/electron-builder.json contains the approved minimal non-runtime artifact exclusions and preserves all required rules
+  ---
+  duration_ms: 1.6559
+  type: 'test'
+  ...
+# Subtest: Unit 6B: isolated real ASAR packaging excludes only proven non-runtime dist/assets/aistudio artifacts and preserves every runtime asset
+ok 84 - Unit 6B: isolated real ASAR packaging excludes only proven non-runtime dist/assets/aistudio artifacts and preserves every runtime asset # SKIP Isolated --linux --dir ASAR test runs on Linux build hosts
+  ---
+  duration_ms: 0.4541
+  type: 'test'
+  ...
+# Subtest: Unit 6C: exclusion scope strictly matches flat/nested PDFs and exact proven prompt attachment inside dist/assets/aistudio/ only
+ok 85 - Unit 6C: exclusion scope strictly matches flat/nested PDFs and exact proven prompt attachment inside dist/assets/aistudio/ only # SKIP Isolated --linux --dir scope test runs on Linux build hosts
+  ---
+  duration_ms: 0.1794
+  type: 'test'
+  ...
+# Subtest: W-03A [Source Map Exclusion & Scope Safety]: isolated real ASAR excludes dist-electron/**/*.map only and preserves all runtime assets
+ok 86 - W-03A [Source Map Exclusion & Scope Safety]: isolated real ASAR excludes dist-electron/**/*.map only and preserves all runtime assets # SKIP Isolated --linux --dir ASAR test runs on Linux build hosts
+  ---
+  duration_ms: 0.3161
+  type: 'test'
+  ...
+# Subtest: W-03B [Development Preservation]: build-electron.mjs retains sourcemap: true for both main and preload bundles
+ok 87 - W-03B [Development Preservation]: build-electron.mjs retains sourcemap: true for both main and preload bundles
+  ---
+  duration_ms: 0.3492
+  type: 'test'
+  ...
+# Subtest: W-03C [Negative & Nested Scope Safety]: excludes nested dist-electron .map files only; retains non-map dist-electron files and .map files outside dist-electron/
+ok 88 - W-03C [Negative & Nested Scope Safety]: excludes nested dist-electron .map files only; retains non-map dist-electron files and .map files outside dist-electron/ # SKIP Isolated --linux --dir scope test runs on Linux build hosts
+  ---
+  duration_ms: 0.1986
+  type: 'test'
+  ...
+# Subtest: F-01 Electron: window.gamedevBridge before mount yields synchronous electron-desktop initial runtime
+ok 89 - F-01 Electron: window.gamedevBridge before mount yields synchronous electron-desktop initial runtime
+  ---
+  duration_ms: 1.2068
+  type: 'test'
+  ...
+# Subtest: F-01 Initialization ordering: runtime detection executes before SSE gate and creates zero transient EventSource in Electron
+ok 90 - F-01 Initialization ordering: runtime detection executes before SSE gate and creates zero transient EventSource in Electron
+  ---
+  duration_ms: 1.1322
+  type: 'test'
+  ...
+# Subtest: F-01 Async guard: inconsistent async getRuntimeInfo cannot temporarily or permanently flip Electron to browser-preview
+ok 91 - F-01 Async guard: inconsistent async getRuntimeInfo cannot temporarily or permanently flip Electron to browser-preview
+  ---
+  duration_ms: 0.2936
+  type: 'test'
+  ...
+# Subtest: F-01 Electron IPC & stability: bridge methods, error propagation, and project switching stay stable without browserPreviewAdapter
+ok 92 - F-01 Electron IPC & stability: bridge methods, error propagation, and project switching stay stable without browserPreviewAdapter
+  ---
+  duration_ms: 0.796
+  type: 'test'
+  ...
+# Subtest: F-01 Browser Preview: never misclassified as Electron and initializes EventSource normally
+ok 93 - F-01 Browser Preview: never misclassified as Electron and initializes EventSource normally
+  ---
+  duration_ms: 0.2177
+  type: 'test'
+  ...
+# Subtest: F-01 Source contract: App.tsx uses synchronous lazy runtime initializer, safe async reconciliation, and pre-EventSource Electron guard
+ok 94 - F-01 Source contract: App.tsx uses synchronous lazy runtime initializer, safe async reconciliation, and pre-EventSource Electron guard
+  ---
+  duration_ms: 1.3138
+  type: 'test'
+  ...
+# Subtest: GitService creates non-destructive checkpoints preserving uncommitted user changes
+ok 95 - GitService creates non-destructive checkpoints preserving uncommitted user changes
+  ---
+  duration_ms: 1281.595
+  type: 'test'
+  ...
+# Subtest: UnityProjectAdapter detects Unity structure, version, render pipeline, scripts, scenes, and asmdefs
+ok 96 - UnityProjectAdapter detects Unity structure, version, render pipeline, scripts, scenes, and asmdefs
+  ---
+  duration_ms: 20.7646
+  type: 'test'
+  ...
+# Subtest: sanitizeGitRemoteDisplay redacts embedded credentials without altering clean URLs
+ok 97 - sanitizeGitRemoteDisplay redacts embedded credentials without altering clean URLs
+  ---
+  duration_ms: 0.7704
+  type: 'test'
+  ...
+# Subtest: Zod Git sync schemas enforce explicit user approval on Pull, Push, and Abort Merge
+ok 98 - Zod Git sync schemas enforce explicit user approval on Pull, Push, and Abort Merge
+  ---
+  duration_ms: 2.9483
+  type: 'test'
+  ...
+# Cloning into 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\gamedev-git-sync-0FaWNA\\repoB'...
+# done.
+# Subtest: GitService real remote sync: fetch, push with upstream, behind-remote guard, and safe pull with checkpoint
+ok 99 - GitService real remote sync: fetch, push with upstream, behind-remote guard, and safe pull with checkpoint
+  ---
+  duration_ms: 10213.8392
+  type: 'test'
+  ...
+# Cloning into 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\gamedev-git-conflict-NnMkMR\\repoB'...
+# done.
+# Subtest: GitService real merge conflict workflow: detect conflict, block unresolved markers, mark resolved, and abort merge
+ok 100 - GitService real merge conflict workflow: detect conflict, block unresolved markers, mark resolved, and abort merge
+  ---
+  duration_ms: 9464.0191
+  type: 'test'
+  ...
+# Subtest: Help Completeness 1: Authoritative version parity across app, in-app Help, and docs/USER_GUIDE.md
+ok 101 - Help Completeness 1: Authoritative version parity across app, in-app Help, and docs/USER_GUIDE.md
+  ---
+  duration_ms: 1.5643
+  type: 'test'
+  ...
+# Subtest: Help Completeness 2: All operational chapters (A..O), tutorials (1..15), glossary, and troubleshooting exist in exact order
+ok 102 - Help Completeness 2: All operational chapters (A..O), tutorials (1..15), glossary, and troubleshooting exist in exact order
+  ---
+  duration_ms: 0.7808
+  type: 'test'
+  ...
+# Subtest: Help Completeness 3: Every ContextualHelp helpTopicId referenced across src/components resolves to a real Help section
+ok 103 - Help Completeness 3: Every ContextualHelp helpTopicId referenced across src/components resolves to a real Help section
+  ---
+  duration_ms: 6.7704
+  type: 'test'
+  ...
+# Subtest: Help Completeness 4: Dedicated Chapter N & docs/USER_GUIDE.md thoroughly document Native Unity CLI and Optional Unity Pipeline safety rules
+ok 104 - Help Completeness 4: Dedicated Chapter N & docs/USER_GUIDE.md thoroughly document Native Unity CLI and Optional Unity Pipeline safety rules
+  ---
+  duration_ms: 2.1081
+  type: 'test'
+  ...
+# Subtest: Help Completeness 5: Every major workspace section, modal, glossary, and troubleshooting area is documented in both Help and docs/USER_GUIDE.md
+ok 105 - Help Completeness 5: Every major workspace section, modal, glossary, and troubleshooting area is documented in both Help and docs/USER_GUIDE.md
+  ---
+  duration_ms: 2.4628
+  type: 'test'
+  ...
+# Subtest: Help Completeness 6: Truthfulness guard — planned/deferred features are never labeled Available
+ok 106 - Help Completeness 6: Truthfulness guard — planned/deferred features are never labeled Available
+  ---
+  duration_ms: 1.9123
+  type: 'test'
+  ...
+# (node:6568) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Unified provider registry discovers Native Agent Bridge as verified and Orca as fail-closed unavailable
+ok 107 - Unified provider registry discovers Native Agent Bridge as verified and Orca as fail-closed unavailable
+  ---
+  duration_ms: 2899.6848
+  type: 'test'
+  ...
+# Subtest: Fail-closed provider selection rejects unavailable Orca with zero silent fallback
+ok 108 - Fail-closed provider selection rejects unavailable Orca with zero silent fallback
+  ---
+  duration_ms: 1064.3252
+  type: 'test'
+  ...
+# Subtest: Strict Deterministic Mode blocks any provider whose approval enforcement is not FULL/VERIFIED
+ok 109 - Strict Deterministic Mode blocks any provider whose approval enforcement is not FULL/VERIFIED
+  ---
+  duration_ms: 981.5102
+  type: 'test'
+  ...
+# Subtest: Provider-aware task contract and normalized provider_operation_events persist across task lifecycle and replay
+ok 110 - Provider-aware task contract and normalized provider_operation_events persist across task lifecycle and replay
+  ---
+  duration_ms: 4353.4527
+  type: 'test'
+  ...
+# Subtest: Safe Git Worktree lifecycle: creation, unmanaged detection, dirty removal protection, clean removal, RBAC, and conflict detection
+not ok 111 - Safe Git Worktree lifecycle: creation, unmanaged detection, dirty removal protection, clean removal, RBAC, and conflict detection
+  ---
+  duration_ms: 1915.2166
+  type: 'test'
+  location: 'D:\\a\\GameDev-AI-Workspace-Source-code\\GameDev-AI-Workspace-Source-code\\tests\\hybridProviderAndWorktree.test.ts:387:1'
+  failureType: 'testCodeFailure'
+  error: 'Unmanaged external worktree must be discovered'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (D:\a\GameDev-AI-Workspace-Source-code\GameDev-AI-Workspace-Source-code\tests\hybridProviderAndWorktree.test.ts:418:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: Migration 005 upgrades a pre-existing v1.2.0 (001-004) SQLite database without losing existing tasks or data
+ok 112 - Migration 005 upgrades a pre-existing v1.2.0 (001-004) SQLite database without losing existing tasks or data
+  ---
+  duration_ms: 298.6412
+  type: 'test'
+  ...
+# Subtest: Standalone User Guide exists with version header, feature availability labels, and Chapters A-E
+ok 113 - Standalone User Guide exists with version header, feature availability labels, and Chapters A-E
+  ---
+  duration_ms: 1.7127
+  type: 'test'
+  ...
+# Subtest: Unit 2: registers exactly the six authorized lazy workspaces with cached singleton controllers
+ok 114 - Unit 2: registers exactly the six authorized lazy workspaces with cached singleton controllers
+  ---
+  duration_ms: 2.013
+  type: 'test'
+  ...
+# Subtest: Unit 2: each of the six lazy workspace dynamic imports resolves to a valid component default export
+ok 115 - Unit 2: each of the six lazy workspace dynamic imports resolves to a valid component default export
+  ---
+  duration_ms: 267.198
+  type: 'test'
+  ...
+# Subtest: Unit 2: App.tsx keeps shell, AgentWorkspace, refreshProjectState, and SSE eager while wrapping all 6 lazy views in ErrorBoundary + Suspense
+ok 116 - Unit 2: App.tsx keeps shell, AgentWorkspace, refreshProjectState, and SSE eager while wrapping all 6 lazy views in ErrorBoundary + Suspense
+  ---
+  duration_ms: 2.694
+  type: 'test'
+  ...
+# Subtest: Unit 2: retry() advances generation only on the targeted workspace without affecting sibling workspaces
+ok 117 - Unit 2: retry() advances generation only on the targeted workspace without affecting sibling workspaces
+  ---
+  duration_ms: 0.2539
+  type: 'test'
+  ...
+# (node:9044) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 3 Migration 012: adds ONLY C1 index with exact columns/order and leaves integrity + FKs clean
+ok 118 - Phase 3 Migration 012: adds ONLY C1 index with exact columns/order and leaves integrity + FKs clean
+  ---
+  duration_ms: 442.9078
+  type: 'test'
+  ...
+# Subtest: Phase 3 Migration 012: snapshot create, DESC ordering, filtering, and delete behave accurately
+ok 119 - Phase 3 Migration 012: snapshot create, DESC ordering, filtering, and delete behave accurately
+  ---
+  duration_ms: 605.6505
+  type: 'test'
+  ...
+# Subtest: Phase 3 Migration 012: upgrades 001–011 DB cleanly without data loss and reopens idempotently
+ok 120 - Phase 3 Migration 012: upgrades 001–011 DB cleanly without data loss and reopens idempotently
+  ---
+  duration_ms: 538.3416
+  type: 'test'
+  ...
+# Subtest: Strategy E: monacoSetup uses selective imports, real editor.worker, no Blob URLs, and no dead workers
+ok 121 - Strategy E: monacoSetup uses selective imports, real editor.worker, no Blob URLs, and no dead workers
+  ---
+  duration_ms: 1.8632
+  type: 'test'
+  ...
+# Subtest: Strategy E: all required language definitions are registered
+ok 122 - Strategy E: all required language definitions are registered
+  ---
+  duration_ms: 0.5277
+  type: 'test'
+  ...
+# Subtest: CodeEditorPane initializes Monaco synchronously and fixes DiffEditor model retention
+ok 123 - CodeEditorPane initializes Monaco synchronously and fixes DiffEditor model retention
+  ---
+  duration_ms: 0.6574
+  type: 'test'
+  ...
+# Subtest: App.tsx cleans up Monaco models on tab close, rename, project switch, and project removal
+ok 124 - App.tsx cleans up Monaco models on tab close, rename, project switch, and project removal
+  ---
+  duration_ms: 0.8741
+  type: 'test'
+  ...
+# Subtest: Electron security settings and Vite base/alias remain preserved
+ok 125 - Electron security settings and Vite base/alias remain preserved
+  ---
+  duration_ms: 0.6462
+  type: 'test'
+  ...
+# Subtest: Model lifecycle helper: tab close disposes only target tab and never affects other tabs or diff models
+ok 126 - Model lifecycle helper: tab close disposes only target tab and never affects other tabs or diff models
+  ---
+  duration_ms: 0.8157
+  type: 'test'
+  ...
+# Subtest: Model lifecycle helper: project switch clears old project models while sparing active DiffEditor models
+ok 127 - Model lifecycle helper: project switch clears old project models while sparing active DiffEditor models
+  ---
+  duration_ms: 0.2819
+  type: 'test'
+  ...
+# (node:4736) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Section 14 \#2: Orca installation detection works across missing binary, Windows where/LOCALAPPDATA, and GAMEDEV_ORCA_BIN
+ok 128 - Section 14 \#2: Orca installation detection works across missing binary, Windows where/LOCALAPPDATA, and GAMEDEV_ORCA_BIN
+  ---
+  duration_ms: 3.337
+  type: 'test'
+  ...
+# Subtest: Section 14 \#3: Unsupported Orca versions are rejected fail-closed
+ok 129 - Section 14 \#3: Unsupported Orca versions are rejected fail-closed
+  ---
+  duration_ms: 1.786
+  type: 'test'
+  ...
+# Subtest: Section 14 \#4: Disconnected Orca runtime is handled safely without auto-start or silent fallback, and explicit open works
+ok 130 - Section 14 \#4: Disconnected Orca runtime is handled safely without auto-start or silent fallback, and explicit open works
+  ---
+  duration_ms: 775.3466
+  type: 'test'
+  ...
+# Subtest: Section 14 \#5: Orca-managed Gemini launches strictly without --yolo or any permission-bypass flags
+ok 131 - Section 14 \#5: Orca-managed Gemini launches strictly without --yolo or any permission-bypass flags
+  ---
+  duration_ms: 930.1945
+  type: 'test'
+  ...
+# Subtest: Section 14 \#21 & Session Inspection: Lost launch reconciles via launchOperationId without duplicates, and missing sessions report UNKNOWN (never COMPLETED)
+ok 132 - Section 14 \#21 & Session Inspection: Lost launch reconciles via launchOperationId without duplicates, and missing sessions report UNKNOWN (never COMPLETED)
+  ---
+  duration_ms: 930.0395
+  type: 'test'
+  ...
+# Subtest: Section 14 \#13: Unverified Orca provider (Manual mode without verified interception) is blocked from claiming controlled completion or Strict Deterministic execution
+ok 133 - Section 14 \#13: Unverified Orca provider (Manual mode without verified interception) is blocked from claiming controlled completion or Strict Deterministic execution
+  ---
+  duration_ms: 1287.3638
+  type: 'test'
+  ...
+# Subtest: Section 14 \#6, \#7, \#12: One Task One Active Owner, Safe Reconciled Provider Switching, Unknown-State Switch Blocking, and External Change Detection
+ok 134 - Section 14 \#6, \#7, \#12: One Task One Active Owner, Safe Reconciled Provider Switching, Unknown-State Switch Blocking, and External Change Detection
+  ---
+  duration_ms: 2357.2969
+  type: 'test'
+  ...
+# Subtest: Section 14 \#26: Migration 006 upgrades a pre-existing v1.3.0 (001-005) SQLite database without losing existing data
+ok 135 - Section 14 \#26: Migration 006 upgrades a pre-existing v1.3.0 (001-005) SQLite database without losing existing data
+  ---
+  duration_ms: 536.0187
+  type: 'test'
+  ...
+# Subtest: resolveWithinProject blocks traversal, absolute paths, null bytes, and protected .git/Library directories
+ok 136 - resolveWithinProject blocks traversal, absolute paths, null bytes, and protected .git/Library directories
+  ---
+  duration_ms: 3.8208
+  type: 'test'
+  ...
+# Subtest: resolveWithinProject blocks symlink escape outside project root
+ok 137 - resolveWithinProject blocks symlink escape outside project root
+  ---
+  duration_ms: 3.8069
+  type: 'test'
+  ...
+# Subtest: ProjectFileService prevents silent overwrite of external edits and guards binary assets
+ok 138 - ProjectFileService prevents silent overwrite of external edits and guards binary assets
+  ---
+  duration_ms: 7.738
+  type: 'test'
+  ...
+# (node:9224) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: PermissionManager enforces READ/PROPOSE/EXECUTE boundary and blocks tampered payloads
+ok 139 - PermissionManager enforces READ/PROPOSE/EXECUTE boundary and blocks tampered payloads
+  ---
+  duration_ms: 25.3785
+  type: 'test'
+  ...
+# (node:9768) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: BUG-01: User-registered projects receive isolated clean teams without ChronoStride contamination, while built-in demo preserves fixtures
+ok 140 - BUG-01: User-registered projects receive isolated clean teams without ChronoStride contamination, while built-in demo preserves fixtures
+  ---
+  duration_ms: 18.0722
+  type: 'test'
+  ...
+# Subtest: BUG-02: deriveSharedMindPermissions blocks writes when signed out even if local preview dropdown is Owner
+ok 141 - BUG-02: deriveSharedMindPermissions blocks writes when signed out even if local preview dropdown is Owner
+  ---
+  duration_ms: 0.3343
+  type: 'test'
+  ...
+# Subtest: BUG-02: deriveSharedMindPermissions enforces server-authoritative reviewer role over local preview Owner dropdown
+ok 142 - BUG-02: deriveSharedMindPermissions enforces server-authoritative reviewer role over local preview Owner dropdown
+  ---
+  duration_ms: 0.2111
+  type: 'test'
+  ...
+# Subtest: BUG-02: deriveSharedMindPermissions grants canonical verification only when server confirms active Owner/Lead/Developer
+ok 143 - BUG-02: deriveSharedMindPermissions grants canonical verification only when server confirms active Owner/Lead/Developer
+  ---
+  duration_ms: 0.2201
+  type: 'test'
+  ...
+# Subtest: BUG-02: deriveSharedMindPermissions falls back gracefully in unconfigured offline mode without currentUser
+ok 144 - BUG-02: deriveSharedMindPermissions falls back gracefully in unconfigured offline mode without currentUser
+  ---
+  duration_ms: 0.2368
+  type: 'test'
+  ...
+# Subtest: BUG-11: previewPersistence gracefully falls back on null, corrupt JSON, wrong version, or storage quota errors
+ok 145 - BUG-11: previewPersistence gracefully falls back on null, corrupt JSON, wrong version, or storage quota errors
+  ---
+  duration_ms: 0.8911
+  type: 'test'
+  ...
+# Subtest: BUG-11: BrowserPreviewWorkspaceAdapter persists custom projects, file edits, Git branches, conversations, and active model across reloads
+ok 146 - BUG-11: BrowserPreviewWorkspaceAdapter persists custom projects, file edits, Git branches, conversations, and active model across reloads
+  ---
+  duration_ms: 328.6713
+  type: 'test'
+  ...
+# Subtest: BUG-11: serializePreviewState caps unbounded activity/snapshot arrays while preserving project data
+ok 147 - BUG-11: serializePreviewState caps unbounded activity/snapshot arrays while preserving project data
+  ---
+  duration_ms: 1.5419
+  type: 'test'
+  ...
+# Subtest: BUG-03: AgentWorkspace gates Unity proposals on Electron + Unity CLI detection and reports async errors via role="alert"
+ok 148 - BUG-03: AgentWorkspace gates Unity proposals on Electron + Unity CLI detection and reports async errors via role="alert"
+  ---
+  duration_ms: 0.9249
+  type: 'test'
+  ...
+# Subtest: BUG-04: ArtDirectionWorkspace and AnimationStudioWorkspace surface actionable prerequisite guidance instead of silent disabled dead-ends
+ok 149 - BUG-04: ArtDirectionWorkspace and AnimationStudioWorkspace surface actionable prerequisite guidance instead of silent disabled dead-ends
+  ---
+  duration_ms: 3.6039
+  type: 'test'
+  ...
+# Subtest: BUG-09: getAnimationProviderCompatibility never mislabels 3D or VFX providers as Raster Visual Only under 2d_skeletal
+ok 150 - BUG-09: getAnimationProviderCompatibility never mislabels 3D or VFX providers as Raster Visual Only under 2d_skeletal
+  ---
+  duration_ms: 2.582
+  type: 'test'
+  ...
+# Subtest: BUG-09: AnimationStudioWorkspace has no stale contradictory copy claiming 3D Character is Planned / Not yet implemented
+ok 151 - BUG-09: AnimationStudioWorkspace has no stale contradictory copy claiming 3D Character is Planned / Not yet implemented
+  ---
+  duration_ms: 1.607
+  type: 'test'
+  ...
+# Subtest: BUG-05: LeftSidebar distinguishes unsearched typed queries from searched zero-match results and resets on project switch
+ok 152 - BUG-05: LeftSidebar distinguishes unsearched typed queries from searched zero-match results and resets on project switch
+  ---
+  duration_ms: 0.5343
+  type: 'test'
+  ...
+# Subtest: BUG-06: Modals reset stale state on open and lock ConfirmDeleteModal and TextPromptModal against duplicate execution
+ok 153 - BUG-06: Modals reset stale state on open and lock ConfirmDeleteModal and TextPromptModal against duplicate execution
+  ---
+  duration_ms: 0.4682
+  type: 'test'
+  ...
+# Subtest: BUG-07: BottomPanel activity actor filters are visible on standard desktop widths without hidden 2xl:flex
+ok 154 - BUG-07: BottomPanel activity actor filters are visible on standard desktop widths without hidden 2xl:flex
+  ---
+  duration_ms: 0.3777
+  type: 'test'
+  ...
+# (node:8884) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 4.4 Wave 1 — Unconfigured OIDC fails closed & RFC 8252 redirect URI validation
+ok 155 - Phase 4.4 Wave 1 — Unconfigured OIDC fails closed & RFC 8252 redirect URI validation
+  ---
+  duration_ms: 348.0918
+  type: 'test'
+  ...
+# Subtest: Phase 4.4 Wave 1 — Cryptographic RS256 OIDC verification, independent accounts, sessions, revocation & private agent isolation
+ok 156 - Phase 4.4 Wave 1 — Cryptographic RS256 OIDC verification, independent accounts, sessions, revocation & private agent isolation
+  ---
+  duration_ms: 323.6386
+  type: 'test'
+  ...
+# Subtest: Phase 4.4 Wave 2 — Dedicated durable unity_approval_records table, atomic one-time consumption & fail-closed multi-member OIDC enforcement
+ok 157 - Phase 4.4 Wave 2 — Dedicated durable unity_approval_records table, atomic one-time consumption & fail-closed multi-member OIDC enforcement
+  ---
+  duration_ms: 355.0812
+  type: 'test'
+  ...
+# Subtest: Phase 4.4 Wave 3 — OS socket PID and process-owner verification fails closed on mismatch
+ok 158 - Phase 4.4 Wave 3 — OS socket PID and process-owner verification fails closed on mismatch
+  ---
+  duration_ms: 2081.0374
+  type: 'test'
+  ...
+# Subtest: Phase 4.4 Wave 4 — Multi-agent Shared Project Mind sync, conflict resolution, stale detection, EOD handoff & privacy/revocation boundaries
+ok 159 - Phase 4.4 Wave 4 — Multi-agent Shared Project Mind sync, conflict resolution, stale detection, EOD handoff & privacy/revocation boundaries
+  ---
+  duration_ms: 511.8522
+  type: 'test'
+  ...
+# Subtest: BUG-12: resolveActiveActorMemberId returns active member, falls back to first member, then unified DEFAULT_LOCAL_ACTOR_ID
+ok 160 - BUG-12: resolveActiveActorMemberId returns active member, falls back to first member, then unified DEFAULT_LOCAL_ACTOR_ID
+  ---
+  duration_ms: 3.8554
+  type: 'test'
+  ...
+# Subtest: BUG-08: BrowserPreviewWorkspaceAdapter seeded conversations and TeamService defaults align with Gemini 3.8+ models
+ok 161 - BUG-08: BrowserPreviewWorkspaceAdapter seeded conversations and TeamService defaults align with Gemini 3.8+ models
+  ---
+  duration_ms: 14.395
+  type: 'test'
+  ...
+# Subtest: BUG-13: TokenBenchmarkWorkspace wraps Refresh in guarded handleRefresh with alert/status feedback
+ok 162 - BUG-13: TokenBenchmarkWorkspace wraps Refresh in guarded handleRefresh with alert/status feedback
+  ---
+  duration_ms: 0.6091
+  type: 'test'
+  ...
+# Subtest: BUG-14: UnityCliPanel surfaces selectedProfileInfo missing-module warning with Prepare Module Install action
+ok 163 - BUG-14: UnityCliPanel surfaces selectedProfileInfo missing-module warning with Prepare Module Install action
+  ---
+  duration_ms: 0.4236
+  type: 'test'
+  ...
+# Subtest: BUG-10: HelpDocumentationWorkspace and docs/USER_GUIDE.md stay synchronized with SQLite migration count and current behavior
+ok 164 - BUG-10: HelpDocumentationWorkspace and docs/USER_GUIDE.md stay synchronized with SQLite migration count and current behavior
+  ---
+  duration_ms: 1.2719
+  type: 'test'
+  ...
+# Subtest: QA-001: TopBar preserves brand, Register Project, all 9 primary views, and Electron minWidth remains 1100
+ok 165 - QA-001: TopBar preserves brand, Register Project, all 9 primary views, and Electron minWidth remains 1100
+  ---
+  duration_ms: 18.1691
+  type: 'test'
+  ...
+# Subtest: QA-002: editorSaveController saves active tab cleanly, preserves other tabs, handles failed saves, and deduplicates concurrent saves
+ok 166 - QA-002: editorSaveController saves active tab cleanly, preserves other tabs, handles failed saves, and deduplicates concurrent saves
+  ---
+  duration_ms: 1.1133
+  type: 'test'
+  ...
+# Subtest: QA-003: Destructive confirmation descriptors include all required safety details and lock prevents double-execution
+ok 167 - QA-003: Destructive confirmation descriptors include all required safety details and lock prevents double-execution
+  ---
+  duration_ms: 35.3713
+  type: 'test'
+  ...
+# (node:844) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: QA-004: Art Direction status summary accurately reflects active Animation Studio modules and cloud key gating
+ok 168 - QA-004: Art Direction status summary accurately reflects active Animation Studio modules and cloud key gating
+  ---
+  duration_ms: 1.4181
+  type: 'test'
+  ...
+# Subtest: QA-005: Execution mode banner displays mode-accurate description separate from framework determinism notice
+ok 169 - QA-005: Execution mode banner displays mode-accurate description separate from framework determinism notice
+  ---
+  duration_ms: 0.5755
+  type: 'test'
+  ...
+# Subtest: QA-006: SQLite + RecoveryService synchronize Approval Queue after snapshot restore, rollback, and partial rollback
+ok 170 - QA-006: SQLite + RecoveryService synchronize Approval Queue after snapshot restore, rollback, and partial rollback
+  ---
+  duration_ms: 637.7963
+  type: 'test'
+  ...
+# Subtest: QA-006: BrowserPreviewWorkspaceAdapter syncs Approval Queue to restored/reverted after recovery
+ok 171 - QA-006: BrowserPreviewWorkspaceAdapter syncs Approval Queue to restored/reverted after recovery
+  ---
+  duration_ms: 17.0072
+  type: 'test'
+  ...
+# Subtest: QA-007 & QA-008: Secondary workspace tab bars and BottomPanel use ScrollableTabBar with Output tab
+ok 172 - QA-007 & QA-008: Secondary workspace tab bars and BottomPanel use ScrollableTabBar with Output tab
+  ---
+  duration_ms: 2.8053
+  type: 'test'
+  ...
+# Subtest: QA-009: Persian/RTL detection and LTR technical token isolation preserve file paths and inline code
+ok 173 - QA-009: Persian/RTL detection and LTR technical token isolation preserve file paths and inline code
+  ---
+  duration_ms: 0.6553
+  type: 'test'
+  ...
+# Subtest: QA-010: Help & Documentation version, chapter ordering (A..O), tutorial ordering (1..15), and Token Benchmark coverage match docs/USER_GUIDE.md
+ok 174 - QA-010: Help & Documentation version, chapter ordering (A..O), tutorial ordering (1..15), and Token Benchmark coverage match docs/USER_GUIDE.md
+  ---
+  duration_ms: 2.338
+  type: 'test'
+  ...
+# Subtest: QA-011: Authoritative migration registry matches every .sql file in backend/database/migrations/ (001-013)
+ok 175 - QA-011: Authoritative migration registry matches every .sql file in backend/database/migrations/ (001-013)
+  ---
+  duration_ms: 1.6393
+  type: 'test'
+  ...
+# Subtest: QA-012: Git Commit button validation disables empty/whitespace messages and backend IPC schema rejects blank commits
+ok 176 - QA-012: Git Commit button validation disables empty/whitespace messages and backend IPC schema rejects blank commits
+  ---
+  duration_ms: 17.4779
+  type: 'test'
+  ...
+# Subtest: QA-013: Visual polish fixes remove banner truncation and enforce nowrap provenance/toolbar controls
+ok 177 - QA-013: Visual polish fixes remove banner truncation and enforce nowrap provenance/toolbar controls
+  ---
+  duration_ms: 0.9691
+  type: 'test'
+  ...
+# Subtest: QA-014: Browser Preview computes real 64-char Web Crypto SHA-256 matching Node crypto, and falls back honestly if Web Crypto is unavailable
+ok 178 - QA-014: Browser Preview computes real 64-char Web Crypto SHA-256 matching Node crypto, and falls back honestly if Web Crypto is unavailable
+  ---
+  duration_ms: 15.1335
+  type: 'test'
+  ...
+# Subtest: Phase D: validateReleaseTagAgainstPackage enforces strict v<version> match and detects prereleases
+ok 179 - Phase D: validateReleaseTagAgainstPackage enforces strict v<version> match and detects prereleases
+  ---
+  duration_ms: 1.2858
+  type: 'test'
+  ...
+# Subtest: Phase D: verifyWindowsReleaseArtifacts validates latest.yml, blockmap, Portable EXE, and SHA-512 integrity
+ok 180 - Phase D: verifyWindowsReleaseArtifacts validates latest.yml, blockmap, Portable EXE, and SHA-512 integrity
+  ---
+  duration_ms: 9.3944
+  type: 'test'
+  ...
+# Subtest: Phase D: extractChangelogSection and buildReleaseNotesMarkdown produce honest signing notices
+ok 181 - Phase D: extractChangelogSection and buildReleaseNotesMarkdown produce honest signing notices
+  ---
+  duration_ms: 0.7565
+  type: 'test'
+  ...
+# Subtest: Phase D: release.yml workflow, CLI scripts, and operator docs are wired cleanly and run natively on Node
+ok 182 - Phase D: release.yml workflow, CLI scripts, and operator docs are wired cleanly and run natively on Node
+  ---
+  duration_ms: 71.4118
+  type: 'test'
+  ...
+# Subtest: Repository Hygiene & Ignore Rules (Pass 4 — Finding 7)
+    # Subtest: 1. .gitignore excludes saved-versions/, *.sqlite*, .data/, and .env* while preserving .env.example
+    ok 1 - 1. .gitignore excludes saved-versions/, *.sqlite*, .data/, and .env* while preserving .env.example
+      ---
+      duration_ms: 1.1689
+      type: 'test'
+      ...
+    # Subtest: 2. No SQLite database or WAL/SHM files exist inside tracked source or documentation directories
+    ok 2 - 2. No SQLite database or WAL/SHM files exist inside tracked source or documentation directories
+      ---
+      duration_ms: 7.6843
+      type: 'test'
+      ...
+    # Subtest: 3. Windows ZIP packaging script excludes saved-versions and .sqlite files
+    ok 3 - 3. Windows ZIP packaging script excludes saved-versions and .sqlite files
+      ---
+      duration_ms: 0.489
+      type: 'test'
+      ...
+    1..3
+ok 183 - Repository Hygiene & Ignore Rules (Pass 4 — Finding 7)
+  ---
+  duration_ms: 10.3703
+  type: 'suite'
+  ...
+# (node:9868) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Security Test 1: Agent attempting to modify a file without user approval is rejected by Local Agent Bridge and logged
+ok 184 - Security Test 1: Agent attempting to modify a file without user approval is rejected by Local Agent Bridge and logged
+  ---
+  duration_ms: 472.3675
+  type: 'test'
+  ...
+# Subtest: Security Test 2: Agent attempting to execute an unapproved shell command is blocked and logged
+ok 185 - Security Test 2: Agent attempting to execute an unapproved shell command is blocked and logged
+  ---
+  duration_ms: 1373.4481
+  type: 'test'
+  ...
+# Subtest: Security Test 3: Agent modifying its approved Execution Plan invalidates prior approval and requires new approval
+ok 186 - Security Test 3: Agent modifying its approved Execution Plan invalidates prior approval and requires new approval
+  ---
+  duration_ms: 1566.018
+  type: 'test'
+  ...
+# Subtest: Security Test 4: Project changing after approval pauses execution and requires state revalidation
+ok 187 - Security Test 4: Project changing after approval pauses execution and requires state revalidation
+  ---
+  duration_ms: 1249.7312
+  type: 'test'
+  ...
+# Subtest: Security Test 5: Mandatory verification test failure prevents task from entering COMPLETED
+ok 188 - Security Test 5: Mandatory verification test failure prevents task from entering COMPLETED
+  ---
+  duration_ms: 1431.595
+  type: 'test'
+  ...
+# Subtest: Security Test 6: Unavailable verification tool leaves task in BLOCKED and never COMPLETED
+ok 189 - Security Test 6: Unavailable verification tool leaves task in BLOCKED and never COMPLETED
+  ---
+  duration_ms: 1270.0721
+  type: 'test'
+  ...
+# Subtest: Security Test 7: Replaying an operation against a modified project state detects drift and blocks unsafe execution
+ok 190 - Security Test 7: Replaying an operation against a modified project state detects drift and blocks unsafe execution
+  ---
+  duration_ms: 1768.2309
+  type: 'test'
+  ...
+# Subtest: Security Test 8: Re-executing a Task using Gemini always requires a new Execution Plan and new user approval
+ok 191 - Security Test 8: Re-executing a Task using Gemini always requires a new Execution Plan and new user approval
+  ---
+  duration_ms: 1837.4631
+  type: 'test'
+  ...
+# Subtest: Security Test 9: Two agents attempting conflicting modifications are detected and neither silently overwrites the other
+ok 192 - Security Test 9: Two agents attempting conflicting modifications are detected and neither silently overwrites the other
+  ---
+  duration_ms: 2204.7638
+  type: 'test'
+  ...
+# Subtest: Security Test 10: Rollback restores only approved target changes while preserving unrelated user and team changes
+ok 193 - Security Test 10: Rollback restores only approved target changes while preserving unrelated user and team changes
+  ---
+  duration_ms: 1539.7937
+  type: 'test'
+  ...
+# Subtest: Migration 004 upgrades v1.0.0 + v1.1.0 + v1.2.0 SQLite database cleanly without losing existing data
+ok 194 - Migration 004 upgrades v1.0.0 + v1.1.0 + v1.2.0 SQLite database cleanly without losing existing data
+  ---
+  duration_ms: 833.0859
+  type: 'test'
+  ...
+# (node:5280) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 5 E2E: 2D Skeletal authoring -> validation -> immutable keyframe revision -> human approval -> Unity com.unity.2d.animation import -> selective rollback -> lineage
+ok 195 - Phase 5 E2E: 2D Skeletal authoring -> validation -> immutable keyframe revision -> human approval -> Unity com.unity.2d.animation import -> selective rollback -> lineage
+  ---
+  duration_ms: 3579.8795
+  type: 'test'
+  ...
+# Subtest: Phase 5 Truthfulness: Raster-only cloud provider (gemini_cloud_image) is blocked from producing 2d_skeletal data
+ok 196 - Phase 5 Truthfulness: Raster-only cloud provider (gemini_cloud_image) is blocked from producing 2d_skeletal data
+  ---
+  duration_ms: 1139.5489
+  type: 'test'
+  ...
+# Subtest: Phase 5 Skeletal Validator: bone_cycle_defect, orphan_bone_defect, and corrupted_layer_defect fail validation and block approval
+ok 197 - Phase 5 Skeletal Validator: bone_cycle_defect, orphan_bone_defect, and corrupted_layer_defect fail validation and block approval
+  ---
+  duration_ms: 3949.501
+  type: 'test'
+  ...
+# Subtest: Phase 5 Migration 009: upgrades a Phase 4 (001–008) SQLite DB without data loss and activates skeletal tables
+ok 198 - Phase 5 Migration 009: upgrades a Phase 4 (001–008) SQLite DB without data loss and activates skeletal tables
+  ---
+  duration_ms: 11677.889
+  type: 'test'
+  ...
+# Subtest: Phase 5 Availability & User Guide v1.2.1: 2D Skeletal & 3D Character active, VFX remains 501 Planned
+ok 199 - Phase 5 Availability & User Guide v1.2.1: 2D Skeletal & 3D Character active, VFX remains 501 Planned
+  ---
+  duration_ms: 1135.8288
+  type: 'test'
+  ...
+# (node:9228) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: SQLite rejects storing credentials and RecoveryService restores files, rolls back tasks, and handles crash recovery
+ok 200 - SQLite rejects storing credentials and RecoveryService restores files, rolls back tasks, and handles crash recovery
+  ---
+  duration_ms: 21.4543
+  type: 'test'
+  ...
+# (node:6620) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 1 (QPO-01): preserves synchronous=FULL, default cache_size, WAL mode, and applies busy_timeout=5000
+ok 201 - Phase 1 (QPO-01): preserves synchronous=FULL, default cache_size, WAL mode, and applies busy_timeout=5000
+  ---
+  duration_ms: 499.07
+  type: 'test'
+  ...
+# (node:6620) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 1 (QPO-01): concurrent write waits cleanly with busy_timeout=5000 instead of immediate SQLITE_BUSY
+ok 202 - Phase 1 (QPO-01): concurrent write waits cleanly with busy_timeout=5000 instead of immediate SQLITE_BUSY
+  ---
+  duration_ms: 743.4086
+  type: 'test'
+  ...
+# Subtest: Phase 1 (QPO-01): PASSIVE and TRUNCATE checkpoint behavior with active reader vs after reader closes
+ok 203 - Phase 1 (QPO-01): PASSIVE and TRUNCATE checkpoint behavior with active reader vs after reader closes
+  ---
+  duration_ms: 697.4302
+  type: 'test'
+  ...
+# Subtest: Phase 1 (QPO-01): read-only database checkpoint is safely skipped and logs truthfully
+ok 204 - Phase 1 (QPO-01): read-only database checkpoint is safely skipped and logs truthfully
+  ---
+  duration_ms: 468.6767
+  type: 'test'
+  ...
+# Subtest: Phase 1 (QPO-01): unexpected database errors during checkpointWal are NOT silently swallowed
+ok 205 - Phase 1 (QPO-01): unexpected database errors during checkpointWal are NOT silently swallowed
+  ---
+  duration_ms: 624.4958
+  type: 'test'
+  ...
+# Subtest: Phase 1 (QPO-01): existing migrations (001-011) and startup crash recovery remain functional
+ok 206 - Phase 1 (QPO-01): existing migrations (001-011) and startup crash recovery remain functional
+  ---
+  duration_ms: 552.8017
+  type: 'test'
+  ...
+# (node:5896) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 2 Test A: WorkspaceDatabase closes handle on migration failure, preserves original error, and releases Windows file locks
+ok 207 - Phase 2 Test A: WorkspaceDatabase closes handle on migration failure, preserves original error, and releases Windows file locks
+  ---
+  duration_ms: 242.8954
+  type: 'test'
+  ...
+# Subtest: Phase 2 Test A (memory & read-only): constructor failure cleans up cleanly for :memory: and corrupt read-only files
+ok 208 - Phase 2 Test A (memory & read-only): constructor failure cleans up cleanly for :memory: and corrupt read-only files
+  ---
+  duration_ms: 628.8674
+  type: 'test'
+  ...
+# Subtest: Phase 2 Test B: duplicate numeric migration prefixes fail fast before applying any migration and list both filenames
+ok 209 - Phase 2 Test B: duplicate numeric migration prefixes fail fast before applying any migration and list both filenames
+  ---
+  duration_ms: 87.7287
+  type: 'test'
+  ...
+# Subtest: Phase 2 Test B (variants): rejects zero-padded duplicate prefixes and non-canonical stray filenames
+ok 210 - Phase 2 Test B (variants): rejects zero-padded duplicate prefixes and non-canonical stray filenames
+  ---
+  duration_ms: 0.3013
+  type: 'test'
+  ...
+# Subtest: Phase 2 Test C: two concurrent processes initializing the same unmigrated SQLite DB apply each migration exactly once
+ok 211 - Phase 2 Test C: two concurrent processes initializing the same unmigrated SQLite DB apply each migration exactly once
+  ---
+  duration_ms: 1353.7873
+  type: 'test'
+  ...
+# Subtest: Phase 2 Test D: full 001–012 chain and incremental upgrades (001–003 -> 001–005 -> 001–012) preserve all data and durability pragmas
+ok 212 - Phase 2 Test D: full 001–012 chain and incremental upgrades (001–003 -> 001–005 -> 001–012) preserve all data and durability pragmas
+  ---
+  duration_ms: 1129.7851
+  type: 'test'
+  ...
+# (node:7792) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Migration 002 upgrades an existing v1.0.0 SQLite DB without losing any existing rows
+ok 213 - Migration 002 upgrades an existing v1.0.0 SQLite DB without losing any existing rows
+  ---
+  duration_ms: 851.1992
+  type: 'test'
+  ...
+# Subtest: detectCollaborationConflicts flags medium source overlap, high scene/prefab overlap, and ignores offline or self
+ok 214 - detectCollaborationConflicts flags medium source overlap, high scene/prefab overlap, and ignores offline or self
+  ---
+  duration_ms: 0.4466
+  type: 'test'
+  ...
+# Subtest: selectSharedKnowledgeForPrompt and buildProjectContextPreamble stay backward-compatible and inject pinned team context
+ok 215 - selectSharedKnowledgeForPrompt and buildProjectContextPreamble stay backward-compatible and inject pinned team context
+  ---
+  duration_ms: 0.7439
+  type: 'test'
+  ...
+# Subtest: TeamCollaborationService enforces RBAC roles, claims, knowledge pinning, hosting updates, and sync conflict recording
+ok 216 - TeamCollaborationService enforces RBAC roles, claims, knowledge pinning, hosting updates, and sync conflict recording
+  ---
+  duration_ms: 22.0416
+  type: 'test'
+  ...
+# (node:5008) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 1: parseGeminiStreamLine extracts provider usageMetadata and resolveUsageWithProvenance never confuses measured vs estimated
+ok 217 - Phase 1: parseGeminiStreamLine extracts provider usageMetadata and resolveUsageWithProvenance never confuses measured vs estimated
+  ---
+  duration_ms: 0.9859
+  type: 'test'
+  ...
+# Subtest: Phase 2: 5-Layer Context Engineering compresses verbose comments while preserving identifiers/constraints and delta-resumed sessions save repeated tokens
+ok 218 - Phase 2: 5-Layer Context Engineering compresses verbose comments while preserving identifiers/constraints and delta-resumed sessions save repeated tokens
+  ---
+  duration_ms: 592.2029
+  type: 'test'
+  ...
+# Subtest: Phase 3: Scoped Memory Optimization excludes deprecated entries, ranks verified higher, and flags conflicting duplicates without silent deletion
+ok 219 - Phase 3: Scoped Memory Optimization excludes deprecated entries, ranks verified higher, and flags conflicting duplicates without silent deletion
+  ---
+  duration_ms: 622.4557
+  type: 'test'
+  ...
+# Subtest: Phase 4-6: Model Gate bypasses deterministic ops, Router blocks high-impact downgrade, Safe Batch rejects writes, and Cache invalidates on state drift
+ok 220 - Phase 4-6: Model Gate bypasses deterministic ops, Router blocks high-impact downgrade, Safe Batch rejects writes, and Cache invalidates on state drift
+  ---
+  duration_ms: 625.9728
+  type: 'test'
+  ...
+# Subtest: Phase 8-9: Permanent Token Benchmark preserves immutable baseline, defers Blender truthfully, meets all Part XIII targets, and exports reports
+ok 221 - Phase 8-9: Permanent Token Benchmark preserves immutable baseline, defers Blender truthfully, meets all Part XIII targets, and exports reports
+  ---
+  duration_ms: 988.4427
+  type: 'test'
+  ...
+# Subtest: Phase 9 Migration Compatibility: Migration 011 upgrades an existing 001–010 SQLite database cleanly without losing existing data
+ok 222 - Phase 9 Migration Compatibility: Migration 011 upgrades an existing 001–010 SQLite database cleanly without losing existing data
+  ---
+  duration_ms: 1093.5843
+  type: 'test'
+  ...
+# (node:8388) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Native Unity CLI & Optional Unity Pipeline Integration (Mock CLI Fixtures)
+    # Subtest: parses dynamic unity --help commands, detects Unity 6.0+, and validates localhost addresses
+    ok 1 - parses dynamic unity --help commands, detects Unity 6.0+, and validates localhost addresses
+      ---
+      duration_ms: 3.2707
+      type: 'test'
+      ...
+    # Subtest: reports missing official Unity CLI cleanly with actionable install guidance and zero fake availability
+    ok 2 - reports missing official Unity CLI cleanly with actionable install guidance and zero fake availability
+      ---
+      duration_ms: 5.1477
+      type: 'test'
+      ...
+    # Subtest: parses ProjectVersion.txt and Packages/manifest.json and rejects path traversal outside project root
+    ok 3 - parses ProjectVersion.txt and Packages/manifest.json and rejects path traversal outside project root
+      ---
+      duration_ms: 3.769
+      type: 'test'
+      ...
+    # Subtest: enforces local-only --no-cloud project creation, blocks Unity Cloud linkage, and rejects Editor version mismatch on open
+    ok 4 - enforces local-only --no-cloud project creation, blocks Unity Cloud linkage, and rejects Editor version mismatch on open
+      ---
+      duration_ms: 1016.6525
+      type: 'test'
+      ...
+    # Subtest: blocks build output overwrite unless explicitly confirmed, checks missing modules, and parses C\# compile errors
+    ok 5 - blocks build output overwrite unless explicitly confirmed, checks missing modules, and parses C\# compile errors
+      ---
+      duration_ms: 1202.9808
+      type: 'test'
+      ...
+    # Subtest: parses NUnit XML and JSON test runs and NEVER marks crashed or incomplete runs as passed
+    ok 6 - parses NUnit XML and JSON test runs and NEVER marks crashed or incomplete runs as passed
+      ---
+      duration_ms: 995.8868
+      type: 'test'
+      ...
+    # Subtest: enforces Unity 6.0+ gate, localhost-only Pipeline verification, manifest.json pre-change snapshot, and permanent script eval block
+    ok 7 - enforces Unity 6.0+ gate, localhost-only Pipeline verification, manifest.json pre-change snapshot, and permanent script eval block
+      ---
+      duration_ms: 3240.6121
+      type: 'test'
+      ...
+    # Subtest: rejects shell injection, forbidden flags, agent self-approval, reviewer approval, unapproved execution, and redacts secrets
+    ok 8 - rejects shell injection, forbidden flags, agent self-approval, reviewer approval, unapproved execution, and redacts secrets
+      ---
+      duration_ms: 762.52
+      type: 'test'
+      ...
+    1..8
+ok 223 - Native Unity CLI & Optional Unity Pipeline Integration (Mock CLI Fixtures)
+  ---
+  duration_ms: 7232.19
+  type: 'suite'
+  ...
+# (node:1956) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic Local Fixtures)
+    # Subtest: 1. Approval Spoofing: rejects renderer-forged approval flags via .strict() Zod IPC schemas across ALL Unity execution channels
+    ok 1 - 1. Approval Spoofing: rejects renderer-forged approval flags via .strict() Zod IPC schemas across ALL Unity execution channels
+      ---
+      duration_ms: 9.0336
+      type: 'test'
+      ...
+    # Subtest: 2. Approval Spoofing: rejects missing, forged, pending, rejected, revoked, expired, replayed, cross-project, plan-mutated, state-drifted, reviewer, and self-approved requests
+    ok 2 - 2. Approval Spoofing: rejects missing, forged, pending, rejected, revoked, expired, replayed, cross-project, plan-mutated, state-drifted, reviewer, and self-approved requests
+      ---
+      duration_ms: 2018.3833
+      type: 'test'
+      ...
+    # Subtest: 3. IPC Forgery & Job Ownership: rejects untrusted webContents, subframes, remote origins, and cross-project job cancellation
+    ok 3 - 3. IPC Forgery & Job Ownership: rejects untrusted webContents, subframes, remote origins, and cross-project job cancellation
+      ---
+      duration_ms: 1.8256
+      type: 'test'
+      ...
+    # Subtest: 4. Unity Pipeline Security: enforces >= 0.8.0 floor, real OS localhost verification, two-token network bind blocks, recompile gating, and permanent script eval block
+    ok 4 - 4. Unity Pipeline Security: enforces >= 0.8.0 floor, real OS localhost verification, two-token network bind blocks, recompile gating, and permanent script eval block
+      ---
+      duration_ms: 2742.5649
+      type: 'test'
+      ...
+    # Subtest: 5. Pipeline Installation Side Effects, Auth Preflight, Task Lifecycle & Safe Project Creation Paths
+    ok 5 - 5. Pipeline Installation Side Effects, Auth Preflight, Task Lifecycle & Safe Project Creation Paths
+      ---
+      duration_ms: 1171.7477
+      type: 'test'
+      ...
+    # Subtest: 6. CLI Discovery Precedence, Linux Module Map, Secret Redaction & Subcommand Help Cache Invalidation
+    ok 6 - 6. CLI Discovery Precedence, Linux Module Map, Secret Redaction & Subcommand Help Cache Invalidation
+      ---
+      duration_ms: 2.0286
+      type: 'test'
+      ...
+    # Subtest: 7. Generic Execution, Gemini CLI Shell Boundary & Orca Fail-Closed Unity Denial
+    ok 7 - 7. Generic Execution, Gemini CLI Shell Boundary & Orca Fail-Closed Unity Denial
+      ---
+      duration_ms: 396.6013
+      type: 'test'
+      ...
+    1..7
+ok 224 - Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic Local Fixtures)
+  ---
+  duration_ms: 6343.5126
+  type: 'suite'
+  ...
+# Subtest: Phase B: NSIS full update lifecycle streams progress, enforces approvals, and creates pre-update SQLite backup
+ok 225 - Phase B: NSIS full update lifecycle streams progress, enforces approvals, and creates pre-update SQLite backup
+  ---
+  duration_ms: 257.9899
+  type: 'test'
+  ...
+# Subtest: Phase B: Portable build checks GitHub Releases honestly, blocks self-install, and allowlists external URLs
+ok 226 - Phase B: Portable build checks GitHub Releases honestly, blocks self-install, and allowlists external URLs
+  ---
+  duration_ms: 1.1217
+  type: 'test'
+  ...
+# Subtest: Phase B: helpers compare SemVer, sanitize HTML release notes, detect code signing, and handle dev builds
+ok 227 - Phase B: helpers compare SemVer, sanitize HTML release notes, detect code signing, and handle dev builds
+  ---
+  duration_ms: 2.1869
+  type: 'test'
+  ...
+# Subtest: W-01 [Windows Simulation]: prefers gemini.exe over gemini.cmd and rejects extensionless POSIX shims
+ok 228 - W-01 [Windows Simulation]: prefers gemini.exe over gemini.cmd and rejects extensionless POSIX shims
+  ---
+  duration_ms: 4.0158
+  type: 'test'
+  ...
+# Subtest: W-01 [Windows Simulation]: discovers gemini.cmd when .exe absent and skips extensionless POSIX shim listed first by where
+ok 229 - W-01 [Windows Simulation]: discovers gemini.cmd when .exe absent and skips extensionless POSIX shim listed first by where
+  ---
+  duration_ms: 2.029
+  type: 'test'
+  ...
+# Subtest: W-01 [Windows Simulation]: rejects extensionless POSIX shim if no Windows sibling exists
+ok 230 - W-01 [Windows Simulation]: rejects extensionless POSIX shim if no Windows sibling exists
+  ---
+  duration_ms: 0.2349
+  type: 'test'
+  ...
+# Subtest: W-01 [Windows Simulation]: ELECTRON_RUN_AS_NODE=1 is scoped ONLY to node-script child processes and preserves existing env
+ok 231 - W-01 [Windows Simulation]: ELECTRON_RUN_AS_NODE=1 is scoped ONLY to node-script child processes and preserves existing env
+  ---
+  duration_ms: 0.4274
+  type: 'test'
+  ...
+# Subtest: W-01 [Windows Simulation]: handles spaces, Unicode paths, quotes, &, |, %PATH%, and rejects control chars in cmd fallback
+ok 232 - W-01 [Windows Simulation]: handles spaces, Unicode paths, quotes, &, |, %PATH%, and rejects control chars in cmd fallback
+  ---
+  duration_ms: 1.5261
+  type: 'test'
+  ...
+# Subtest: W-01 [Windows Simulation]: --yolo and permission-bypass flags remain strictly rejected
+ok 233 - W-01 [Windows Simulation]: --yolo and permission-bypass flags remain strictly rejected
+  ---
+  duration_ms: 0.8406
+  type: 'test'
+  ...
+# Subtest: W-01 [Linux Real Child Process]: real JS CLI fixture runs via process.execPath with spaces, Unicode, special args, stdout/stderr, --resume, exit code, and cancellation
+ok 234 - W-01 [Linux Real Child Process]: real JS CLI fixture runs via process.execPath with spaces, Unicode, special args, stdout/stderr, --resume, exit code, and cancellation
+  ---
+  duration_ms: 365.0964
+  type: 'test'
+  ...
+# Subtest: Phase 1 [Windows Simulation]: prefers standalone node.exe over packaged Electron binary and strips ELECTRON_RUN_AS_NODE
+ok 235 - Phase 1 [Windows Simulation]: prefers standalone node.exe over packaged Electron binary and strips ELECTRON_RUN_AS_NODE
+  ---
+  duration_ms: 1.2865
+  type: 'test'
+  ...
+# Subtest: Phase 1 [Arg & Prompt Security]: rejects positional+prompt combinations, preserves --yolo ban, and protects leading-dash & long prompts
+ok 236 - Phase 1 [Arg & Prompt Security]: rejects positional+prompt combinations, preserves --yolo ban, and protects leading-dash & long prompts
+  ---
+  duration_ms: 0.9262
+  type: 'test'
+  ...
+# Subtest: Phase 1 [Real Packaged Electron / yargs hideBin() Reproduction]: reproduces exact positional+--prompt bug unguarded and verifies guarded Electron fallback + standalone Node across new, resumed, leading-dash, long stdin, and timeout turns
+ok 237 - Phase 1 [Real Packaged Electron / yargs hideBin() Reproduction]: reproduces exact positional+--prompt bug unguarded and verifies guarded Electron fallback + standalone Node across new, resumed, leading-dash, long stdin, and timeout turns
+  ---
+  duration_ms: 679.4438
+  type: 'test'
+  ...
+# Subtest: Model Migration [404 ModelNotFoundError Regression]: remaps retired models to gemini-3.8-flash, supports auto mode, and enriches 404 stderr hints
+ok 238 - Model Migration [404 ModelNotFoundError Regression]: remaps retired models to gemini-3.8-flash, supports auto mode, and enriches 404 stderr hints
+  ---
+  duration_ms: 6.665
+  type: 'test'
+  ...
+# Subtest: W-02 [Simulated Windows path.win32]: allows normal project-relative paths, spaces, and Unicode while preserving original casing
+ok 239 - W-02 [Simulated Windows path.win32]: allows normal project-relative paths, spaces, and Unicode while preserving original casing
+  ---
+  duration_ms: 1.5686
+  type: 'test'
+  ...
+# Subtest: W-02 [Simulated Windows path.win32]: handles Windows drive-letter and mixed-case directory differences without breaking containment
+ok 240 - W-02 [Simulated Windows path.win32]: handles Windows drive-letter and mixed-case directory differences without breaking containment
+  ---
+  duration_ms: 0.3443
+  type: 'test'
+  ...
+# Subtest: W-02 [Simulated Windows path.win32]: blocks .git and Library case variants while allowing .gitignore and LibraryBackup/
+ok 241 - W-02 [Simulated Windows path.win32]: blocks .git and Library case variants while allowing .gitignore and LibraryBackup/
+  ---
+  duration_ms: 1.4521
+  type: 'test'
+  ...
+# Subtest: W-02 [Simulated Windows path.win32]: blocks .. traversal, absolute paths, different drives, and UNC paths
+ok 242 - W-02 [Simulated Windows path.win32]: blocks .. traversal, absolute paths, different drives, and UNC paths
+  ---
+  duration_ms: 0.3089
+  type: 'test'
+  ...
+# Subtest: W-02 [Simulated Windows path.win32]: blocks symlink/junction escape outside project root and handles nonexistent files with existing parent
+ok 243 - W-02 [Simulated Windows path.win32]: blocks symlink/junction escape outside project root and handles nonexistent files with existing parent
+  ---
+  duration_ms: 0.4433
+  type: 'test'
+  ...
+# Subtest: W-02 [Linux Native Filesystem]: enforces containment, real symlink escape blocking, nonexistent parent checks, and preserves Linux case-sensitivity
+ok 244 - W-02 [Linux Native Filesystem]: enforces containment, real symlink escape blocking, nonexistent parent checks, and preserves Linux case-sensitivity # SKIP
+  ---
+  duration_ms: 0.0854
+  type: 'test'
+  ...
+# Subtest: W-04A — 9.1 Distribution Detection
+    # Subtest: 1. classifies unpackaged development with no env vars into gamedev-ai-workspace-dev
+    ok 1 - 1. classifies unpackaged development with no env vars into gamedev-ai-workspace-dev
+      ---
+      duration_ms: 1.2375
+      type: 'test'
+      ...
+    # Subtest: 2. ignores stray Portable env vars when unpackaged (development mode always wins)
+    ok 2 - 2. ignores stray Portable env vars when unpackaged (development mode always wins)
+      ---
+      duration_ms: 0.3907
+      type: 'test'
+      ...
+    # Subtest: 3. classifies packaged Portable with both valid PORTABLE_EXECUTABLE_DIR and PORTABLE_EXECUTABLE_FILE
+    ok 3 - 3. classifies packaged Portable with both valid PORTABLE_EXECUTABLE_DIR and PORTABLE_EXECUTABLE_FILE
+      ---
+      duration_ms: 0.5421
+      type: 'test'
+      ...
+    # Subtest: 4. classifies packaged Portable with only PORTABLE_EXECUTABLE_DIR
+    ok 4 - 4. classifies packaged Portable with only PORTABLE_EXECUTABLE_DIR
+      ---
+      duration_ms: 0.2457
+      type: 'test'
+      ...
+    # Subtest: 5. classifies packaged Portable with only PORTABLE_EXECUTABLE_FILE using its parent dir
+    ok 5 - 5. classifies packaged Portable with only PORTABLE_EXECUTABLE_FILE using its parent dir
+      ---
+      duration_ms: 0.2778
+      type: 'test'
+      ...
+    # Subtest: 6. classifies packaged NSIS installation with no Portable vars into APPDATA\\GameDev AI Workspace
+    ok 6 - 6. classifies packaged NSIS installation with no Portable vars into APPDATA\\GameDev AI Workspace
+      ---
+      duration_ms: 0.3798
+      type: 'test'
+      ...
+    # Subtest: 7. fails closed with CONFLICTING_PORTABLE_ENV when dir and file disagree
+    ok 7 - 7. fails closed with CONFLICTING_PORTABLE_ENV when dir and file disagree
+      ---
+      duration_ms: 0.3039
+      type: 'test'
+      ...
+    # Subtest: 8. fails closed with INVALID_PORTABLE_EXECUTABLE_DIR on relative Portable dir paths
+    ok 8 - 8. fails closed with INVALID_PORTABLE_EXECUTABLE_DIR on relative Portable dir paths
+      ---
+      duration_ms: 0.3256
+      type: 'test'
+      ...
+    # Subtest: 9. fails closed with INVALID_PORTABLE_EXECUTABLE_FILE on relative or directory-like Portable file paths
+    ok 9 - 9. fails closed with INVALID_PORTABLE_EXECUTABLE_FILE on relative or directory-like Portable file paths
+      ---
+      duration_ms: 0.4936
+      type: 'test'
+      ...
+    # Subtest: 10. handles empty strings vs whitespace-only and incomplete Portable signals safely
+    ok 10 - 10. handles empty strings vs whitespace-only and incomplete Portable signals safely
+      ---
+      duration_ms: 0.8065
+      type: 'test'
+      ...
+    # Subtest: 11. fails closed with AMBIGUOUS_TEMP_EXTRACTION for temp execPath without Portable env and avoids false prefix matches
+    ok 11 - 11. fails closed with AMBIGUOUS_TEMP_EXTRACTION for temp execPath without Portable env and avoids false prefix matches
+      ---
+      duration_ms: 0.2269
+      type: 'test'
+      ...
+    # Subtest: 12. matches Windows path casing differences cleanly between DIR and FILE
+    ok 12 - 12. matches Windows path casing differences cleanly between DIR and FILE
+      ---
+      duration_ms: 0.1201
+      type: 'test'
+      ...
+    # Subtest: 13. supports Windows paths with spaces and Unicode characters
+    ok 13 - 13. supports Windows paths with spaces and Unicode characters
+      ---
+      duration_ms: 0.269
+      type: 'test'
+      ...
+    # Subtest: 14. supports drive-letter root and nested drive paths (D:\\, E:\\Tools, F:\\USB\\App)
+    ok 14 - 14. supports drive-letter root and nested drive paths (D:\\, E:\\Tools, F:\\USB\\App)
+      ---
+      duration_ms: 0.1768
+      type: 'test'
+      ...
+    # Subtest: 15. blocks UNC network share paths with PORTABLE_NETWORK_SHARE_UNSUPPORTED
+    ok 15 - 15. blocks UNC network share paths with PORTABLE_NETWORK_SHARE_UNSUPPORTED
+      ---
+      duration_ms: 0.1601
+      type: 'test'
+      ...
+    # Subtest: 16. fails closed on malformed path characters and unavailable/invalid APPDATA
+    ok 16 - 16. fails closed on malformed path characters and unavailable/invalid APPDATA
+      ---
+      duration_ms: 0.1616
+      type: 'test'
+      ...
+    1..16
+ok 245 - W-04A — 9.1 Distribution Detection
+  ---
+  duration_ms: 7.8206
+  type: 'suite'
+  ...
+# Subtest: W-04A — 9.2 Path Isolation & Derived Subpaths
+    # Subtest: isolates Dev, NSIS, Portable A, and Portable B into distinct data roots
+    ok 1 - isolates Dev, NSIS, Portable A, and Portable B into distinct data roots
+      ---
+      duration_ms: 0.3279
+      type: 'test'
+      ...
+    # Subtest: never derives Portable data root from process.cwd() or extracted temp execPath
+    ok 2 - never derives Portable data root from process.cwd() or extracted temp execPath
+      ---
+      duration_ms: 1.8314
+      type: 'test'
+      ...
+    # Subtest: resolveAppDataPaths builds all expected subpaths under dataRoot without touching disk
+    ok 3 - resolveAppDataPaths builds all expected subpaths under dataRoot without touching disk
+      ---
+      duration_ms: 0.2448
+      type: 'test'
+      ...
+    1..3
+ok 246 - W-04A — 9.2 Path Isolation & Derived Subpaths
+  ---
+  duration_ms: 2.5357
+  type: 'suite'
+  ...
+# Subtest: W-04A — 9.3 Filesystem Validation (Real Isolated Temp Dirs & Injected OS Errors)
+    # Subtest: creates missing Portable data directory, verifies write probe, and removes probe cleanly
+    ok 1 - creates missing Portable data directory, verifies write probe, and removes probe cleanly
+      ---
+      duration_ms: 12.2746
+      type: 'test'
+      ...
+    # Subtest: validates an existing writable Portable data directory with createdDirectory: false
+    ok 2 - validates an existing writable Portable data directory with createdDirectory: false
+      ---
+      duration_ms: 9.1351
+      type: 'test'
+      ...
+    # Subtest: rejects when target dataRoot is an existing regular file (ENOTDIR)
+    ok 3 - rejects when target dataRoot is an existing regular file (ENOTDIR)
+      ---
+      duration_ms: 1.7258
+      type: 'test'
+      ...
+    # Subtest: rejects when a parent component of dataRoot is a regular file (ENOTDIR)
+    ok 4 - rejects when a parent component of dataRoot is a regular file (ENOTDIR)
+      ---
+      duration_ms: 2.0097
+      type: 'test'
+      ...
+    # Subtest: rejects missing directory when createIfMissing is false
+    ok 5 - rejects missing directory when createIfMissing is false
+      ---
+      duration_ms: 0.7145
+      type: 'test'
+      ...
+    # Subtest: handles real read-only directory on Linux when non-root and verifies read-only error via injected fsOps
+    ok 6 - handles real read-only directory on Linux when non-root and verifies read-only error via injected fsOps
+      ---
+      duration_ms: 1.9315
+      type: 'test'
+      ...
+    # Subtest: rejects UNC paths in validatePortableDataRoot before making any filesystem call
+    ok 7 - rejects UNC paths in validatePortableDataRoot before making any filesystem call
+      ---
+      duration_ms: 0.2052
+      type: 'test'
+      ...
+    # Subtest: rejects relative, empty, and control-char paths with PORTABLE_DATA_ROOT_INVALID and zero FS calls
+    ok 8 - rejects relative, empty, and control-char paths with PORTABLE_DATA_ROOT_INVALID and zero FS calls
+      ---
+      duration_ms: 0.3143
+      type: 'test'
+      ...
+    # Subtest: reports cleanupFailed: true and fails closed when temporary probe removal fails
+    ok 9 - reports cleanupFailed: true and fails closed when temporary probe removal fails
+      ---
+      duration_ms: 1.6792
+      type: 'test'
+      ...
+    # Subtest: supports concurrent validations on the same directory with unique probe files and zero leftovers
+    ok 10 - supports concurrent validations on the same directory with unique probe files and zero leftovers
+      ---
+      duration_ms: 71.5827
+      type: 'test'
+      ...
+    # Subtest: returns structured non-throwing results preserving osCode for EACCES, EPERM, EROFS, ENOTDIR, ENOSPC, and EIO
+    ok 11 - returns structured non-throwing results preserving osCode for EACCES, EPERM, EROFS, ENOTDIR, ENOSPC, and EIO
+      ---
+      duration_ms: 1.2634
+      type: 'test'
+      ...
+    1..11
+ok 247 - W-04A — 9.3 Filesystem Validation (Real Isolated Temp Dirs & Injected OS Errors)
+  ---
+  duration_ms: 103.2981
+  type: 'suite'
+  ...
+# Subtest: W-04A — 9.4 Error Semantics, Pure Side-Effect Freedom & Module Isolation
+    # Subtest: resolveAppDistribution and resolveAppDataPaths never create directories or touch disk
+    ok 1 - resolveAppDistribution and resolveAppDataPaths never create directories or touch disk
+      ---
+      duration_ms: 3.0368
+      type: 'test'
+      ...
+    # Subtest: invalid or UNC Portable signals never silently fall back to nsis-installed or APPDATA
+    ok 2 - invalid or UNC Portable signals never silently fall back to nsis-installed or APPDATA
+      ---
+      duration_ms: 0.3728
+      type: 'test'
+      ...
+    # Subtest: appDataPaths.ts has zero Electron imports and zero process.cwd() usage
+    ok 3 - appDataPaths.ts has zero Electron imports and zero process.cwd() usage
+      ---
+      duration_ms: 0.4907
+      type: 'test'
+      ...
+    1..3
+ok 248 - W-04A — 9.4 Error Semantics, Pure Side-Effect Freedom & Module Isolation
+  ---
+  duration_ms: 4.0711
+  type: 'suite'
+  ...
+# [StorageBootstrap] Single-instance lock already held for mode=portable lockId=a7817f1d37a733266d71c59a4db75a37. Quitting duplicate instance.
+# [WorkspaceDatabase] WAL checkpoint (PASSIVE) partially completed (log=309, checkpointed=307).
+# (node:2940) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: W-04B — Early Storage Bootstrap & Single-Instance Isolation
+    # Subtest: configures userData and sessionData strictly BEFORE requestSingleInstanceLock for Portable
+    ok 1 - configures userData and sessionData strictly BEFORE requestSingleInstanceLock for Portable
+      ---
+      duration_ms: 2.2711
+      type: 'test'
+      ...
+    # Subtest: isolates Portable A, Portable B, NSIS, and Development into independent locks and storage roots simultaneously
+    ok 2 - isolates Portable A, Portable B, NSIS, and Development into independent locks and storage roots simultaneously
+      ---
+      duration_ms: 1.807
+      type: 'test'
+      ...
+    # Subtest: fails closed with native error dialog and exit(1) on UNC path or unwritable root without leaking secrets or falling back
+    ok 3 - fails closed with native error dialog and exit(1) on UNC path or unwritable root without leaking secrets or falling back
+      ---
+      duration_ms: 1.4852
+      type: 'test'
+      ...
+    # Subtest: computeDataRootLockId is deterministic and case-insensitive on win32
+    ok 4 - computeDataRootLockId is deterministic and case-insensitive on win32
+      ---
+      duration_ms: 0.2663
+      type: 'test'
+      ...
+    1..4
+ok 249 - W-04B — Early Storage Bootstrap & Single-Instance Isolation
+  ---
+  duration_ms: 7.1495
+  type: 'suite'
+  ...
+# Subtest: W-04B — Safe Shutdown, SQLite Durability & Recovery
+    # Subtest: preserves WAL + synchronous=FULL + foreign_keys=ON + busy_timeout=5000 and cleanly shuts down & reopens
+    ok 1 - preserves WAL + synchronous=FULL + foreign_keys=ON + busy_timeout=5000 and cleanly shuts down & reopens
+      ---
+      duration_ms: 190.9826
+      type: 'test'
+      ...
+    # Subtest: handles shutdown with an active SQLite reader without stalling or corrupting data
+    ok 2 - handles shutdown with an active SQLite reader without stalling or corrupting data
+      ---
+      duration_ms: 375.3434
+      type: 'test'
+      ...
+    # Subtest: recovers interrupted in-progress tasks after shutdown and handles repeated startup/shutdown cycles
+    ok 3 - recovers interrupted in-progress tasks after shutdown and handles repeated startup/shutdown cycles
+      ---
+      duration_ms: 1006.4353
+      type: 'test'
+      ...
+    # Subtest: catches simulated filesystem/drive failure during shutdown without hanging Electron exit
+    ok 4 - catches simulated filesystem/drive failure during shutdown without hanging Electron exit
+      ---
+      duration_ms: 0.7687
+      type: 'test'
+      ...
+    # Subtest: verifies electron/main/index.ts wires W-04B bootstrap before app.whenReady() and safe shutdown on before-quit
+    ok 5 - verifies electron/main/index.ts wires W-04B bootstrap before app.whenReady() and safe shutdown on before-quit
+      ---
+      duration_ms: 0.6054
+      type: 'test'
+      ...
+    1..5
+ok 250 - W-04B — Safe Shutdown, SQLite Durability & Recovery
+  ---
+  duration_ms: 1574.8784
+  type: 'suite'
+  ...
+# [PortableMigration] Initialized fresh Portable workspace; legacy AppData preserved untouched.
+# [PortableMigration] Copied legacy workspace into Portable in 121ms (4 artifact file(s)). Legacy AppData preserved.
+# [PortableMigration] Existing Portable database failed validation: Failed to validate SQLite database: file is not a database
+# [PortableMigration] Verified promoted database and finalized migration receipt (mig-1798727625244-ecd70703).
+# [PortableMigration] Receipt finalization failed (PROMOTED_DB_MISMATCH): Promoted Portable database SHA-256 mismatch (expected 6fa7eda1756d..., got 8472f8ec54c9...). Failing closed and preserving all files for manual recovery.
+# (node:8968) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: W-04C — Legacy Data Migration & Recovery
+    # Subtest: 1. starts fresh with zero dialog when no legacy AppData database exists
+    ok 1 - 1. starts fresh with zero dialog when no legacy AppData database exists
+      ---
+      duration_ms: 7.6171
+      type: 'test'
+      ...
+    # Subtest: 2. Option A starts a fresh Portable workspace while leaving legacy AppData untouched
+    ok 2 - 2. Option A starts a fresh Portable workspace while leaving legacy AppData untouched
+      ---
+      duration_ms: 563.1224
+      type: 'test'
+      ...
+    # Subtest: 3. copies legacy DB + allowlisted artifacts while excluding Chromium caches and credentials, and preserves NSIS independence
+    ok 3 - 3. copies legacy DB + allowlisted artifacts while excluding Chromium caches and credentials, and preserves NSIS independence
+      ---
+      duration_ms: 861.8858
+      type: 'test'
+      ...
+    # Subtest: 4. captures active uncheckpointed WAL transactions consistently without deleting or mutating source WAL/SHM
+    ok 4 - 4. captures active uncheckpointed WAL transactions consistently without deleting or mutating source WAL/SHM
+      ---
+      duration_ms: 268.6376
+      type: 'test'
+      ...
+    # Subtest: 5. handles read-only source DB file cleanly without modifying source
+    ok 5 - 5. handles read-only source DB file cleanly without modifying source
+      ---
+      duration_ms: 241.7533
+      type: 'test'
+      ...
+    # Subtest: 6. fails closed on corrupt source database, insufficient disk space, staging write error, and SHA-256 hash mismatch
+    ok 6 - 6. fails closed on corrupt source database, insufficient disk space, staging write error, and SHA-256 hash mismatch
+      ---
+      duration_ms: 322.7367
+      type: 'test'
+      ...
+    # Subtest: 7. detects interrupted copy and interrupted promotion on next launch and recovers cleanly on retry
+    ok 7 - 7. detects interrupted copy and interrupted promotion on next launch and recovers cleanly on retry
+      ---
+      duration_ms: 354.0009
+      type: 'test'
+      ...
+    # Subtest: 8. never overwrites an existing Portable DB (valid skips dialog; corrupt blocks safely without AppData fallback)
+    ok 8 - 8. never overwrites an existing Portable DB (valid skips dialog; corrupt blocks safely without AppData fallback)
+      ---
+      duration_ms: 385.5343
+      type: 'test'
+      ...
+    # Subtest: 9. archiveAndClearIncompleteStaging archives full staging with verification before clearing
+    ok 9 - 9. archiveAndClearIncompleteStaging archives full staging with verification before clearing
+      ---
+      duration_ms: 278.3708
+      type: 'test'
+      ...
+    # Subtest: 10. Verified recovery archive captures staged DB, all staged artifacts, and manifest with deterministic hashes
+    ok 10 - 10. Verified recovery archive captures staged DB, all staged artifacts, and manifest with deterministic hashes
+      ---
+      duration_ms: 285.7712
+      type: 'test'
+      ...
+    # Subtest: 11. Missing archived file fails independent verification and preserves staging untouched
+    ok 11 - 11. Missing archived file fails independent verification and preserves staging untouched
+      ---
+      duration_ms: 273.1089
+      type: 'test'
+      ...
+    # Subtest: 12. Modified archived file (same size, flipped byte SHA-256 mismatch) fails closed and preserves staging
+    ok 12 - 12. Modified archived file (same size, flipped byte SHA-256 mismatch) fails closed and preserves staging
+      ---
+      duration_ms: 477.9604
+      type: 'test'
+      ...
+    # Subtest: 13. Archived file size mismatch fails closed and preserves staging
+    ok 13 - 13. Archived file size mismatch fails closed and preserves staging
+      ---
+      duration_ms: 480.7829
+      type: 'test'
+      ...
+    # Subtest: 14. Archive creation failure preserves staging and cleans up incomplete temp archive
+    ok 14 - 14. Archive creation failure preserves staging and cleans up incomplete temp archive
+      ---
+      duration_ms: 275.9303
+      type: 'test'
+      ...
+    # Subtest: 15. Corrupt archive-manifest.json or verification exception fails closed and preserves staging
+    ok 15 - 15. Corrupt archive-manifest.json or verification exception fails closed and preserves staging
+      ---
+      duration_ms: 275.0994
+      type: 'test'
+      ...
+    # Subtest: 16. Staging cleanup failure after verified archiving preserves both verified archive and staging
+    ok 16 - 16. Staging cleanup failure after verified archiving preserves both verified archive and staging
+      ---
+      duration_ms: 277.9696
+      type: 'test'
+      ...
+    # Subtest: 17. Retry after cleanup failure reuses verified archive without overwriting it and finishes cleanup
+    ok 17 - 17. Retry after cleanup failure reuses verified archive without overwriting it and finishes cleanup
+      ---
+      duration_ms: 275.5858
+      type: 'test'
+      ...
+    # Subtest: 18. Existing archive collision (mismatched/unverified pre-existing dir) fails closed without overwriting
+    ok 18 - 18. Existing archive collision (mismatched/unverified pre-existing dir) fails closed without overwriting
+      ---
+      duration_ms: 248.8552
+      type: 'test'
+      ...
+    # Subtest: 19. Symlinks and path traversal attempts fail closed with ARCHIVE_SECURITY_VIOLATION
+    ok 19 - 19. Symlinks and path traversal attempts fail closed with ARCHIVE_SECURITY_VIOLATION
+      ---
+      duration_ms: 297.6314
+      type: 'test'
+      ...
+    # Subtest: 20. Promoted DB with failed receipt write enters DATABASE_PROMOTED_RECEIPT_PENDING and preserves both DB and staging
+    ok 20 - 20. Promoted DB with failed receipt write enters DATABASE_PROMOTED_RECEIPT_PENDING and preserves both DB and staging
+      ---
+      duration_ms: 295.895
+      type: 'test'
+      ...
+    # Subtest: 21. Receipt recovery verifies promoted DB SHA-256, writes atomic receipt, and cleans up staging cleanly
+    ok 21 - 21. Receipt recovery verifies promoted DB SHA-256, writes atomic receipt, and cleans up staging cleanly
+      ---
+      duration_ms: 355.9462
+      type: 'test'
+      ...
+    # Subtest: 22. Mismatched promoted DB (tampered DB or missing expected SHA-256) fails closed and preserves all files
+    ok 22 - 22. Mismatched promoted DB (tampered DB or missing expected SHA-256) fails closed and preserves all files
+      ---
+      duration_ms: 313.1064
+      type: 'test'
+      ...
+    # Subtest: 23. Repeated receipt recovery retries succeed without overwriting verified archive or losing data
+    ok 23 - 23. Repeated receipt recovery retries succeed without overwriting verified archive or losing data
+      ---
+      duration_ms: 293.3895
+      type: 'test'
+      ...
+    1..23
+ok 251 - W-04C — Legacy Data Migration & Recovery
+  ---
+  duration_ms: 7713.0123
+  type: 'suite'
+  ...
+# Subtest: W-07 [Windows Simulation]: prefers orca.exe over orca.cmd and skips extensionless POSIX shim in where output
+ok 252 - W-07 [Windows Simulation]: prefers orca.exe over orca.cmd and skips extensionless POSIX shim in where output
+  ---
+  duration_ms: 1.2699
+  type: 'test'
+  ...
+# Subtest: W-07 [Windows Simulation]: discovers orca.cmd and orca.bat when .exe is absent
+ok 253 - W-07 [Windows Simulation]: discovers orca.cmd and orca.bat when .exe is absent
+  ---
+  duration_ms: 0.4012
+  type: 'test'
+  ...
+# Subtest: W-07 [Windows Simulation]: createDefaultOrcaCommandRunner routes .exe, JS-backed .cmd, and .bat shims safely with spaces & Unicode
+ok 254 - W-07 [Windows Simulation]: createDefaultOrcaCommandRunner routes .exe, JS-backed .cmd, and .bat shims safely with spaces & Unicode
+  ---
+  duration_ms: 1.8537
+  type: 'test'
+  ...
+# Subtest: W-07 [Security & Lifecycle]: rejects permission-bypass flags and preserves disconnect/stop behavior
+ok 255 - W-07 [Security & Lifecycle]: rejects permission-bypass flags and preserves disconnect/stop behavior
+  ---
+  duration_ms: 1.4599
+  type: 'test'
+  ...
+# Subtest: W-07 [Linux Real Child Process]: real createDefaultOrcaCommandRunner handles .cmd->JS fixture, spaces/Unicode cwd, stdout/stderr, exit codes, and missing binaries
+ok 256 - W-07 [Linux Real Child Process]: real createDefaultOrcaCommandRunner handles .cmd->JS fixture, spaces/Unicode cwd, stdout/stderr, exit codes, and missing binaries
+  ---
+  duration_ms: 116.0028
+  type: 'test'
+  ...
+# Subtest: Strategy A source contract: no static browserPreviewAdapter import and diff import untouched
+ok 257 - Strategy A source contract: no static browserPreviewAdapter import and diff import untouched
+  ---
+  duration_ms: 2.0958
+  type: 'test'
+  ...
+# Subtest: Electron runtime: returns window.gamedevBridge synchronously and preserves pickLocalDirectory & method behavior
+ok 258 - Electron runtime: returns window.gamedevBridge synchronously and preserves pickLocalDirectory & method behavior
+  ---
+  duration_ms: 0.7606
+  type: 'test'
+  ...
+# Subtest: Browser Preview Proxy: does not load adapter until a method is invoked, guards pickLocalDirectory & then
+ok 259 - Browser Preview Proxy: does not load adapter until a method is invoked, guards pickLocalDirectory & then
+  ---
+  duration_ms: 0.3244
+  type: 'test'
+  ...
+# Subtest: Browser Preview Proxy: concurrent calls share one import Promise and create exactly one instance
+ok 260 - Browser Preview Proxy: concurrent calls share one import Promise and create exactly one instance
+  ---
+  duration_ms: 0.5235
+  type: 'test'
+  ...
+# Subtest: Browser Preview Proxy: preserves argument forwarding, receiver (this) binding, and error propagation
+ok 261 - Browser Preview Proxy: preserves argument forwarding, receiver (this) binding, and error propagation
+  ---
+  duration_ms: 0.7022
+  type: 'test'
+  ...
+# Subtest: Browser Preview Proxy: failed import resets cached Promise so manual retry succeeds with no auto-retry loop
+ok 262 - Browser Preview Proxy: failed import resets cached Promise so manual retry succeeds with no auto-retry loop
+  ---
+  duration_ms: 0.3121
+  type: 'test'
+  ...
+# Subtest: Browser Preview Proxy: project switching does not create duplicate adapter instances
+ok 263 - Browser Preview Proxy: project switching does not create duplicate adapter instances
+  ---
+  duration_ms: 0.2365
+  type: 'test'
+  ...
+# Subtest: App.tsx boot error handling contract: wraps initial boot in try/catch using sanitized reportError with no auto-retry
+ok 264 - App.tsx boot error handling contract: wraps initial boot in try/catch using sanitized reportError with no auto-retry
+  ---
+  duration_ms: 0.9772
+  type: 'test'
+  ...
+# Subtest: Unit 1: normal workspace rendering and loading fallback markup
+ok 265 - Unit 1: normal workspace rendering and loading fallback markup
+  ---
+  duration_ms: 10.0856
+  type: 'test'
+  ...
+# Subtest: Unit 1: runtime component error is caught, logged safely, isolated, and retry resets boundary
+ok 266 - Unit 1: runtime component error is caught, logged safely, isolated, and retry resets boundary
+  ---
+  duration_ms: 5.0418
+  type: 'test'
+  ...
+# Subtest: Unit 1: retryable lazy loader genuinely re-invokes import() after rejection and recovers
+ok 267 - Unit 1: retryable lazy loader genuinely re-invokes import() after rejection and recovers
+  ---
+  duration_ms: 2.3595
+  type: 'test'
+  ...
+# Subtest: Unit 1: repeated failures do not trigger infinite auto-retry and warn user after threshold
+ok 268 - Unit 1: repeated failures do not trigger infinite auto-retry and warn user after threshold
+  ---
+  duration_ms: 2.3357
+  type: 'test'
+  ...
+# Subtest: Unit 1: componentDidUpdate resets error state when switching workspaceId or resetKey
+ok 269 - Unit 1: componentDidUpdate resets error state when switching workspaceId or resetKey
+  ---
+  duration_ms: 0.4533
+  type: 'test'
+  ...
+# Subtest: Unit 1: log sanitizer strips secrets, API keys, bearer tokens, prompts, and OS paths
+ok 270 - Unit 1: log sanitizer strips secrets, API keys, bearer tokens, prompts, and OS paths
+  ---
+  duration_ms: 0.2656
+  type: 'test'
+  ...
+# Subtest: Unit 1: missing default export is rejected cleanly and sanitized
+ok 271 - Unit 1: missing default export is rejected cleanly and sanitized
+  ---
+  duration_ms: 0.4764
+  type: 'test'
+  ...
+# Subtest: Unit 1/2: cache-busted retry URL strictly enforces same-origin http/https only
+ok 272 - Unit 1/2: cache-busted retry URL strictly enforces same-origin http/https only
+  ---
+  duration_ms: 0.215
+  type: 'test'
+  ...
+1..272
+# tests 349
+# suites 11
+# pass 342
+# fail 1
+# cancelled 0
+# skipped 6
+# todo 0
+# duration_ms 73797.9432
+Error: Process completed with exit code 1.
