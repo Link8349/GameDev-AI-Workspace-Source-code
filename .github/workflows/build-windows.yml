@@ -29,6 +29,8 @@ jobs:
           npm run build:electron
 
       - name: Package Windows 11 Portable and Installer EXE
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run package:win
 
       - name: Upload Windows 11 EXE artifacts

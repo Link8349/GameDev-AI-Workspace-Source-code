@@ -1046,6 +1046,17 @@ export class GitService {
     return results;
   }
 
+  private canonicalizeWorktreePath(targetPath: string): string {
+    const resolved = path.resolve(targetPath);
+    let canonical = resolved;
+    try {
+      canonical = fs.realpathSync.native(resolved);
+    } catch {
+      // Directory may not exist on disk; fall back to path.resolve
+    }
+    return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+  }
+
   /**
    * Inspects a single Git worktree directory for branch, commit, and uncommitted changes.
    */
@@ -1054,8 +1065,9 @@ export class GitService {
     if (!fs.existsSync(resolved)) {
       return null;
     }
+    const targetKey = this.canonicalizeWorktreePath(resolved);
     const all = await this.listWorktrees(resolved);
-    return all.find((w) => path.resolve(w.worktreePath) === resolved) ?? null;
+    return all.find((w) => this.canonicalizeWorktreePath(w.worktreePath) === targetKey) ?? null;
   }
 
   /**
@@ -1132,13 +1144,14 @@ export class GitService {
     }
 
     const resolvedTarget = path.resolve(worktreePath);
-    const resolvedRoot = path.resolve(projectRoot);
-    if (resolvedTarget === resolvedRoot) {
+    const targetKey = this.canonicalizeWorktreePath(resolvedTarget);
+    const rootKey = this.canonicalizeWorktreePath(projectRoot);
+    if (targetKey === rootKey) {
       throw new Error('Cannot remove the main Git repository working tree.');
     }
 
     const all = await this.listWorktrees(projectRoot);
-    const target = all.find((w) => path.resolve(w.worktreePath) === resolvedTarget);
+    const target = all.find((w) => this.canonicalizeWorktreePath(w.worktreePath) === targetKey);
     if (!target) {
       throw new Error(`Git worktree not found: ${resolvedTarget}`);
     }

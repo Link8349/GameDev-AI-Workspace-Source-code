@@ -55,8 +55,17 @@ import {
 } from '../shared/ipcSchemas';
 
 const tempDirs: string[] = [];
+const openDatabases: WorkspaceDatabase[] = [];
 
 afterEach(() => {
+  while (openDatabases.length > 0) {
+    const db = openDatabases.pop();
+    try {
+      db?.close();
+    } catch {
+      // Ignore already-closed handles
+    }
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir && fs.existsSync(dir)) {
@@ -165,6 +174,7 @@ function createMockDbAndTeam(projectId: string, projectRoot: string) {
   const dbDir = makeTempDir('gamedev-sec-db-');
   const migrationsDir = path.resolve(process.cwd(), 'backend/database/migrations');
   const db = new WorkspaceDatabase(path.join(dbDir, 'workspace.sqlite'), migrationsDir);
+  openDatabases.push(db);
   const nowIso = new Date().toISOString();
   db.upsertProject({
     id: projectId,
@@ -898,7 +908,8 @@ describe('Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic L
     assert.equal(preparedReq.args.includes('--bare'), false);
 
     // 7. Protected targetPath validation rejects system dirs, workspace install dir, symlinks, existing Unity/Git dirs, and unconfirmed non-empty dirs
-    assert.throws(() => validateSafeUnityProjectCreationTargetPath('/etc/unity-proj'), /UNSAFE_TARGET_PATH/);
+    const osSystemTargetPath = process.platform === 'win32' ? 'C:\\Windows\\unity-proj' : '/etc/unity-proj';
+    assert.throws(() => validateSafeUnityProjectCreationTargetPath(osSystemTargetPath), /UNSAFE_TARGET_PATH/);
     assert.throws(() => validateSafeUnityProjectCreationTargetPath(process.cwd()), /UNSAFE_TARGET_PATH/);
     assert.throws(() => validateSafeUnityProjectCreationTargetPath(projectRoot), /EXISTING_PROJECT_PROTECTED/); // existing Unity project
     const nonEmptyDir = makeTempDir('gamedev-nonempty-');
@@ -911,7 +922,7 @@ describe('Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic L
 
     const symlinkTarget = makeTempDir('gamedev-symlink-real-');
     const symlinkPath = path.join(makeTempDir('gamedev-symlink-parent-'), 'linked');
-    fs.symlinkSync(symlinkTarget, symlinkPath);
+    fs.symlinkSync(symlinkTarget, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir');
     assert.throws(() => validateSafeUnityProjectCreationTargetPath(symlinkPath), /UNSAFE_SYMLINK_TARGET/);
   });
 

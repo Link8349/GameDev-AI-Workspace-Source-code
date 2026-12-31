@@ -152,7 +152,10 @@ test('GitService real merge conflict workflow: detect conflict, block unresolved
     assert.equal(abortRes.status, 'success');
     assert.equal(abortRes.repoState.hasMergeConflicts, false);
     assert.equal(abortRes.repoState.mergeInProgress, false);
-    assert.equal(fs.readFileSync(path.join(repoA, 'config.txt'), 'utf8'), 'speed=15\n');
+    assert.equal(
+      fs.readFileSync(path.join(repoA, 'config.txt'), 'utf8').replace(/\r\n/g, '\n'),
+      'speed=15\n',
+    );
 
     // Trigger conflict again, manually resolve markers, mark resolved, and commit
     const { result: conflictPull2 } = await service.pullRemoteSafe(repoA, 'proj_conflict', 'origin');

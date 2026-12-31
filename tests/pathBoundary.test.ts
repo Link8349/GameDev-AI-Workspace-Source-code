@@ -18,11 +18,11 @@ test('resolveWithinProject blocks traversal, absolute paths, null bytes, and pro
   try {
     const valid = resolveWithinProject(tmpDir, 'Assets/Scripts/Motor.cs');
     assert.equal(valid.normalizedRelative, 'Assets/Scripts/Motor.cs');
-    const canonicalTmpDir = fs.realpathSync.native(tmpDir);
+    const resolvedTmpDir = path.resolve(tmpDir);
     if (process.platform === 'win32') {
-      assert.ok(valid.absolutePath.toLowerCase().startsWith(canonicalTmpDir.toLowerCase()));
+      assert.ok(valid.absolutePath.toLowerCase().startsWith(resolvedTmpDir.toLowerCase()));
     } else {
-      assert.ok(valid.absolutePath.startsWith(canonicalTmpDir));
+      assert.ok(valid.absolutePath.startsWith(resolvedTmpDir));
     }
 
     assert.throws(() => resolveWithinProject(tmpDir, '../escape.txt'), PathBoundaryError);
