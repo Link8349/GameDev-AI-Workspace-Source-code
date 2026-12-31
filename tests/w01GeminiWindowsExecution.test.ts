@@ -465,7 +465,7 @@ process.exit(0);
     assert.equal(cmdStatus.installed, true);
     assert.equal(cmdStatus.version, '2.4.1-fixture');
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
   }
 });
 
@@ -861,7 +861,7 @@ if (args[0] === '-e') {
     );
     assert.equal(guardedAdapter.cancel('proj-timeout'), false, 'Timed-out process must be removed from activeProcesses');
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
   }
 });
 

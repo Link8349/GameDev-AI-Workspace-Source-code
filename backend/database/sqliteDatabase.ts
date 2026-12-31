@@ -127,6 +127,13 @@ function isExpectedSqliteBusyError(err: unknown): boolean {
   return msg.includes('database is locked') || msg.includes('sqlite_busy') || msg.includes('database table is locked');
 }
 
+const SYNC_SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(delayMs: number): void {
+  if (delayMs <= 0) return;
+  Atomics.wait(SYNC_SLEEP_ARRAY, 0, 0, delayMs);
+}
+
 function isExpectedSqliteReadOnlyError(err: unknown): boolean {
   const e = err as { errcode?: number; code?: string; message?: string } | null;
   if (!e) return false;
@@ -198,12 +205,18 @@ export class WorkspaceDatabase {
   private readonly db: DatabaseSync;
   private readonly isFileBacked: boolean;
   private readonly isReadOnly: boolean;
+  private readonly busyTimeoutMs: number;
   private readonly logger: (message: string) => void;
   private closed = false;
 
   constructor(dbPath: string, migrationsDir?: string, options?: WorkspaceDatabaseOptions) {
     this.isFileBacked = dbPath !== ':memory:';
     this.isReadOnly = Boolean(options?.readOnly);
+    this.busyTimeoutMs = this.isFileBacked
+      ? typeof options?.busyTimeoutMs === 'number' && Number.isFinite(options.busyTimeoutMs) && options.busyTimeoutMs >= 0
+        ? Math.floor(options.busyTimeoutMs)
+        : DEFAULT_SQLITE_BUSY_TIMEOUT_MS
+      : 0;
     this.logger = options?.logger ?? ((msg: string) => console.warn(`[WorkspaceDatabase] ${msg}`));
 
     if (this.isFileBacked && !this.isReadOnly) {
@@ -213,15 +226,11 @@ export class WorkspaceDatabase {
     try {
       this.db.exec('PRAGMA foreign_keys = ON;');
       if (this.isFileBacked) {
-        const busyTimeoutMs =
-          typeof options?.busyTimeoutMs === 'number' && Number.isFinite(options.busyTimeoutMs) && options.busyTimeoutMs >= 0
-            ? Math.floor(options.busyTimeoutMs)
-            : DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
-        this.db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
+        this.db.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMs};`);
         if (!this.isReadOnly) {
-          this.db.exec('PRAGMA journal_mode = WAL;');
+          this.execWithBusyRetry('PRAGMA journal_mode = WAL;', this.busyTimeoutMs);
           // Explicitly preserve durability default (FULL = 2) and default cache_size (-2000).
-          this.db.exec('PRAGMA synchronous = FULL;');
+          this.execWithBusyRetry('PRAGMA synchronous = FULL;', this.busyTimeoutMs);
         }
       }
       if (!this.isReadOnly) {
@@ -235,6 +244,33 @@ export class WorkspaceDatabase {
         // Never replace or conceal the original initialization error if cleanup fails.
       }
       throw initErr;
+    }
+  }
+
+  /**
+   * Executes a SQLite initialization or lock-acquisition statement with bounded
+   * retries on transient SQLITE_BUSY / SQLITE_LOCKED errors.
+   * On Windows, concurrent processes opening a fresh DB can receive immediate
+   * SQLITE_BUSY (errcode 5) during `PRAGMA journal_mode = WAL` before SQLite's
+   * busy_timeout takes effect. Non-busy errors fail immediately.
+   */
+  private execWithBusyRetry(sql: string, maxWaitMs: number): void {
+    const deadline = Date.now() + Math.max(0, maxWaitMs);
+    for (;;) {
+      try {
+        this.db.exec(sql);
+        return;
+      } catch (err) {
+        if (!isExpectedSqliteBusyError(err)) {
+          throw err;
+        }
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) {
+          throw err;
+        }
+        const backoffMs = Math.min(remainingMs, 15 + Math.floor(Math.random() * 35));
+        sleepSyncMs(backoffMs);
+      }
     }
   }
 
@@ -387,7 +423,7 @@ export class WorkspaceDatabase {
         )
       : [];
 
-    this.db.exec('BEGIN IMMEDIATE;');
+    this.execWithBusyRetry('BEGIN IMMEDIATE;', this.busyTimeoutMs);
     let schemaTableCommitted = false;
     try {
       this.db.exec(`
@@ -418,7 +454,7 @@ export class WorkspaceDatabase {
 
     for (const file of files) {
       const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-      this.db.exec('BEGIN IMMEDIATE;');
+      this.execWithBusyRetry('BEGIN IMMEDIATE;', this.busyTimeoutMs);
       let committed = false;
       try {
         const existing = checkStmt.get(file);
