@@ -12,3 +12,5 @@ coverage/
 .env*
 !.env.example
 .data/
+saved-versions/
+*.sqlite*

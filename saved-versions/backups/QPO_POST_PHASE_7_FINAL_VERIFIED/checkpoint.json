@@ -1,9 +1,0 @@
-{
-  "checkpoint": "QPO_POST_PHASE_7_FINAL_VERIFIED",
-  "createdAt": "2026-12-27T11:39:30.474Z",
-  "fileCount": 172,
-  "restoredVerified": 172,
-  "tarSize": 818868,
-  "tarSha256": "c838e1172597f1fe7fc1f13455dbde886be57d7a06cc695a3106c98c7ae5585f",
-  "manifestSha256": "b62409e2a0e246046496c532e3d6a6c3c933416f5cdff523ed3fc99c3522e6d2"
-}

@@ -197,6 +197,8 @@ export class TrustedIdentityService {
   private readonly now: () => number;
   private readonly pkceTransactions = new Map<string, StoredPkceTransaction>();
   private readonly encryptedDesktopSessionBlobs = new Map<string, Buffer>();
+  private activeDesktopSessionAccountId: string | null = null;
+  private activeDesktopRawSessionToken: string | null = null;
 
   constructor(options: TrustedIdentityServiceOptions) {
     this.db = options.db;
@@ -492,9 +494,15 @@ export class TrustedIdentityService {
         issuedAt,
       );
 
-    // If running in Electron Desktop with OS safeStorage, persist encrypted credential blob
-    if (input.clientType === 'electron_desktop' && this.desktopSecretStore?.isAvailable()) {
-      this.encryptedDesktopSessionBlobs.set(account.id, this.desktopSecretStore.encryptString(rawSessionToken));
+    // If running in Electron Desktop, track active desktop session strictly in main-process memory / OS safeStorage
+    if (input.clientType === 'electron_desktop') {
+      this.activeDesktopSessionAccountId = account.id;
+      if (this.desktopSecretStore?.isAvailable()) {
+        this.encryptedDesktopSessionBlobs.set(account.id, this.desktopSecretStore.encryptString(rawSessionToken));
+        this.activeDesktopRawSessionToken = null;
+      } else {
+        this.activeDesktopRawSessionToken = rawSessionToken;
+      }
     }
 
     return {
@@ -521,6 +529,18 @@ export class TrustedIdentityService {
     const blob = this.encryptedDesktopSessionBlobs.get(accountId);
     if (!blob) return null;
     return this.desktopSecretStore.decryptString(blob);
+  }
+
+  /**
+   * Returns the active Electron desktop session token strictly inside the main process
+   * (never exposed to renderer IPC). Returns null if no desktop user is signed in.
+   */
+  public getActiveDesktopSessionToken(): string | null {
+    if (this.activeDesktopSessionAccountId && this.desktopSecretStore?.isAvailable()) {
+      const decrypted = this.getEncryptedDesktopSessionToken(this.activeDesktopSessionAccountId);
+      if (decrypted) return decrypted;
+    }
+    return this.activeDesktopRawSessionToken;
   }
 
   /**
@@ -621,6 +641,10 @@ export class TrustedIdentityService {
 
   public revokeSessionByToken(rawSessionToken: string, reason = 'user_logout'): boolean {
     const tokenHash = sha256Hex(rawSessionToken.trim());
+    if (this.activeDesktopRawSessionToken && sha256Hex(this.activeDesktopRawSessionToken) === tokenHash) {
+      this.activeDesktopRawSessionToken = null;
+      this.activeDesktopSessionAccountId = null;
+    }
     const nowIso = new Date(this.now()).toISOString();
     const res = this.db.getConnection()
       .prepare('UPDATE auth_sessions SET revoked_at = ?, revocation_reason = ? WHERE token_hash = ? AND revoked_at IS NULL')
@@ -631,6 +655,10 @@ export class TrustedIdentityService {
   public revokeAllSessionsForAccount(accountId: string, reason = 'account_sessions_revoked'): number {
     const nowIso = new Date(this.now()).toISOString();
     this.encryptedDesktopSessionBlobs.delete(accountId);
+    if (this.activeDesktopSessionAccountId === accountId) {
+      this.activeDesktopSessionAccountId = null;
+      this.activeDesktopRawSessionToken = null;
+    }
     const res = this.db.getConnection()
       .prepare('UPDATE auth_sessions SET revoked_at = ?, revocation_reason = ? WHERE account_id = ? AND revoked_at IS NULL')
       .run(nowIso, reason, accountId);

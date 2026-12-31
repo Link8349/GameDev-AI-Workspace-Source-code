@@ -477,15 +477,33 @@ describe('Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic L
   });
 
   it('3. IPC Forgery & Job Ownership: rejects untrusted webContents, subframes, remote origins, and cross-project job cancellation', () => {
+    const packagedRendererPath = 'C:\\Program Files\\GameDev\\resources\\app\\dist\\index.html';
     const mainFrame = { url: 'file:///C:/Program%20Files/GameDev/resources/app/dist/index.html' };
     const subFrame = { url: 'file:///C:/Program%20Files/GameDev/resources/app/dist/index.html' };
     const mainWebContents = { id: 1, mainFrame, getURL: () => mainFrame.url };
     const otherWebContents = { id: 2, mainFrame, getURL: () => mainFrame.url };
     const mainWindow = { isDestroyed: () => false, webContents: mainWebContents };
 
-    // Valid packaged file:// index.html passes
+    // Valid exact packaged file:// dist/index.html passes
     assert.doesNotThrow(() =>
-      assertTrustedIpcSender({ sender: mainWebContents, senderFrame: mainFrame }, () => mainWindow),
+      assertTrustedIpcSender(
+        { sender: mainWebContents, senderFrame: mainFrame },
+        () => mainWindow,
+        { allowedRendererFilePath: packagedRendererPath },
+      ),
+    );
+
+    // Another local file://.../index.html outside the packaged dist/index.html must be rejected
+    const foreignLocalFrame = { url: 'file:///C:/Users/victim/Downloads/project/dist/index.html' };
+    const foreignLocalWc = { id: 10, mainFrame: foreignLocalFrame, getURL: () => foreignLocalFrame.url };
+    assert.throws(
+      () =>
+        assertTrustedIpcSender(
+          { sender: foreignLocalWc, senderFrame: foreignLocalFrame },
+          () => ({ isDestroyed: () => false, webContents: foreignLocalWc }),
+          { allowedRendererFilePath: packagedRendererPath },
+        ),
+      (err: unknown) => err instanceof UntrustedIpcSenderError && err.code === 'UNTRUSTED_IPC_ORIGIN',
     );
 
     // Valid explicit localhost dev server passes
@@ -495,13 +513,13 @@ describe('Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic L
       assertTrustedIpcSender(
         { sender: devWc, senderFrame: devFrame },
         () => ({ isDestroyed: () => false, webContents: devWc }),
-        { allowedDevUrl: 'http://localhost:3000' },
+        { allowedDevUrl: 'http://localhost:3000', allowedRendererFilePath: packagedRendererPath },
       ),
     );
 
     // Reject missing sender / destroyed window
     assert.throws(
-      () => assertTrustedIpcSender(null, () => mainWindow),
+      () => assertTrustedIpcSender(null, () => mainWindow, { allowedRendererFilePath: packagedRendererPath }),
       (err: unknown) => err instanceof UntrustedIpcSenderError && err.code === 'UNTRUSTED_IPC_SENDER',
     );
     assert.throws(
@@ -509,23 +527,34 @@ describe('Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic L
         assertTrustedIpcSender(
           { sender: mainWebContents, senderFrame: mainFrame },
           () => ({ isDestroyed: () => true, webContents: mainWebContents }),
+          { allowedRendererFilePath: packagedRendererPath },
         ),
       (err: unknown) => err instanceof UntrustedIpcSenderError && err.code === 'IPC_WINDOW_UNAVAILABLE',
     );
 
     // Reject unexpected webContents
     assert.throws(
-      () => assertTrustedIpcSender({ sender: otherWebContents, senderFrame: mainFrame }, () => mainWindow),
+      () =>
+        assertTrustedIpcSender(
+          { sender: otherWebContents, senderFrame: mainFrame },
+          () => mainWindow,
+          { allowedRendererFilePath: packagedRendererPath },
+        ),
       (err: unknown) => err instanceof UntrustedIpcSenderError && err.code === 'UNTRUSTED_IPC_WEBCONTENTS',
     );
 
     // Reject subframe / iframe
     assert.throws(
-      () => assertTrustedIpcSender({ sender: mainWebContents, senderFrame: subFrame }, () => mainWindow),
+      () =>
+        assertTrustedIpcSender(
+          { sender: mainWebContents, senderFrame: subFrame },
+          () => mainWindow,
+          { allowedRendererFilePath: packagedRendererPath },
+        ),
       (err: unknown) => err instanceof UntrustedIpcSenderError && err.code === 'UNTRUSTED_IPC_SUBFRAME',
     );
 
-    // Reject remote / non-local origins
+    // Reject remote / non-local / foreign file:// origins
     for (const badOrigin of [
       'https://evil.example/index.html',
       'http://192.168.1.40:3000/',
@@ -533,9 +562,14 @@ describe('Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic L
       'javascript:alert(1)',
       'about:blank',
       'file:///etc/passwd',
+      'file:///tmp/downloaded-docs/index.html',
+      'file://attacker-share/app/dist/index.html',
     ]) {
       assert.equal(
-        isTrustedRendererOrigin(badOrigin, 'http://localhost:3000'),
+        isTrustedRendererOrigin(badOrigin, {
+          allowedDevUrl: 'http://localhost:3000',
+          allowedRendererFilePath: packagedRendererPath,
+        }),
         false,
         `Origin ${badOrigin} must be rejected`,
       );
@@ -546,7 +580,7 @@ describe('Phase 4.2 Attack-Simulation Security Regression Suite (Deterministic L
           assertTrustedIpcSender(
             { sender: evilWc, senderFrame: evilFrame },
             () => ({ isDestroyed: () => false, webContents: evilWc }),
-            { allowedDevUrl: 'http://localhost:3000' },
+            { allowedDevUrl: 'http://localhost:3000', allowedRendererFilePath: packagedRendererPath },
           ),
         (err: unknown) => err instanceof UntrustedIpcSenderError && err.code === 'UNTRUSTED_IPC_ORIGIN',
       );

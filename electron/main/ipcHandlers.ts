@@ -103,6 +103,7 @@ import type { DesktopUpdateService } from './updateService';
 import type { AppUpdateState, ApprovalBatch, ChatMessage, Conversation } from '../../shared/types';
 import { GITHUB_UPDATE_REPO, isAllowedUpdateReleaseUrl } from '../../shared/updateConfig';
 import { TrustedIdentityService } from '../../backend/auth/identityService';
+import { resolveTrustedDesktopActorMember } from '../../backend/auth/apiSecurity';
 import { buildEngineeredContext, updateConversationSummaryIncrementally } from '../../backend/tokens/contextEngineering';
 import { evaluateModelGateAndRoute } from '../../backend/tokens/orchestrationOptimizer';
 import type { TokenEfficiencyService } from '../../backend/tokens/tokenEfficiencyService';
@@ -902,8 +903,44 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     throw new Error(`No rollback snapshots found for task ${taskId}`);
   });
 
+  // --- Trusted Desktop Actor Identity Helper (Main-Process Authoritative) ---
+  const identitySvc = services.identityService ?? new TrustedIdentityService({ db });
+  const resolveDesktopActorId = (
+    scope: { teamId?: string; projectId?: string },
+    rendererClaimedMemberId?: string | null,
+    required = true,
+  ): string => {
+    const member = resolveTrustedDesktopActorMember({
+      db,
+      identityService: identitySvc,
+      teamId: scope.teamId,
+      projectId: scope.projectId,
+      rendererClaimedMemberId,
+      required,
+    });
+    if (!member) {
+      throw new Error('Unable to resolve trusted desktop workspace actor.');
+    }
+    return member.id;
+  };
+  const resolveOptionalDesktopActorId = (
+    scope: { teamId?: string; projectId?: string },
+    rendererClaimedMemberId?: string | null,
+  ): string | null => {
+    const member = resolveTrustedDesktopActorMember({
+      db,
+      identityService: identitySvc,
+      teamId: scope.teamId,
+      projectId: scope.projectId,
+      rendererClaimedMemberId,
+      required: false,
+    });
+    return member?.id ?? null;
+  };
+
   // --- Multi-Agent Team Collaboration ---
-  ipcMain.handle('team:workspace', async (_ev, rawInput) => {
+  ipcMain.handle('team:workspace', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     const pendingApprovalPaths = db
       .listApprovalBatches(projectId)
@@ -911,295 +948,431 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return teamService.getOrInitWorkspace(projectId, { pendingApprovalPaths });
   });
 
-  ipcMain.handle('team:create', async (_ev, rawInput) => {
+  ipcMain.handle('team:create', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateTeamSchema.parse(rawInput);
     return teamService.createTeam(input);
   });
 
-  ipcMain.handle('team:update-hosting', async (_ev, rawInput) => {
+  ipcMain.handle('team:update-hosting', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UpdateTeamHostingSchema.parse(rawInput);
+    const actorMemberId = resolveDesktopActorId({ teamId: input.teamId }, input.actorMemberId);
     const team = db.getTeam(input.teamId);
     const project = team ? db.getProject(team.projectId) : null;
-    return teamService.updateTeamHosting(input, project?.rootPath);
+    return teamService.updateTeamHosting({ ...input, actorMemberId }, project?.rootPath);
   });
 
-  ipcMain.handle('team:add-member', async (_ev, rawInput) => {
+  ipcMain.handle('team:add-member', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = AddTeamMemberSchema.parse(rawInput);
-    return teamService.addMember(input);
+    const actorMemberId = resolveDesktopActorId({ teamId: input.teamId }, input.actorMemberId);
+    return teamService.addMember({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('team:update-member', async (_ev, rawInput) => {
+  ipcMain.handle('team:update-member', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UpdateTeamMemberSchema.parse(rawInput);
-    return teamService.updateMember(input);
+    const actorMemberId = resolveDesktopActorId({ teamId: input.teamId }, input.actorMemberId);
+    return teamService.updateMember({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('team:remove-member', async (_ev, rawInput) => {
+  ipcMain.handle('team:remove-member', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RemoveTeamMemberSchema.parse(rawInput);
-    return teamService.removeMember(input.teamId, input.memberId, input.actorMemberId);
+    const actorMemberId = resolveDesktopActorId({ teamId: input.teamId }, input.actorMemberId);
+    return teamService.removeMember(input.teamId, input.memberId, actorMemberId);
   });
 
-  ipcMain.handle('team:set-claim', async (_ev, rawInput) => {
+  ipcMain.handle('team:set-claim', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = SetFileClaimSchema.parse(rawInput);
-    return teamService.setFileClaim(input);
+    const memberId = resolveDesktopActorId({ teamId: input.teamId }, input.memberId);
+    return teamService.setFileClaim({ ...input, memberId });
   });
 
-  ipcMain.handle('team:create-knowledge', async (_ev, rawInput) => {
+  ipcMain.handle('team:create-knowledge', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateKnowledgeSchema.parse(rawInput);
-    return teamService.createSharedKnowledge(input);
+    const actorMemberId = resolveDesktopActorId({ teamId: input.teamId, projectId: input.projectId }, input.actorMemberId);
+    return teamService.createSharedKnowledge({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('team:toggle-pin-knowledge', async (_ev, rawInput) => {
+  ipcMain.handle('team:toggle-pin-knowledge', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = KnowledgeActionSchema.parse(rawInput);
-    return teamService.togglePinKnowledge(input.teamId, input.entryId, input.actorMemberId);
+    const actorMemberId = resolveDesktopActorId({ teamId: input.teamId }, input.actorMemberId);
+    return teamService.togglePinKnowledge(input.teamId, input.entryId, actorMemberId);
   });
 
-  ipcMain.handle('team:delete-knowledge', async (_ev, rawInput) => {
+  ipcMain.handle('team:delete-knowledge', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = KnowledgeActionSchema.parse(rawInput);
-    return teamService.deleteSharedKnowledge(input.teamId, input.entryId, input.actorMemberId);
+    const actorMemberId = resolveDesktopActorId({ teamId: input.teamId }, input.actorMemberId);
+    return teamService.deleteSharedKnowledge(input.teamId, input.entryId, actorMemberId);
   });
 
-  ipcMain.handle('team:sync', async (_ev, rawInput) => {
+  ipcMain.handle('team:sync', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RunTeamSyncSchema.parse(rawInput);
+    const memberId = resolveDesktopActorId({ teamId: input.teamId, projectId: input.projectId }, input.memberId);
     const project = db.getProject(input.projectId);
     const pendingApprovalPaths = db
       .listApprovalBatches(input.projectId)
       .flatMap((b) => b.operations.filter((o) => o.status === 'pending').map((o) => o.targetPath));
-    return teamService.runSync(input, {
+    return teamService.runSync({ ...input, memberId }, {
       projectRoot: project?.rootPath,
       pendingApprovalPaths,
     });
   });
 
   // --- Deterministic Agent Execution Framework ---
-  ipcMain.handle('execution:workspace', async (_ev, rawInput) => {
+  ipcMain.handle('execution:workspace', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     return executionController.getExecutionWorkspace(projectId);
   });
 
-  ipcMain.handle('execution:set-mode', async (_ev, rawInput) => {
+  ipcMain.handle('execution:set-mode', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId, mode } = SetExecutionModeSchema.parse(rawInput);
     return executionController.setProjectExecutionMode(projectId, mode);
   });
 
-  ipcMain.handle('execution:create-task', async (_ev, rawInput) => {
+  ipcMain.handle('execution:create-task', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateExecutionTaskSchema.parse(rawInput);
-    return executionController.createAndPlanTask(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.memberId);
+    return executionController.createAndPlanTask({
+      ...input,
+      memberId: actorMemberId ?? input.memberId,
+      userId: actorMemberId ?? input.userId,
+    });
   });
 
-  ipcMain.handle('execution:approve-plan', async (_ev, rawInput) => {
+  ipcMain.handle('execution:approve-plan', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ApproveExecutionPlanSchema.parse(rawInput);
-    return executionController.approveOrRejectPlan(input);
+    const taskProjectId = db.getExecutionTask(input.taskId)?.projectId;
+    const actorMemberId =
+      (taskProjectId ? resolveOptionalDesktopActorId({ projectId: taskProjectId }, input.actorMemberId) : null) ??
+      input.actorMemberId;
+    return executionController.approveOrRejectPlan({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('execution:execute-task', async (_ev, rawInput) => {
+  ipcMain.handle('execution:execute-task', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ExecuteExecutionTaskSchema.parse(rawInput);
-    return executionController.executeApprovedTask(input);
+    const taskProjectId = db.getExecutionTask(input.taskId)?.projectId;
+    const actorMemberId =
+      (taskProjectId ? resolveOptionalDesktopActorId({ projectId: taskProjectId }, input.actorMemberId) : null) ??
+      input.actorMemberId;
+    return executionController.executeApprovedTask({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('execution:revalidate-task', async (_ev, rawInput) => {
+  ipcMain.handle('execution:revalidate-task', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RevalidateExecutionTaskSchema.parse(rawInput);
-    return executionController.revalidateBlockedTask(input);
+    const taskProjectId = db.getExecutionTask(input.taskId)?.projectId;
+    const actorMemberId =
+      (taskProjectId ? resolveOptionalDesktopActorId({ projectId: taskProjectId }, input.actorMemberId) : null) ??
+      input.actorMemberId;
+    return executionController.revalidateBlockedTask({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('execution:rollback-task', async (_ev, rawInput) => {
+  ipcMain.handle('execution:rollback-task', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RollbackExecutionTaskSchema.parse(rawInput);
-    return executionController.rollbackExecutionTask(input);
+    const taskProjectId = db.getExecutionTask(input.taskId)?.projectId;
+    const actorMemberId =
+      (taskProjectId ? resolveOptionalDesktopActorId({ projectId: taskProjectId }, input.actorMemberId) : null) ??
+      input.actorMemberId;
+    return executionController.rollbackExecutionTask({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('execution:replay-task', async (_ev, rawInput) => {
+  ipcMain.handle('execution:replay-task', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ReplayExecutionTaskSchema.parse(rawInput);
-    return executionController.replayExecutionTask(input);
+    const taskProjectId = db.getExecutionTask(input.sourceTaskId)?.projectId;
+    const actorMemberId =
+      (taskProjectId ? resolveOptionalDesktopActorId({ projectId: taskProjectId }, input.actorMemberId) : null) ??
+      input.actorMemberId;
+    return executionController.replayExecutionTask({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('execution:cancel-task', async (_ev, rawInput) => {
+  ipcMain.handle('execution:cancel-task', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CancelExecutionTaskSchema.parse(rawInput);
-    return executionController.cancelTask(input);
+    const taskProjectId = db.getExecutionTask(input.taskId)?.projectId;
+    const actorMemberId =
+      (taskProjectId ? resolveOptionalDesktopActorId({ projectId: taskProjectId }, input.actorMemberId) : null) ??
+      input.actorMemberId;
+    return executionController.cancelTask({ ...input, actorMemberId });
   });
 
   // --- Hybrid Execution Providers & Managed Git Worktrees (Global Phase 1) ---
-  ipcMain.handle('execution:providers', async () => executionController.listExecutionProviders());
+  ipcMain.handle('execution:providers', async (ev) => {
+    assertTrustedIpcSender(ev, getWindow);
+    return executionController.listExecutionProviders();
+  });
 
-  ipcMain.handle('execution:set-default-provider', async (_ev, rawInput) => {
+  ipcMain.handle('execution:set-default-provider', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId, providerId } = SetDefaultExecutionProviderSchema.parse(rawInput);
     return executionController.setDefaultExecutionProvider(projectId, providerId);
   });
 
-  ipcMain.handle('execution:worktrees-list', async (_ev, rawInput) => {
+  ipcMain.handle('execution:worktrees-list', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     return executionController.listManagedWorktrees(projectId);
   });
 
-  ipcMain.handle('execution:worktrees-create', async (_ev, rawInput) => {
+  ipcMain.handle('execution:worktrees-create', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateWorktreeSchema.parse(rawInput);
-    return executionController.createManagedWorktree(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId, teamId: input.teamId }, input.userId);
+    return executionController.createManagedWorktree({
+      ...input,
+      userId: actorMemberId ?? input.userId,
+    });
   });
 
-  ipcMain.handle('execution:worktrees-remove', async (_ev, rawInput) => {
+  ipcMain.handle('execution:worktrees-remove', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RemoveWorktreeSchema.parse(rawInput);
-    return executionController.removeManagedWorktree(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return executionController.removeManagedWorktree({ ...input, actorMemberId });
   });
 
   // --- Orca CLI Diagnostics, Safe Provider Switching & External Change Detection (Global Phase 2) ---
-  ipcMain.handle('execution:orca-diagnostics', async () => executionController.getOrcaDiagnostics());
-
-  ipcMain.handle('execution:orca-test-connection', async () => executionController.testOrcaConnection());
-
-  ipcMain.handle('execution:orca-open', async () => executionController.openOrcaApp());
-
-  ipcMain.handle('execution:switch-provider', async (_ev, rawInput) => {
-    const input = SwitchTaskProviderSchema.parse(rawInput);
-    return executionController.switchTaskProvider(input);
+  ipcMain.handle('execution:orca-diagnostics', async (ev) => {
+    assertTrustedIpcSender(ev, getWindow);
+    return executionController.getOrcaDiagnostics();
   });
 
-  ipcMain.handle('execution:detect-external-changes', async (_ev, rawInput) => {
+  ipcMain.handle('execution:orca-test-connection', async (ev) => {
+    assertTrustedIpcSender(ev, getWindow);
+    return executionController.testOrcaConnection();
+  });
+
+  ipcMain.handle('execution:orca-open', async (ev) => {
+    assertTrustedIpcSender(ev, getWindow);
+    return executionController.openOrcaApp();
+  });
+
+  ipcMain.handle('execution:switch-provider', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
+    const input = SwitchTaskProviderSchema.parse(rawInput);
+    const taskProjectId = db.getExecutionTask(input.taskId)?.projectId;
+    const actorMemberId =
+      (taskProjectId ? resolveOptionalDesktopActorId({ projectId: taskProjectId }, input.actorMemberId) : null) ??
+      input.actorMemberId;
+    return executionController.switchTaskProvider({ ...input, actorMemberId });
+  });
+
+  ipcMain.handle('execution:detect-external-changes', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = DetectExternalChangesSchema.parse(rawInput);
     return executionController.detectExternalChanges(input.taskId, input.virtualFiles);
   });
 
   // --- Project Art Direction System & Basic Recipe System (Global Phase 3) ---
-  ipcMain.handle('art:workspace', async (_ev, rawInput) => {
+  ipcMain.handle('art:workspace', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     return artDirectionService.getWorkspace(projectId);
   });
 
-  ipcMain.handle('art:save-bible-draft', async (_ev, rawInput) => {
+  ipcMain.handle('art:save-bible-draft', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = SaveArtBibleDraftSchema.parse(rawInput);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
     return artDirectionService.saveArtBibleDraft(
-      input as unknown as Parameters<typeof artDirectionService.saveArtBibleDraft>[0],
+      { ...input, actorMemberId } as unknown as Parameters<typeof artDirectionService.saveArtBibleDraft>[0],
     );
   });
 
-  ipcMain.handle('art:approve-bible-version', async (_ev, rawInput) => {
+  ipcMain.handle('art:approve-bible-version', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ApproveArtBibleVersionSchema.parse(rawInput);
-    return artDirectionService.approveArtBibleVersion(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return artDirectionService.approveArtBibleVersion({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('art:create-reference', async (_ev, rawInput) => {
+  ipcMain.handle('art:create-reference', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateReferenceAssetSchema.parse(rawInput);
-    return artDirectionService.createReferenceAsset(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return artDirectionService.createReferenceAsset({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('art:approve-reference', async (_ev, rawInput) => {
+  ipcMain.handle('art:approve-reference', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ApproveReferenceAssetSchema.parse(rawInput);
-    return artDirectionService.approveReferenceAsset(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return artDirectionService.approveReferenceAsset({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('art:upsert-character', async (_ev, rawInput) => {
+  ipcMain.handle('art:upsert-character', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UpsertCharacterProfileSchema.parse(rawInput);
-    return artDirectionService.upsertCharacterProfile(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return artDirectionService.upsertCharacterProfile({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('art:upsert-profile', async (_ev, rawInput) => {
+  ipcMain.handle('art:upsert-profile', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UpsertArtDirectionProfileSchema.parse(rawInput);
-    return artDirectionService.upsertArtDirectionProfile(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return artDirectionService.upsertArtDirectionProfile({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('art:save-recipe', async (_ev, rawInput) => {
+  ipcMain.handle('art:save-recipe', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = SaveAssetRecipeSchema.parse(rawInput);
-    return artDirectionService.saveAssetRecipe(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return artDirectionService.saveAssetRecipe({ ...input, actorMemberId });
   });
 
-  ipcMain.handle('art:compile-contract', async (_ev, rawInput) => {
+  ipcMain.handle('art:compile-contract', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CompileAssetContractSchema.parse(rawInput);
-    return artDirectionService.compileAssetContract(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.userId);
+    return artDirectionService.compileAssetContract({
+      ...input,
+      userId: actorMemberId ?? input.userId,
+    });
   });
 
-  ipcMain.handle('art:approve-contract', async (_ev, rawInput) => {
+  ipcMain.handle('art:approve-contract', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ApproveAssetContractSchema.parse(rawInput);
-    return artDirectionService.approveAssetContract(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    return artDirectionService.approveAssetContract({ ...input, actorMemberId });
   });
 
   // --- Animation Art Studio, Visual Consistency Validator, Lineage & Unity 2D Import (Global Phase 4) ---
-  ipcMain.handle('animation:workspace', async (_ev, rawInput) => {
+  ipcMain.handle('animation:workspace', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     return animationStudioService.getWorkspace(projectId);
   });
 
-  ipcMain.handle('animation:create-project', async (_ev, rawInput) => {
+  ipcMain.handle('animation:create-project', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateAnimationProjectSchema.parse(rawInput);
-    const animationProject = animationStudioService.createAnimationProject(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const animationProject = animationStudioService.createAnimationProject({ ...input, actorMemberId });
     return { animationProject, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:create-task', async (_ev, rawInput) => {
+  ipcMain.handle('animation:create-task', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateAnimationTaskSchema.parse(rawInput);
-    const result = animationStudioService.createAnimationTaskAndJob(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = animationStudioService.createAnimationTaskAndJob({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:approve-job', async (_ev, rawInput) => {
+  ipcMain.handle('animation:approve-job', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ApproveAnimationJobSchema.parse(rawInput);
-    const result = await animationStudioService.approveAndExecuteJob(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = await animationStudioService.approveAndExecuteJob({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:cancel-job', async (_ev, rawInput) => {
+  ipcMain.handle('animation:cancel-job', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CancelAnimationJobSchema.parse(rawInput);
-    const job = await animationStudioService.cancelJob(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const job = await animationStudioService.cancelJob({ ...input, actorMemberId });
     return { job, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:replay-processing', async (_ev, rawInput) => {
+  ipcMain.handle('animation:replay-processing', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ReplayAnimationProcessingSchema.parse(rawInput);
-    const result = animationStudioService.replayProcessing(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = animationStudioService.replayProcessing({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:frame-revision', async (_ev, rawInput) => {
+  ipcMain.handle('animation:frame-revision', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CreateFrameRevisionSchema.parse(rawInput);
-    const result = animationStudioService.createFrameRevision(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = animationStudioService.createFrameRevision({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:skeletal-revision', async (_ev, rawInput) => {
+  ipcMain.handle('animation:skeletal-revision', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = EditSkeletalClipRevisionSchema.parse(rawInput);
-    const result = animationStudioService.createSkeletalClipRevision(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = animationStudioService.createSkeletalClipRevision({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:character3d-revision', async (_ev, rawInput) => {
+  ipcMain.handle('animation:character3d-revision', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = EditCharacter3DClipRevisionSchema.parse(rawInput);
-    const result = animationStudioService.createCharacter3DClipRevision(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = animationStudioService.createCharacter3DClipRevision({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:character3d-retarget', async (_ev, rawInput) => {
+  ipcMain.handle('animation:character3d-retarget', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RetargetCharacter3DClipSchema.parse(rawInput);
-    const result = animationStudioService.retargetCharacter3DClip(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = animationStudioService.retargetCharacter3DClip({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:validate-consistency', async (_ev, rawInput) => {
+  ipcMain.handle('animation:validate-consistency', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RunVisualConsistencySchema.parse(rawInput);
-    const validationRun = animationStudioService.runVisualConsistencyValidation(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const validationRun = animationStudioService.runVisualConsistencyValidation({ ...input, actorMemberId });
     return { validationRun, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:review-version', async (_ev, rawInput) => {
+  ipcMain.handle('animation:review-version', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ReviewAnimationVersionSchema.parse(rawInput);
-    const version = animationStudioService.reviewAnimationVersion(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const version = animationStudioService.reviewAnimationVersion({ ...input, actorMemberId });
     return { version, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:plan-unity-import', async (_ev, rawInput) => {
+  ipcMain.handle('animation:plan-unity-import', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = PlanUnityImportSchema.parse(rawInput);
-    const importRecord = animationStudioService.planUnityImport(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const importRecord = animationStudioService.planUnityImport({ ...input, actorMemberId });
     return { importRecord, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:approve-unity-import', async (_ev, rawInput) => {
+  ipcMain.handle('animation:approve-unity-import', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ApproveUnityImportSchema.parse(rawInput);
-    const importRecord = await animationStudioService.approveAndExecuteUnityImport(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const importRecord = await animationStudioService.approveAndExecuteUnityImport({ ...input, actorMemberId });
     return { importRecord, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:rollback-unity-import', async (_ev, rawInput) => {
+  ipcMain.handle('animation:rollback-unity-import', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RollbackUnityImportSchema.parse(rawInput);
-    const result = await animationStudioService.rollbackUnityImport(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const result = await animationStudioService.rollbackUnityImport({ ...input, actorMemberId });
     return { ...result, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
-  ipcMain.handle('animation:lineage', async (_ev, rawInput) => {
+  ipcMain.handle('animation:lineage', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const parsed = rawInput as { projectId?: string; assetVersionId?: string };
     const { projectId } = ProjectIdSchema.parse({ projectId: parsed?.projectId });
     const assetVersionId = String(parsed?.assetVersionId ?? '').trim();
@@ -1207,30 +1380,36 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     return animationStudioService.getAssetLineageManifest(projectId, assetVersionId);
   });
 
-  ipcMain.handle('animation:update-budget', async (_ev, rawInput) => {
+  ipcMain.handle('animation:update-budget', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UpdateAnimationBudgetSchema.parse(rawInput);
-    const budget = animationStudioService.updateCostBudget(input);
+    const actorMemberId = resolveOptionalDesktopActorId({ projectId: input.projectId }, input.actorMemberId) ?? input.actorMemberId;
+    const budget = animationStudioService.updateCostBudget({ ...input, actorMemberId });
     return { budget, workspace: animationStudioService.getWorkspace(input.projectId) };
   });
 
   // --- Token Efficiency Optimization, Context Engineering & Permanent Benchmark ---
 
-  ipcMain.handle('tokens:workspace', async (_ev, rawInput) => {
+  ipcMain.handle('tokens:workspace', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
     return tokenEfficiencyService.getWorkspaceSnapshot(projectId);
   });
 
-  ipcMain.handle('tokens:run-benchmark', async (_ev, rawInput) => {
+  ipcMain.handle('tokens:run-benchmark', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = RunTokenBenchmarkSchema.parse(rawInput);
     return tokenEfficiencyService.runBenchmark(input);
   });
 
-  ipcMain.handle('tokens:compare-runs', async (_ev, rawInput) => {
+  ipcMain.handle('tokens:compare-runs', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = CompareTokenBenchmarkSchema.parse(rawInput);
     return tokenEfficiencyService.compareBenchmarkRuns(input.baselineRunId, input.optimizedRunId);
   });
 
-  ipcMain.handle('tokens:preview-context', async (_ev, rawInput) => {
+  ipcMain.handle('tokens:preview-context', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = PreviewContextEngineeringSchema.parse(rawInput);
     const project = projectService.getProject(input.projectId);
     const teamSnapshot = teamService.getOrInitWorkspace(input.projectId);
@@ -1253,13 +1432,15 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
     });
   });
 
-  ipcMain.handle('tokens:update-budget', async (_ev, rawInput) => {
+  ipcMain.handle('tokens:update-budget', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = UpdateTokenBudgetPolicySchema.parse(rawInput);
     const policy = tokenEfficiencyService.updateBudgetPolicy(input);
     return { policy, workspace: tokenEfficiencyService.getWorkspaceSnapshot(input.projectId) };
   });
 
-  ipcMain.handle('tokens:export-report', async (_ev, rawInput) => {
+  ipcMain.handle('tokens:export-report', async (ev, rawInput) => {
+    assertTrustedIpcSender(ev, getWindow);
     const input = ExportTokenBenchmarkReportSchema.parse(rawInput);
     return tokenEfficiencyService.exportReport(input.projectId, input.format);
   });
@@ -1436,7 +1617,6 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
   });
 
   // --- Phase 4.4: Trusted Identity & Shared Project Mind IPC Handlers ---
-  const identitySvc = services.identityService ?? new TrustedIdentityService({ db });
   const sharedMindSvc =
     services.sharedMindService ??
     new SharedProjectMindService({
@@ -1444,6 +1624,20 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
       identityService: identitySvc,
       teamService,
     });
+
+  const buildDesktopSharedMindActor = (
+    projectId: string,
+    rendererClaimedMemberId?: string | null,
+    actorType: 'human' | 'agent' | 'system' = 'human',
+  ) => {
+    const sessionToken = identitySvc.getActiveDesktopSessionToken();
+    const memberId = resolveOptionalDesktopActorId({ projectId }, rendererClaimedMemberId);
+    return {
+      sessionToken,
+      memberId,
+      actorType,
+    };
+  };
 
   ipcMain.handle('auth:status', async (ev) => {
     assertTrustedIpcSender(ev, getWindow);
@@ -1453,68 +1647,73 @@ export function registerWorkspaceIpcHandlers(ipcMain: IpcMain, services: MainSer
   ipcMain.handle('shared-mind:workspace', async (ev, rawInput) => {
     assertTrustedIpcSender(ev, getWindow);
     const { projectId } = ProjectIdSchema.parse(rawInput);
-    return sharedMindSvc.getWorkspaceSnapshot(projectId);
+    const sessionToken = identitySvc.getActiveDesktopSessionToken();
+    const memberId = resolveOptionalDesktopActorId({ projectId }, null);
+    return sharedMindSvc.getWorkspaceSnapshot(projectId, { sessionToken, memberId });
   });
 
   ipcMain.handle('shared-mind:propose-entry', async (ev, rawInput) => {
     assertTrustedIpcSender(ev, getWindow);
     const input = SharedMindProposeSchema.parse(rawInput);
+    const actor = buildDesktopSharedMindActor(input.projectId, input.actorMemberId, input.actorType ?? 'human');
     const res = sharedMindSvc.proposeOrPublishEntry({
       ...input,
-      actor: {
-        memberId: input.actorMemberId ?? null,
-        actorType: input.actorType ?? 'human',
-      },
+      actor,
     });
-    return { entry: res.entry, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+    return { entry: res.entry, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId, { sessionToken: actor.sessionToken, memberId: actor.memberId }) };
   });
 
   ipcMain.handle('shared-mind:verify-entry', async (ev, rawInput) => {
     assertTrustedIpcSender(ev, getWindow);
     const input = SharedMindVerifySchema.parse(rawInput);
+    const actor = buildDesktopSharedMindActor(input.projectId, input.actorMemberId, 'human');
     const res = sharedMindSvc.verifyOrRejectEntry({
       ...input,
-      actor: { memberId: input.actorMemberId ?? null, actorType: 'human' },
+      actor,
     });
-    return { entry: res.entry, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+    return { entry: res.entry, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId, { sessionToken: actor.sessionToken, memberId: actor.memberId }) };
   });
 
   ipcMain.handle('shared-mind:update-entry', async (ev, rawInput) => {
     assertTrustedIpcSender(ev, getWindow);
     const input = SharedMindUpdateSchema.parse(rawInput);
+    const actor = buildDesktopSharedMindActor(input.projectId, input.actorMemberId, input.actorType ?? 'human');
     const res = sharedMindSvc.updateEntryWithVersionCheck({
       ...input,
-      actor: { memberId: input.actorMemberId ?? null, actorType: input.actorType ?? 'human' },
+      actor,
     });
-    return { ...res, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+    return { ...res, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId, { sessionToken: actor.sessionToken, memberId: actor.memberId }) };
   });
 
   ipcMain.handle('shared-mind:resolve-conflict', async (ev, rawInput) => {
     assertTrustedIpcSender(ev, getWindow);
     const input = SharedMindResolveConflictSchema.parse(rawInput);
+    const actor = buildDesktopSharedMindActor(input.projectId, input.actorMemberId, 'human');
     const res = sharedMindSvc.resolveConflict({
       ...input,
-      actor: { memberId: input.actorMemberId ?? null, actorType: 'human' },
+      actor,
     });
-    return { conflict: res.conflict, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+    return { conflict: res.conflict, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId, { sessionToken: actor.sessionToken, memberId: actor.memberId }) };
   });
 
   ipcMain.handle('shared-mind:eod-sync', async (ev, rawInput) => {
     assertTrustedIpcSender(ev, getWindow);
     const input = SharedMindEodSyncSchema.parse(rawInput);
+    const actor = buildDesktopSharedMindActor(input.projectId, input.actorMemberId, 'human');
     const res = sharedMindSvc.runEndOfDaySync({
       ...input,
-      actor: { memberId: input.actorMemberId ?? null, actorType: 'human' },
+      actor,
     });
-    return { checkpoint: res.checkpoint, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId) };
+    return { checkpoint: res.checkpoint, workspace: sharedMindSvc.getWorkspaceSnapshot(input.projectId, { sessionToken: actor.sessionToken, memberId: actor.memberId }) };
   });
 
   ipcMain.handle('shared-mind:retrieve-context', async (ev, rawInput) => {
     assertTrustedIpcSender(ev, getWindow);
     const input = SharedMindRetrieveContextSchema.parse(rawInput);
+    const actor = buildDesktopSharedMindActor(input.projectId, input.actorMemberId, 'human');
     return sharedMindSvc.retrieveRelevantContextForAgent({
       ...input,
-      actor: { memberId: input.actorMemberId ?? null },
+      actor: { sessionToken: actor.sessionToken, memberId: actor.memberId },
     });
   });
 }

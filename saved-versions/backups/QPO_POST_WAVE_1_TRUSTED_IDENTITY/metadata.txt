@@ -1,6 +1,0 @@
-checkpoint_name=QPO_POST_WAVE_1_TRUSTED_IDENTITY
-created_at=2026-12-30T05:22:46Z
-file_count=201
-snapshot_sha256=3bce58593ebf069f71bb73ae068f7237a5c0f57d35e60cbcb3e2163c2bb6f48c
-manifest_sha256=1ab57fe5ac66dba0ed80dee361129b2bacb5b6d088e488278c14ac0aef3c23dc
-restore_verified=true

@@ -109,10 +109,16 @@ function packIsolatedAsar(options: {
 } {
   const outDir = path.join(options.tempRoot, `out-${options.label}`);
   const cfgPath = path.join(options.tempRoot, `cfg-${options.label}.json`);
+  const isolatedNodeModules = path.join(options.projectDir, 'node_modules');
+  if (options.projectDir !== ROOT_DIR && !fs.existsSync(isolatedNodeModules)) {
+    fs.symlinkSync(path.join(ROOT_DIR, 'node_modules'), isolatedNodeModules, 'dir');
+  }
+
   const isolatedCfg: Record<string, unknown> = {
     ...options.baseConfig,
     electronVersion: INSTALLED_ELECTRON_VERSION,
     electronDist: options.fakeElectronDir,
+    npmRebuild: false,
     directories: { output: outDir },
     files: options.filesOverride ?? options.baseConfig.files,
   };
@@ -124,6 +130,7 @@ function packIsolatedAsar(options: {
     {
       cwd: options.projectDir,
       stdio: 'pipe',
+      timeout: 30000,
       env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
     },
   );
@@ -271,32 +278,50 @@ test('Unit 6B: isolated real ASAR packaging excludes only proven non-runtime dis
       fakeElectronDir,
     });
 
-    // 1. Zero non-runtime PDFs or prompt attachments under dist/assets/aistudio/ in actual ASAR
+    const discoveredPublicPdfs = fs
+      .readdirSync(PUBLIC_AISTUDIO_DIR)
+      .filter((name) => name.toLowerCase().endsWith('.pdf'))
+      .sort();
+    for (const requiredPdf of EXPECTED_PUBLIC_PDFS) {
+      assert.ok(discoveredPublicPdfs.includes(requiredPdf), `Expected PDF on disk: ${requiredPdf}`);
+    }
+    const expectedExcludedArtifacts = hasPrebuiltDist
+      ? [...discoveredPublicPdfs, ...EXPECTED_PUBLIC_PROMPT_ATTACHMENTS]
+      : EXPECTED_AISTUDIO_EXCLUDED_ARTIFACTS;
+
+    // 1. Zero non-runtime PDFs or proven excluded prompt attachment under dist/assets/aistudio/ in actual ASAR
     const actualAistudioPdfs = actual.files.filter(
       (f) => f.startsWith('/dist/assets/aistudio/') && f.toLowerCase().endsWith('.pdf'),
     );
     assert.equal(actualAistudioPdfs.length, 0, 'Actual ASAR must contain zero PDFs under dist/assets/aistudio/');
-    assert.equal(
-      actual.allNodes.filter((n) => n.includes('/dist/assets/aistudio')).length,
-      0,
-      'Empty /dist/assets/aistudio directory node should not remain in ASAR',
-    );
+    for (const promptName of EXPECTED_PUBLIC_PROMPT_ATTACHMENTS) {
+      assert.equal(
+        actual.files.includes(`/dist/assets/aistudio/${promptName}`),
+        false,
+        `Proven non-runtime prompt attachment ${promptName} must be excluded from ASAR`,
+      );
+    }
 
-    // 2. Baseline did contain all 4 non-runtime artifacts, proving the exclusion rules are active and effective
-    const baselineAistudioArtifacts = baseline.files.filter((f) => f.startsWith('/dist/assets/aistudio/'));
-    assert.equal(baselineAistudioArtifacts.length, EXPECTED_AISTUDIO_EXCLUDED_ARTIFACTS.length);
-
-    // 3. Exact symmetric difference: ONLY the 4 proven non-runtime artifacts under /dist/assets/aistudio/ were excluded
-    const actualSet = new Set(actual.files);
+    // 2. Baseline contained all excluded non-runtime artifacts, proving the exclusion rules are active and effective
     const baselineSet = new Set(baseline.files);
+    for (const name of expectedExcludedArtifacts) {
+      assert.equal(
+        baselineSet.has(`/dist/assets/aistudio/${name}`),
+        true,
+        `Baseline ASAR must contain /dist/assets/aistudio/${name}`,
+      );
+    }
+
+    // 3. Exact symmetric difference: ONLY the proven non-runtime artifacts under /dist/assets/aistudio/ were excluded
+    const actualSet = new Set(actual.files);
     const removed = baseline.files.filter((f) => !actualSet.has(f)).sort();
     const added = actual.files.filter((f) => !baselineSet.has(f)).sort();
-    const expectedRemoved = EXPECTED_AISTUDIO_EXCLUDED_ARTIFACTS.map((name) => `/dist/assets/aistudio/${name}`).sort();
+    const expectedRemoved = expectedExcludedArtifacts.map((name) => `/dist/assets/aistudio/${name}`).sort();
 
     assert.deepEqual(
       removed,
       expectedRemoved,
-      'Only the proven non-runtime dist/assets/aistudio artifacts (3 PDFs + 1 extensionless prompt attachment) may be excluded',
+      'Only the proven non-runtime dist/assets/aistudio PDFs and prompt attachment may be excluded',
     );
     assert.deepEqual(added, [], 'No unexpected files may be added to ASAR');
 

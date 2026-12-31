@@ -1,6 +1,0 @@
-checkpoint_name=QPO_POST_WAVE_3_SOCKET_OWNERSHIP
-created_at=2026-12-30T05:25:55Z
-file_count=201
-snapshot_sha256=2143b911a63d3421744ed75d871629e353450e3dbead8f2a980c57cef315a0ce
-manifest_sha256=e6fcc79813bbe5dff41fd2e22c370251057b2acdadec805575e05ad1e76ce37b
-restore_verified=true

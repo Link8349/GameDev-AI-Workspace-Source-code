@@ -47,6 +47,21 @@ export class TeamCollaborationService {
   ) {}
 
   /**
+   * Pure read-only lookup of the active team workspace snapshot for a project.
+   * Returns null if no team has been initialized yet (never mutates SQLite).
+   */
+  public getWorkspace(
+    projectId: string,
+    options: { pendingApprovalPaths?: string[]; activeMemberId?: string | null } = {},
+  ): TeamWorkspaceSnapshot | null {
+    const teams = this.db.listTeamsForProject(projectId);
+    if (teams.length === 0) {
+      return null;
+    }
+    return this.buildSnapshot(teams[0], teams, options);
+  }
+
+  /**
    * Loads the active team workspace snapshot for a project, seeding an initial
    * deterministic team workspace on first access if none exists yet for that project.
    * Built-in demo sample projects receive sample teammates/knowledge; user-registered

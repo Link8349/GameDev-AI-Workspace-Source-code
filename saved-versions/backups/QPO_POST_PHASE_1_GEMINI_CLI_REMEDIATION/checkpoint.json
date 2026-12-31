@@ -1,9 +1,0 @@
-{
-  "checkpoint": "QPO_POST_PHASE_1_GEMINI_CLI_REMEDIATION",
-  "createdAt": "2026-12-28T11:32:28.286Z",
-  "fileCount": 176,
-  "restoredVerified": 176,
-  "tarSize": 1268795,
-  "tarSha256": "c78d527c96bfdd6a056c8c70bb45dd1e738324e8c85c4ca2a4d5376f880fad10",
-  "manifestSha256": "d57ee8e0a22a07685e2e6179080124680a702f47cda0fa01dfd1201fd3b6d46c"
-}

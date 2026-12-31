@@ -269,7 +269,7 @@ test('QA-009: Persian/RTL detection and LTR technical token isolation preserve f
   assert.ok(tokens.some((t) => t.kind === 'text' && t.value.includes('فایل')));
 });
 
-test('QA-010: Help & Documentation version, chapter ordering (A..O), tutorial ordering (1..14), and Token Benchmark coverage match docs/USER_GUIDE.md', () => {
+test('QA-010: Help & Documentation version, chapter ordering (A..O), tutorial ordering (1..15), and Token Benchmark coverage match docs/USER_GUIDE.md', () => {
   assert.equal(GUIDE_VERSION, APP_VERSION_TAG);
   assert.equal(GUIDE_VERSION, `v${APP_VERSION}`);
   assert.doesNotMatch(GUIDE_VERSION, /1\.8\.0/);
@@ -309,6 +309,7 @@ test('QA-010: Help & Documentation version, chapter ordering (A..O), tutorial or
     'tutorial-12',
     'tutorial-13',
     'tutorial-14',
+    'tutorial-15',
   ]);
 
   const chapterM = GUIDE_SECTIONS.find((s) => s.id === 'chapter-m');

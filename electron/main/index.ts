@@ -25,6 +25,10 @@ import { UnityBuildTestService } from '../../backend/unity/unityBuildTestService
 import { UnityCliAdapter } from '../../backend/unity/unityCliAdapter';
 import { UnityEnvironmentService } from '../../backend/unity/unityEnvironmentService';
 import { registerWorkspaceIpcHandlers } from './ipcHandlers';
+import {
+  attachWindowNavigationGuards,
+  resolveDefaultRendererIndexPath,
+} from './ipcSecurity';
 import { DesktopUpdateService } from './updateService';
 import {
   bootstrapElectronStorageAndLock,
@@ -59,11 +63,21 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  const devUrl = process.env.ELECTRON_RENDERER_URL?.trim() || null;
+  const rendererIndexPath = resolveDefaultRendererIndexPath();
+
+  attachWindowNavigationGuards(win.webContents, {
+    allowedDevUrl: devUrl,
+    allowedRendererFilePath: rendererIndexPath,
+    openExternalUrl: async (url) => {
+      await shell.openExternal(url);
+    },
+  });
+
   if (devUrl) {
     win.loadURL(devUrl);
   } else {
-    win.loadFile(path.resolve(__dirname, '../../dist/index.html'));
+    win.loadFile(rendererIndexPath);
   }
 
   win.on('closed', () => {

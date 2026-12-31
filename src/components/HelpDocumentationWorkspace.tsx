@@ -73,7 +73,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       {
         heading: 'B. Before You Start (Desktop vs Browser Preview)',
         bullets: [
-          'Electron Desktop (Windows 11 / macOS / Linux — Recommended for real game projects): Runs directly on your computer with real access to your Unity/Unreal folders, local Git, Git Worktrees, local SQLite database (auto-migrated across Migrations 001–012), local Gemini CLI, and local Unity CLI.',
+          `Electron Desktop (Windows 11 / macOS / Linux — Recommended for real game projects): Runs directly on your computer with real access to your Unity/Unreal folders, local Git, Git Worktrees, local SQLite database (auto-migrated across ${SQLITE_MIGRATION_RANGE_LABEL}), local Gemini CLI, and local Unity CLI.`,
           'Windows Portable vs Installed Setup: Both builds protect your existing data. The Portable `.exe` isolates its data beside the executable; the Installed Setup `.exe` upgrades earlier versions in place while keeping your projects, chats, snapshots, and Git history intact.',
           'Browser Preview (No installation required): Runs inside your web browser using a built-in virtual Unity sample project so you can safely explore the interface. Local Windows folders, local Gemini CLI, and local Unity CLI are NOT reachable from Browser Preview.',
           'Optional External Tools on Desktop: `@google/gemini-cli` (for live AI replies), Git (for version control and worktrees), standalone Unity CLI `unity` (for Chapter N Unity builds/tests), and Orca CLI `>= 0.5.0` (optional hybrid execution provider).',
@@ -116,7 +116,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         bullets: [
           'Workspace registration, Explorer, Editor, Deterministic Execution, Team, Art Direction, and Help: Available.',
           'Live Gemini CLI responses: Requires external configuration or credentials (`@google/gemini-cli` signed in on Desktop).',
-          'Auto-Updater: Not yet implemented in this QA build; updates are installed manually via the verified Windows package.',
+          'Desktop Auto-Updater (Windows 11): Available with limitations — Top Bar → Updates checks GitHub Releases and installs NSIS updates after explicit approval, pre-install safety checks, and a SQLite backup; builds remain Unsigned QA Build until Windows Authenticode signing secrets are configured.',
         ],
       },
     ],

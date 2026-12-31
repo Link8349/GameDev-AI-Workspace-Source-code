@@ -1,6 +1,0 @@
-checkpoint_name=QPO_POST_PHASE_4_4_SHARED_TEAM_INTELLIGENCE_FINAL
-created_at=2026-12-30T05:45:52Z
-file_count=204
-snapshot_sha256=1dde1853759e0572707eba2a10269ad44c70a4a6d1a5fea7811421214230150b
-manifest_sha256=fe69cf0fb5ca57ddae856b7301b19c05b3d7a5ac9844193893c342c11c967ecb
-restore_verified=true

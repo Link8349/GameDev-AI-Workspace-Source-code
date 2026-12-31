@@ -1,6 +1,0 @@
-checkpoint_name=QPO_POST_WAVE_4_SHARED_PROJECT_MIND
-created_at=2026-12-30T05:31:53Z
-file_count=203
-snapshot_sha256=83fc0bb465af1d39ca9431454880b9f6b2019112a3037cfb830de8c2603e8006
-manifest_sha256=9922248f22a2328cde9a9dc55763cb14687eca59f6f2912822a38af964d05c85
-restore_verified=true

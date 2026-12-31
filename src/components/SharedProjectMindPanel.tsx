@@ -139,9 +139,9 @@ export function SharedProjectMindPanel({
     };
   }, [projectId, loadSnapshot]);
 
-  // Cross-instance incremental delta check when tab is visible
+  // Cross-instance incremental delta check when signed in and tab is visible
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !signedInUser) return;
     const interval = window.setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
       try {
@@ -159,7 +159,7 @@ export function SharedProjectMindPanel({
       }
     }, 15000);
     return () => window.clearInterval(interval);
-  }, [authReady, projectId, loadSnapshot]);
+  }, [authReady, signedInUser, projectId, loadSnapshot]);
 
   const handleSignIn = async () => {
     setError(null);

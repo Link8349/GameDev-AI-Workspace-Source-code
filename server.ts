@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
 import { createWindowsPackageZipBuffer } from './scripts/build-windows-zip.mjs';
 import { WorkspaceDatabase } from './backend/database/sqliteDatabase';
@@ -21,6 +22,15 @@ import { AnimationStudioService } from './backend/animation/animationStudioServi
 import { AnimationEnforcementError } from './backend/animation/cloudProviderLayer';
 import { RecoveryService } from './backend/history/recoveryService';
 import {
+  ApiSecurityError,
+  SseConnectionRegistry,
+  WorkspaceSessionManager,
+  WORKSPACE_SESSION_HEADER,
+  isLoopbackRequest,
+  resolveAuthoritativeActorMember,
+  resolveServerBindHost,
+} from './backend/auth/apiSecurity';
+import {
   extractSessionTokenFromCookieHeader,
   formatSessionSetCookieHeader,
   IdentitySecurityError,
@@ -35,10 +45,12 @@ import { TokenEfficiencyService } from './backend/tokens/tokenEfficiencyService'
 import { CloudSqlSharedMindService } from './src/db/cloudSqlSharedMindService.ts';
 import { isCloudSqlConfigured } from './src/db/index.ts';
 import {
+  createApiAuthMiddleware,
   requireAuth,
   verifyOptionalAuth,
   verifySameOrigin,
   type AuthenticatedRequest,
+  type IdTokenVerifier,
 } from './src/middleware/auth.ts';
 import {
   AddTeamMemberSchema,
@@ -127,6 +139,10 @@ function handleApiError(res: express.Response, err: unknown) {
     res.status(400).json({ error: first ? `${first.path.join('.') || 'input'}: ${first.message}` : 'Invalid request payload.' });
     return;
   }
+  if (err instanceof ApiSecurityError) {
+    res.status(err.httpStatus).json({ error: err.message, code: err.code });
+    return;
+  }
   if (err instanceof ExecutionAuthorizationError) {
     const status = err.code === 'ROLE_DENIED' || err.code === 'PATH_BOUNDARY' || err.code === 'OPERATION_RESTRICTED' ? 403 : 409;
     res.status(status).json({ error: err.message, code: err.code });
@@ -160,15 +176,27 @@ function handleApiError(res: express.Response, err: unknown) {
   res.status(status).json({ error: message });
 }
 
-async function startServer() {
+export interface CreateWorkspaceAppOptions {
+  dbPath?: string;
+  storageBaseDir?: string;
+  virtualUnityBaseDir?: string;
+  verifyIdToken?: IdTokenVerifier;
+  allowLocalPreviewSession?: () => boolean;
+  disableCloudSql?: boolean;
+  maxSseClients?: number;
+  maxSseClientsPerIp?: number;
+  skipStaticAndVite?: boolean;
+}
+
+export async function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}) {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '4mb' }));
   app.use('/api', verifySameOrigin);
 
-  // Persistent SQLite Team, Deterministic Execution, Art Direction, Animation Studio & Token Benchmark Hub (Migrations 001–011)
-  const teamDbPath = path.join(ROOT_DIR, '.data', 'gamedev-team-hub.sqlite');
+  // Persistent SQLite Team, Deterministic Execution, Art Direction, Animation Studio & Token Benchmark Hub (Migrations 001–013)
+  const teamDbPath = options.dbPath ?? path.join(ROOT_DIR, '.data', 'gamedev-team-hub.sqlite');
   const migrationsDir = path.join(ROOT_DIR, 'backend', 'database', 'migrations');
   const teamDb = new WorkspaceDatabase(teamDbPath, migrationsDir);
   const recoveryService = new RecoveryService(teamDb);
@@ -181,8 +209,8 @@ async function startServer() {
   const artDirectionService = new ArtDirectionService({ db: teamDb, teamService });
   const animationStudioService = new AnimationStudioService({
     db: teamDb,
-    storageBaseDir: path.join(ROOT_DIR, '.data', 'animation-artifacts'),
-    virtualUnityBaseDir: path.join(ROOT_DIR, '.data', 'virtual-unity-projects'),
+    storageBaseDir: options.storageBaseDir ?? path.join(ROOT_DIR, '.data', 'animation-artifacts'),
+    virtualUnityBaseDir: options.virtualUnityBaseDir ?? path.join(ROOT_DIR, '.data', 'virtual-unity-projects'),
     recoveryService,
   });
   const providerRegistry = new ExecutionProviderRegistry();
@@ -205,17 +233,13 @@ async function startServer() {
   });
   executionController.recoverInterruptedExecutionTasks();
 
-  const sseClients = new Map<express.Response, { projectId: string | null }>();
+  const sseRegistry = new SseConnectionRegistry<express.Response>({
+    maxClients: options.maxSseClients,
+    maxPerIp: options.maxSseClientsPerIp,
+  });
   const broadcastTeamUpdate = (projectId: string, teamId: string) => {
     const payload = `event: team-update\ndata: ${JSON.stringify({ projectId, teamId, timestamp: new Date().toISOString() })}\n\n`;
-    for (const [client, meta] of sseClients.entries()) {
-      if (meta.projectId && meta.projectId !== projectId) continue;
-      try {
-        client.write(payload);
-      } catch {
-        sseClients.delete(client);
-      }
-    }
+    sseRegistry.broadcast(projectId, payload);
   };
   const broadcastSharedMindUpdate = (event: { projectId: string; seq: number; eventType: string; entryId: string | null }) => {
     const payload = `event: shared-mind-update\ndata: ${JSON.stringify({
@@ -225,14 +249,7 @@ async function startServer() {
       entryId: event.entryId,
       timestamp: new Date().toISOString(),
     })}\n\n`;
-    for (const [client, meta] of sseClients.entries()) {
-      if (meta.projectId && meta.projectId !== event.projectId) continue;
-      try {
-        client.write(payload);
-      } catch {
-        sseClients.delete(client);
-      }
-    }
+    sseRegistry.broadcast(event.projectId, payload);
   };
 
   const identityService = new TrustedIdentityService({ db: teamDb });
@@ -242,15 +259,106 @@ async function startServer() {
     teamService,
     onProjectMindChanged: (event) => broadcastSharedMindUpdate(event),
   });
-  const useCloudSql = isCloudSqlConfigured();
+  const useCloudSql = !options.disableCloudSql && isCloudSqlConfigured();
   const cloudSqlSharedMindService = useCloudSql
     ? new CloudSqlSharedMindService({
         onProjectMindChanged: (event) => broadcastSharedMindUpdate(event),
       })
     : null;
 
+  const workspaceSessions = new WorkspaceSessionManager();
+  const allowLocalPreviewSession =
+    options.allowLocalPreviewSession ??
+    (() => process.env['GAMEDEV_REQUIRE_AUTH'] !== 'true');
+
+  const requireApiAuth = createApiAuthMiddleware({
+    verifyIdToken: options.verifyIdToken,
+    identityService,
+    workspaceSessions,
+    allowLocalPreviewSession,
+  });
+
+  const resolveServerActor = (
+    req: AuthenticatedRequest,
+    scope: { teamId?: string; projectId?: string; claimedMemberId?: string | null },
+  ) => {
+    const member = resolveAuthoritativeActorMember({
+      apiAuth: req.apiAuth,
+      db: teamDb,
+      identityService,
+      teamId: scope.teamId,
+      projectId: scope.projectId,
+      claimedMemberId: scope.claimedMemberId,
+      required: true,
+    });
+    if (!member) {
+      throw new ApiSecurityError('ACTOR_NOT_FOUND', 'Unable to resolve authenticated team member.', 403);
+    }
+    return member;
+  };
+
+  const resolveOptionalServerActor = (
+    req: AuthenticatedRequest,
+    scope: { teamId?: string; projectId?: string; claimedMemberId?: string | null },
+  ) =>
+    resolveAuthoritativeActorMember({
+      apiAuth: req.apiAuth,
+      db: teamDb,
+      identityService,
+      teamId: scope.teamId,
+      projectId: scope.projectId,
+      claimedMemberId: scope.claimedMemberId,
+      required: false,
+    });
+
+  const resolveServerActorId = (
+    req: AuthenticatedRequest,
+    scope: { teamId?: string; projectId?: string; claimedMemberId?: string | null },
+  ): string => {
+    const member = resolveOptionalServerActor(req, scope);
+    if (member) return member.id;
+    return req.firebaseUser?.email ?? req.oidcPrincipal?.account.id ?? 'local_owner';
+  };
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  // --- Ephemeral Local Preview Session Bootstrap (Same-Origin + Local/Preview Only) ---
+  app.post('/api/auth/workspace-session', (req, res) => {
+    if (!allowLocalPreviewSession()) {
+      res.status(403).json({
+        error: 'Local preview workspace sessions are disabled. Sign in with an authenticated account.',
+        code: 'LOCAL_PREVIEW_SESSION_DISABLED',
+      });
+      return;
+    }
+
+    const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+    if (secFetchSite === 'cross-site') {
+      res.status(403).json({
+        error: 'Cross-site workspace session request rejected.',
+        code: 'CROSS_SITE_FORBIDDEN',
+      });
+      return;
+    }
+
+    const isHostedPreview = Boolean(process.env['APP_URL']?.trim() || process.env['K_SERVICE']?.trim());
+    if ((process.env.NODE_ENV === 'production' || !isHostedPreview) && !isLoopbackRequest(req)) {
+      res.status(403).json({
+        error: 'Local workspace sessions can only be issued to loopback clients.',
+        code: 'LOCAL_PREVIEW_LOOPBACK_ONLY',
+      });
+      return;
+    }
+
+    const { sessionToken, session } = workspaceSessions.issueSession();
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({
+      sessionToken,
+      sessionId: session.sessionId,
+      expiresAt: new Date(session.expiresAtMs).toISOString(),
+    });
   });
 
   // --- Individual Team Accounts & Unified Shared Project Mind API ---
@@ -284,6 +392,11 @@ async function startServer() {
       if (token) {
         identityService.revokeSessionByToken(token, 'User signed out.');
       }
+      const rawWsToken = req.headers[WORKSPACE_SESSION_HEADER];
+      const wsToken = Array.isArray(rawWsToken) ? rawWsToken[0] : rawWsToken;
+      if (wsToken) {
+        workspaceSessions.revokeSession(wsToken);
+      }
       res.setHeader('Set-Cookie', formatSessionSetCookieHeader('', { clear: true, secure: req.secure }));
       res.json({ ok: true });
     } catch (err) {
@@ -308,7 +421,6 @@ async function startServer() {
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const snapshot = sharedMindService.getWorkspaceSnapshot(projectId, {
         sessionToken,
-        memberId: typeof req.query.memberId === 'string' ? req.query.memberId : undefined,
       });
       res.json(snapshot);
     } catch (err) {
@@ -316,7 +428,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/entries', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/entries', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindProposeSchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -333,18 +445,23 @@ async function startServer() {
         res.status(201).json({ entry: result.entry, event: result.event, deduplicated: result.deduplicated, workspace });
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.proposeOrPublishEntry({
         ...input,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
           actorType: input.actorType ?? 'human',
         },
       });
       const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
         sessionToken,
-        memberId: input.actorMemberId ?? null,
+        memberId: actor?.id ?? null,
       });
       res.status(201).json({ entry: result.entry, event: result.event, deduplicated: result.deduplicated, workspace });
     } catch (err) {
@@ -352,7 +469,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/entries/verify', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/entries/verify', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindVerifySchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -369,18 +486,22 @@ async function startServer() {
         res.json({ entry: result.entry, event: result.event, workspace });
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.verifyOrRejectEntry({
         ...input,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
           actorType: 'human',
         },
       });
       const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
         sessionToken,
-        memberId: input.actorMemberId ?? null,
+        memberId: actor?.id ?? null,
       });
       res.json({ entry: result.entry, event: result.event, workspace });
     } catch (err) {
@@ -388,7 +509,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/entries/update', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/entries/update', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindUpdateSchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -405,18 +526,22 @@ async function startServer() {
         res.json({ ...result, workspace });
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.updateEntryWithVersionCheck({
         ...input,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
           actorType: input.actorType ?? 'human',
         },
       });
       const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
         sessionToken,
-        memberId: input.actorMemberId ?? null,
+        memberId: actor?.id ?? null,
       });
       res.json({ ...result, workspace });
     } catch (err) {
@@ -424,7 +549,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/conflicts/resolve', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/conflicts/resolve', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindResolveConflictSchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -441,18 +566,22 @@ async function startServer() {
         res.json({ ...result, workspace });
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.resolveConflict({
         ...input,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
           actorType: 'human',
         },
       });
       const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
         sessionToken,
-        memberId: input.actorMemberId ?? null,
+        memberId: actor?.id ?? null,
       });
       res.json({ ...result, workspace });
     } catch (err) {
@@ -460,7 +589,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/sync/delta', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/sync/delta', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindSyncDeltaSchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -475,13 +604,17 @@ async function startServer() {
         res.json(result);
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.getSyncDelta({
         projectId: input.projectId,
         sinceSeq: input.sinceSeq,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
           clientId: input.clientId ?? null,
         },
       });
@@ -491,7 +624,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/sync/reconcile', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/sync/reconcile', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindReconcileOfflineSchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -506,6 +639,10 @@ async function startServer() {
         res.json(result);
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.reconcileOfflineQueue({
         projectId: input.projectId,
@@ -513,7 +650,7 @@ async function startServer() {
         queuedOperations: input.queuedOperations,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
         },
       });
       res.json(result);
@@ -522,7 +659,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/eod-sync', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/eod-sync', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindEodSyncSchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -539,18 +676,23 @@ async function startServer() {
         res.status(201).json({ checkpoint: result.checkpoint, event: result.event, workspace });
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.runEndOfDaySync({
         ...input,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
           actorType: 'human',
         },
       });
       const workspace = sharedMindService.getWorkspaceSnapshot(input.projectId, {
         sessionToken,
-        memberId: input.actorMemberId ?? null,
+        memberId: actor?.id ?? null,
       });
       res.status(201).json({ checkpoint: result.checkpoint, event: result.event, workspace });
     } catch (err) {
@@ -558,7 +700,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/shared-mind/retrieve', verifyOptionalAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/team/shared-mind/retrieve', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SharedMindRetrieveContextSchema.parse(req.body);
       if (cloudSqlSharedMindService) {
@@ -571,12 +713,16 @@ async function startServer() {
         res.json(result);
         return;
       }
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
       const sessionToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
       const result = sharedMindService.retrieveRelevantContextForAgent({
         ...input,
         actor: {
           sessionToken,
-          memberId: input.actorMemberId ?? null,
+          memberId: actor?.id ?? null,
         },
       });
       res.json(result);
@@ -677,17 +823,28 @@ async function startServer() {
     const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim()
       ? req.query.projectId.trim()
       : null;
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const registration = sseRegistry.tryRegister(res, projectId, clientIp);
+    if (!registration.ok) {
+      res.status(registration.status).json({ error: registration.error, code: registration.code });
+      return;
+    }
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
     res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, projectId })}\n\n`);
-    sseClients.set(res, { projectId });
-    req.on('close', () => {
-      sseClients.delete(res);
-    });
+
+    const cleanup = () => {
+      sseRegistry.unregister(res);
+    };
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
   });
 
+  // Strictly read-only: never creates or mutates workspace state on GET
   app.get('/api/team/workspace/:projectId', (req, res) => {
     try {
       const projectId = String(req.params.projectId || '').trim();
@@ -695,21 +852,49 @@ async function startServer() {
         res.status(400).json({ error: 'projectId is required.' });
         return;
       }
-      const projectName = typeof req.query.projectName === 'string' ? req.query.projectName.trim().slice(0, 120) : undefined;
-      const engineType = typeof req.query.engineType === 'string' ? req.query.engineType.trim().slice(0, 40) : undefined;
-      const defaultBranch = typeof req.query.defaultBranch === 'string' ? req.query.defaultBranch.trim().slice(0, 120) : undefined;
-      const snapshot = teamService.getOrInitWorkspace(projectId, {
-        projectName: projectName || undefined,
-        engineType: engineType || undefined,
-        defaultBranch: defaultBranch || undefined,
-      });
+      const snapshot = teamService.getWorkspace(projectId);
+      if (!snapshot) {
+        res.status(404).json({
+          error: 'Team workspace has not been initialized for this project.',
+          code: 'TEAM_WORKSPACE_NOT_INITIALIZED',
+        });
+        return;
+      }
       res.json(snapshot);
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
-  app.post('/api/team/teams', (req, res) => {
+  // Explicit authenticated POST endpoint to initialize a project's team workspace
+  app.post('/api/team/workspace/:projectId/init', requireApiAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const projectId = String(req.params.projectId || '').trim();
+      if (!projectId) {
+        res.status(400).json({ error: 'projectId is required.' });
+        return;
+      }
+      const body = (req.body ?? {}) as {
+        projectName?: unknown;
+        engineType?: unknown;
+        defaultBranch?: unknown;
+      };
+      const projectName = typeof body.projectName === 'string' ? body.projectName.trim().slice(0, 120) : undefined;
+      const engineType = typeof body.engineType === 'string' ? body.engineType.trim().slice(0, 40) : undefined;
+      const defaultBranch = typeof body.defaultBranch === 'string' ? body.defaultBranch.trim().slice(0, 120) : undefined;
+      const snapshot = teamService.getOrInitWorkspace(projectId, {
+        projectName: projectName || undefined,
+        engineType: engineType || undefined,
+        defaultBranch: defaultBranch || undefined,
+      });
+      broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
+      res.status(201).json(snapshot);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/team/teams', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateTeamSchema.parse(req.body);
       const snapshot = teamService.createTeam(input);
@@ -720,10 +905,17 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/team/hosting', async (req, res) => {
+  app.patch('/api/team/hosting', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = UpdateTeamHostingSchema.parse(req.body);
-      const snapshot = await teamService.updateTeamHosting(input);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const snapshot = await teamService.updateTeamHosting({
+        ...input,
+        actorMemberId: actor.id,
+      });
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.json(snapshot);
     } catch (err) {
@@ -731,10 +923,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/members', (req, res) => {
+  app.post('/api/team/members', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = AddTeamMemberSchema.parse(req.body);
-      const snapshot = teamService.addMember(input);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const snapshot = teamService.addMember({
+        ...input,
+        actorMemberId: actor.id,
+      });
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.status(201).json(snapshot);
     } catch (err) {
@@ -742,10 +941,17 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/team/members', (req, res) => {
+  app.patch('/api/team/members', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = UpdateTeamMemberSchema.parse(req.body);
-      const snapshot = teamService.updateMember(input);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const snapshot = teamService.updateMember({
+        ...input,
+        actorMemberId: actor.id,
+      });
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.json(snapshot);
     } catch (err) {
@@ -753,10 +959,14 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/team/members', (req, res) => {
+  app.delete('/api/team/members', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = RemoveTeamMemberSchema.parse(req.body);
-      const snapshot = teamService.removeMember(input.teamId, input.memberId, input.actorMemberId);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const snapshot = teamService.removeMember(input.teamId, input.memberId, actor.id);
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.json(snapshot);
     } catch (err) {
@@ -764,10 +974,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/claims', (req, res) => {
+  app.post('/api/team/claims', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = SetFileClaimSchema.parse(req.body);
-      const snapshot = teamService.setFileClaim(input);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.memberId,
+      });
+      const snapshot = teamService.setFileClaim({
+        ...input,
+        memberId: actor.id,
+      });
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.json(snapshot);
     } catch (err) {
@@ -775,10 +992,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/knowledge', (req, res) => {
+  app.post('/api/team/knowledge', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateKnowledgeSchema.parse(req.body);
-      const snapshot = teamService.createSharedKnowledge(input);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const snapshot = teamService.createSharedKnowledge({
+        ...input,
+        actorMemberId: actor.id,
+      });
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.status(201).json(snapshot);
     } catch (err) {
@@ -786,10 +1010,14 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/knowledge/pin', (req, res) => {
+  app.post('/api/team/knowledge/pin', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = KnowledgeActionSchema.parse(req.body);
-      const snapshot = teamService.togglePinKnowledge(input.teamId, input.entryId, input.actorMemberId);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const snapshot = teamService.togglePinKnowledge(input.teamId, input.entryId, actor.id);
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.json(snapshot);
     } catch (err) {
@@ -797,10 +1025,14 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/team/knowledge', (req, res) => {
+  app.delete('/api/team/knowledge', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = KnowledgeActionSchema.parse(req.body);
-      const snapshot = teamService.deleteSharedKnowledge(input.teamId, input.entryId, input.actorMemberId);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const snapshot = teamService.deleteSharedKnowledge(input.teamId, input.entryId, actor.id);
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.json(snapshot);
     } catch (err) {
@@ -808,10 +1040,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/team/sync', async (req, res) => {
+  app.post('/api/team/sync', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = RunTeamSyncSchema.parse(req.body);
-      const snapshot = await teamService.runSync(input);
+      const actor = resolveServerActor(req, {
+        teamId: input.teamId,
+        claimedMemberId: input.memberId,
+      });
+      const snapshot = await teamService.runSync({
+        ...input,
+        memberId: actor.id,
+      });
       broadcastTeamUpdate(snapshot.team.projectId, snapshot.team.id);
       res.json(snapshot);
     } catch (err) {
@@ -833,9 +1072,10 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/mode', (req, res) => {
+  app.post('/api/execution/mode', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = SetExecutionModeSchema.parse(req.body);
+      resolveOptionalServerActor(req, { projectId: input.projectId });
       const workspace = executionController.setProjectExecutionMode(input.projectId, input.mode);
       broadcastTeamUpdate(input.projectId, 'execution');
       res.json(workspace);
@@ -844,10 +1084,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks', async (req, res) => {
+  app.post('/api/execution/tasks', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateExecutionTaskSchema.parse(req.body);
-      const detail = await executionController.createAndPlanTask(input);
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.memberId,
+      });
+      const detail = await executionController.createAndPlanTask({
+        ...input,
+        memberId: actor?.id ?? input.memberId,
+        userId: actor?.id ?? input.userId,
+      });
       broadcastTeamUpdate(input.projectId, 'execution');
       res.status(201).json(detail);
     } catch (err) {
@@ -855,10 +1103,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/approve', (req, res) => {
+  app.post('/api/execution/tasks/approve', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = ApproveExecutionPlanSchema.parse(req.body);
-      const detail = executionController.approveOrRejectPlan(input);
+      const existingTask = teamDb.getExecutionTask(input.taskId);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: existingTask?.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const detail = executionController.approveOrRejectPlan({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(detail.task.projectId, 'execution');
       res.json(detail);
     } catch (err) {
@@ -866,10 +1122,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/execute', async (req, res) => {
+  app.post('/api/execution/tasks/execute', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = ExecuteExecutionTaskSchema.parse(req.body);
-      const detail = await executionController.executeApprovedTask(input);
+      const existingTask = teamDb.getExecutionTask(input.taskId);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: existingTask?.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const detail = await executionController.executeApprovedTask({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(detail.task.projectId, 'execution');
       res.json(detail);
     } catch (err) {
@@ -877,10 +1141,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/revalidate', async (req, res) => {
+  app.post('/api/execution/tasks/revalidate', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = RevalidateExecutionTaskSchema.parse(req.body);
-      const detail = await executionController.revalidateBlockedTask(input);
+      const existingTask = teamDb.getExecutionTask(input.taskId);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: existingTask?.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const detail = await executionController.revalidateBlockedTask({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(detail.task.projectId, 'execution');
       res.json(detail);
     } catch (err) {
@@ -888,10 +1160,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/rollback', (req, res) => {
+  app.post('/api/execution/tasks/rollback', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = RollbackExecutionTaskSchema.parse(req.body);
-      const result = executionController.rollbackExecutionTask(input);
+      const existingTask = teamDb.getExecutionTask(input.taskId);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: existingTask?.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = executionController.rollbackExecutionTask({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(result.task.projectId, 'execution');
       res.json(result);
     } catch (err) {
@@ -899,10 +1179,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/replay', async (req, res) => {
+  app.post('/api/execution/tasks/replay', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = ReplayExecutionTaskSchema.parse(req.body);
-      const result = await executionController.replayExecutionTask(input);
+      const existingTask = teamDb.getExecutionTask(input.sourceTaskId);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: existingTask?.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = await executionController.replayExecutionTask({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(result.replayedTask.task.projectId, 'execution');
       res.json(result);
     } catch (err) {
@@ -910,10 +1198,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/cancel', (req, res) => {
+  app.post('/api/execution/tasks/cancel', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CancelExecutionTaskSchema.parse(req.body);
-      const detail = executionController.cancelTask(input);
+      const existingTask = teamDb.getExecutionTask(input.taskId);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: existingTask?.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const detail = executionController.cancelTask({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(detail.task.projectId, 'execution');
       res.json(detail);
     } catch (err) {
@@ -931,9 +1227,10 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/provider', async (req, res) => {
+  app.post('/api/execution/provider', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = SetDefaultExecutionProviderSchema.parse(req.body);
+      resolveOptionalServerActor(req, { projectId: input.projectId });
       const workspace = await executionController.setDefaultExecutionProvider(input.projectId, input.providerId);
       broadcastTeamUpdate(input.projectId, 'execution');
       res.json(workspace);
@@ -956,10 +1253,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/worktrees', async (req, res) => {
+  app.post('/api/execution/worktrees', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateWorktreeSchema.parse(req.body);
-      const record = await executionController.createManagedWorktree(input);
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        teamId: input.teamId,
+        claimedMemberId: input.userId,
+      });
+      const record = await executionController.createManagedWorktree({
+        ...input,
+        userId: actor?.id ?? input.userId,
+      });
       broadcastTeamUpdate(input.projectId, 'execution');
       res.status(201).json(record);
     } catch (err) {
@@ -967,10 +1272,17 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/execution/worktrees', async (req, res) => {
+  app.delete('/api/execution/worktrees', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = RemoveWorktreeSchema.parse(req.body);
-      const result = await executionController.removeManagedWorktree(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = await executionController.removeManagedWorktree({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'execution');
       res.json(result);
     } catch (err) {
@@ -988,7 +1300,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/orca/test', async (_req, res) => {
+  app.post('/api/execution/orca/test', requireApiAuth, async (_req: AuthenticatedRequest, res) => {
     try {
       const report = await executionController.testOrcaConnection();
       res.json(report);
@@ -997,7 +1309,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/orca/open', async (_req, res) => {
+  app.post('/api/execution/orca/open', requireApiAuth, async (_req: AuthenticatedRequest, res) => {
     try {
       const result = await executionController.openOrcaApp();
       res.json(result);
@@ -1006,11 +1318,19 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/:taskId/switch-provider', async (req, res) => {
+  app.post('/api/execution/tasks/:taskId/switch-provider', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const taskId = String(req.params.taskId || '').trim();
       const input = SwitchTaskProviderSchema.parse({ ...req.body, taskId });
-      const result = await executionController.switchTaskProvider(input);
+      const existingTask = teamDb.getExecutionTask(taskId);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: existingTask?.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = await executionController.switchTaskProvider({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(result.taskDetail.task.projectId, 'execution');
       res.json(result);
     } catch (err) {
@@ -1018,10 +1338,14 @@ async function startServer() {
     }
   });
 
-  app.post('/api/execution/tasks/:taskId/external-changes', async (req, res) => {
+  app.post('/api/execution/tasks/:taskId/external-changes', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const taskId = String(req.params.taskId || '').trim();
       const input = DetectExternalChangesSchema.parse({ ...req.body, taskId });
+      const existingTask = teamDb.getExecutionTask(taskId);
+      resolveOptionalServerActor(req, {
+        projectId: existingTask?.projectId,
+      });
       const result = await executionController.detectExternalChanges(input.taskId, input.virtualFiles);
       res.json(result);
     } catch (err) {
@@ -1043,10 +1367,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/bible/draft', (req, res) => {
+  app.post('/api/art-direction/bible/draft', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = SaveArtBibleDraftSchema.parse(req.body);
-      const workspace = artDirectionService.saveArtBibleDraft(input as unknown as Parameters<typeof artDirectionService.saveArtBibleDraft>[0]);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const workspace = artDirectionService.saveArtBibleDraft({
+        ...(input as unknown as Parameters<typeof artDirectionService.saveArtBibleDraft>[0]),
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.status(201).json(workspace);
     } catch (err) {
@@ -1054,10 +1385,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/bible/approve', (req, res) => {
+  app.post('/api/art-direction/bible/approve', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = ApproveArtBibleVersionSchema.parse(req.body);
-      const result = artDirectionService.approveArtBibleVersion(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = artDirectionService.approveArtBibleVersion({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.json(result);
     } catch (err) {
@@ -1065,10 +1403,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/references', (req, res) => {
+  app.post('/api/art-direction/references', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateReferenceAssetSchema.parse(req.body);
-      const workspace = artDirectionService.createReferenceAsset(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const workspace = artDirectionService.createReferenceAsset({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.status(201).json(workspace);
     } catch (err) {
@@ -1076,10 +1421,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/references/approve', (req, res) => {
+  app.post('/api/art-direction/references/approve', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = ApproveReferenceAssetSchema.parse(req.body);
-      const workspace = artDirectionService.approveReferenceAsset(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const workspace = artDirectionService.approveReferenceAsset({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.json(workspace);
     } catch (err) {
@@ -1087,10 +1439,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/characters', (req, res) => {
+  app.post('/api/art-direction/characters', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = UpsertCharacterProfileSchema.parse(req.body);
-      const workspace = artDirectionService.upsertCharacterProfile(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const workspace = artDirectionService.upsertCharacterProfile({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.status(201).json(workspace);
     } catch (err) {
@@ -1098,10 +1457,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/profiles', (req, res) => {
+  app.post('/api/art-direction/profiles', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = UpsertArtDirectionProfileSchema.parse(req.body);
-      const workspace = artDirectionService.upsertArtDirectionProfile(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const workspace = artDirectionService.upsertArtDirectionProfile({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.status(201).json(workspace);
     } catch (err) {
@@ -1109,10 +1475,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/recipes', (req, res) => {
+  app.post('/api/art-direction/recipes', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = SaveAssetRecipeSchema.parse(req.body);
-      const workspace = artDirectionService.saveAssetRecipe(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const workspace = artDirectionService.saveAssetRecipe({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.status(201).json(workspace);
     } catch (err) {
@@ -1120,10 +1493,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/contracts/compile', (req, res) => {
+  app.post('/api/art-direction/contracts/compile', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CompileAssetContractSchema.parse(req.body);
-      const result = artDirectionService.compileAssetContract(input);
+      const actor = resolveOptionalServerActor(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.userId,
+      });
+      const result = artDirectionService.compileAssetContract({
+        ...input,
+        userId: actor?.id ?? input.userId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.status(201).json(result);
     } catch (err) {
@@ -1131,10 +1511,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/art-direction/contracts/approve', (req, res) => {
+  app.post('/api/art-direction/contracts/approve', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = ApproveAssetContractSchema.parse(req.body);
-      const result = artDirectionService.approveAssetContract(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = artDirectionService.approveAssetContract({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'art-direction');
       res.json(result);
     } catch (err) {
@@ -1146,7 +1533,10 @@ async function startServer() {
   const ensureServerProjectRecord = (projectId: string) => {
     if (teamDb.getProject(projectId)) return;
     const safeDirName = projectId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'preview_project';
-    const previewRoot = path.resolve(ROOT_DIR, '.data', 'virtual-unity-projects', safeDirName);
+    const previewRoot = path.resolve(
+      options.virtualUnityBaseDir ?? path.join(ROOT_DIR, '.data', 'virtual-unity-projects'),
+      safeDirName,
+    );
     fs.mkdirSync(path.join(previewRoot, 'Assets', 'Art', 'Animations'), { recursive: true });
     const now = new Date().toISOString();
     teamDb.upsertProject({
@@ -1174,8 +1564,6 @@ async function startServer() {
         res.status(400).json({ error: 'projectId is required.' });
         return;
       }
-      ensureServerProjectRecord(projectId);
-      teamService.getOrInitWorkspace(projectId);
       res.json(animationStudioService.getWorkspace(projectId));
     } catch (err) {
       handleApiError(res, err);
@@ -1196,12 +1584,19 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/projects', (req, res) => {
+  app.post('/api/animation/projects', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateAnimationProjectSchema.parse(req.body);
       ensureServerProjectRecord(input.projectId);
       teamService.getOrInitWorkspace(input.projectId);
-      const animationProject = animationStudioService.createAnimationProject(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const animationProject = animationStudioService.createAnimationProject({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ animationProject, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1209,11 +1604,18 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/tasks', (req, res) => {
+  app.post('/api/animation/tasks', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateAnimationTaskSchema.parse(req.body);
       ensureServerProjectRecord(input.projectId);
-      const result = animationStudioService.createAnimationTaskAndJob(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = animationStudioService.createAnimationTaskAndJob({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1221,10 +1623,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/jobs/approve', async (req, res) => {
+  app.post('/api/animation/jobs/approve', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = ApproveAnimationJobSchema.parse(req.body);
-      const result = await animationStudioService.approveAndExecuteJob(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = await animationStudioService.approveAndExecuteJob({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1232,10 +1641,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/jobs/cancel', async (req, res) => {
+  app.post('/api/animation/jobs/cancel', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = CancelAnimationJobSchema.parse(req.body);
-      const job = await animationStudioService.cancelJob(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const job = await animationStudioService.cancelJob({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.json({ job, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1243,10 +1659,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/versions/replay', (req, res) => {
+  app.post('/api/animation/versions/replay', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = ReplayAnimationProcessingSchema.parse(req.body);
-      const result = animationStudioService.replayProcessing(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = animationStudioService.replayProcessing({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1254,10 +1677,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/versions/frame-revision', (req, res) => {
+  app.post('/api/animation/versions/frame-revision', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CreateFrameRevisionSchema.parse(req.body);
-      const result = animationStudioService.createFrameRevision(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = animationStudioService.createFrameRevision({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1265,10 +1695,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/skeletal/revisions', (req, res) => {
+  app.post('/api/animation/skeletal/revisions', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = EditSkeletalClipRevisionSchema.parse(req.body);
-      const result = animationStudioService.createSkeletalClipRevision(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = animationStudioService.createSkeletalClipRevision({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1276,10 +1713,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/character3d/revisions', (req, res) => {
+  app.post('/api/animation/character3d/revisions', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = EditCharacter3DClipRevisionSchema.parse(req.body);
-      const result = animationStudioService.createCharacter3DClipRevision(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = animationStudioService.createCharacter3DClipRevision({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1287,10 +1731,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/character3d/retarget', (req, res) => {
+  app.post('/api/animation/character3d/retarget', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = RetargetCharacter3DClipSchema.parse(req.body);
-      const result = animationStudioService.retargetCharacter3DClip(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = animationStudioService.retargetCharacter3DClip({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1298,10 +1749,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/versions/validate', (req, res) => {
+  app.post('/api/animation/versions/validate', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = RunVisualConsistencySchema.parse(req.body);
-      const validationRun = animationStudioService.runVisualConsistencyValidation(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const validationRun = animationStudioService.runVisualConsistencyValidation({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.json({ validationRun, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1309,10 +1767,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/versions/review', (req, res) => {
+  app.post('/api/animation/versions/review', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = ReviewAnimationVersionSchema.parse(req.body);
-      const version = animationStudioService.reviewAnimationVersion(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const version = animationStudioService.reviewAnimationVersion({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.json({ version, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1320,10 +1785,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/unity/plan', (req, res) => {
+  app.post('/api/animation/unity/plan', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = PlanUnityImportSchema.parse(req.body);
-      const importRecord = animationStudioService.planUnityImport(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const importRecord = animationStudioService.planUnityImport({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.status(201).json({ importRecord, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1331,10 +1803,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/unity/approve', async (req, res) => {
+  app.post('/api/animation/unity/approve', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = ApproveUnityImportSchema.parse(req.body);
-      const importRecord = await animationStudioService.approveAndExecuteUnityImport(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const importRecord = await animationStudioService.approveAndExecuteUnityImport({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.json({ importRecord, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1342,10 +1821,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/unity/rollback', async (req, res) => {
+  app.post('/api/animation/unity/rollback', requireApiAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const input = RollbackUnityImportSchema.parse(req.body);
-      const result = await animationStudioService.rollbackUnityImport(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const result = await animationStudioService.rollbackUnityImport({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.json({ ...result, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1353,12 +1839,19 @@ async function startServer() {
     }
   });
 
-  app.post('/api/animation/budget', (req, res) => {
+  app.post('/api/animation/budget', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = UpdateAnimationBudgetSchema.parse(req.body);
       ensureServerProjectRecord(input.projectId);
       teamService.getOrInitWorkspace(input.projectId);
-      const budget = animationStudioService.updateCostBudget(input);
+      const actorMemberId = resolveServerActorId(req, {
+        projectId: input.projectId,
+        claimedMemberId: input.actorMemberId,
+      });
+      const budget = animationStudioService.updateCostBudget({
+        ...input,
+        actorMemberId,
+      });
       broadcastTeamUpdate(input.projectId, 'animation-studio');
       res.json({ budget, workspace: animationStudioService.getWorkspace(input.projectId) });
     } catch (err) {
@@ -1382,7 +1875,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tokens/benchmark/run', (req, res) => {
+  app.post('/api/tokens/benchmark/run', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = RunTokenBenchmarkSchema.parse(req.body);
       ensureServerProjectRecord(input.projectId);
@@ -1394,7 +1887,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tokens/benchmark/compare', (req, res) => {
+  app.post('/api/tokens/benchmark/compare', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = CompareTokenBenchmarkSchema.parse(req.body);
       res.json(tokenEfficiencyService.compareBenchmarkRuns(input.baselineRunId, input.optimizedRunId));
@@ -1403,7 +1896,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tokens/context/preview', (req, res) => {
+  app.post('/api/tokens/context/preview', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = PreviewContextEngineeringSchema.parse(req.body);
       ensureServerProjectRecord(input.projectId);
@@ -1450,7 +1943,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tokens/budget', (req, res) => {
+  app.post('/api/tokens/budget', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = UpdateTokenBudgetPolicySchema.parse(req.body);
       ensureServerProjectRecord(input.projectId);
@@ -1462,7 +1955,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tokens/export', (req, res) => {
+  app.post('/api/tokens/export', requireApiAuth, (req: AuthenticatedRequest, res) => {
     try {
       const input = ExportTokenBenchmarkReportSchema.parse(req.body);
       ensureServerProjectRecord(input.projectId);
@@ -1477,41 +1970,54 @@ async function startServer() {
     res.status(404).json({ error: 'API route not found.' });
   });
 
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.join(ROOT_DIR, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api/')) return next();
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  if (!options.skipStaticAndVite) {
+    if (process.env.NODE_ENV !== 'production') {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.join(ROOT_DIR, 'dist');
+      app.use(express.static(distDir));
+      app.get('*', (req, res, next) => {
+        if (req.path.startsWith('/api/')) return next();
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`GameDev AI Workspace server listening on http://0.0.0.0:${PORT}`);
-  });
-
-  const shutdown = () => {
-    for (const client of sseClients.keys()) {
-      try {
-        client.end();
-      } catch {
-        // Ignore already-closed client
-      }
-    }
-    sseClients.clear();
-    server.close(() => {
+  return {
+    app,
+    teamDb,
+    teamService,
+    executionController,
+    identityService,
+    sharedMindService,
+    workspaceSessions,
+    sseRegistry,
+    close: () => {
+      sseRegistry.closeAll();
       try {
         teamDb.close();
       } catch {
         // Ignore close errors during shutdown
       }
+    },
+  };
+}
+
+async function startServer() {
+  const { app, close } = await createWorkspaceApp();
+  const bindHost = resolveServerBindHost(process.env);
+  const server = app.listen(PORT, bindHost, () => {
+    console.log(`GameDev AI Workspace server listening on http://${bindHost}:${PORT}`);
+  });
+
+  const shutdown = () => {
+    close();
+    server.close(() => {
       process.exit(0);
     });
   };
@@ -1519,7 +2025,14 @@ async function startServer() {
   process.once('SIGTERM', shutdown);
 }
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+const isDirectEntrypoint =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectEntrypoint) {
+  startServer().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}
+

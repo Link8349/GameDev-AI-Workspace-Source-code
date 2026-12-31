@@ -1,5 +1,17 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { AuthenticatedPrincipal } from '../../shared/identityAndMindTypes';
+import {
+  extractSessionTokenFromCookieHeader,
+  type TrustedIdentityService,
+} from '../../backend/auth/identityService';
+import {
+  isLoopbackRequest,
+  WORKSPACE_SESSION_HEADER,
+  type ServerApiAuthContext,
+  type WorkspaceSessionManager,
+  type WorkspaceSessionRecord,
+} from '../../backend/auth/apiSecurity';
 import { adminAuth } from '../lib/firebase-admin.ts';
 
 export interface VerifiedFirebasePrincipal {
@@ -15,6 +27,9 @@ export interface VerifiedFirebasePrincipal {
 
 export interface AuthenticatedRequest extends Request {
   firebaseUser?: VerifiedFirebasePrincipal;
+  oidcPrincipal?: AuthenticatedPrincipal;
+  workspaceSession?: WorkspaceSessionRecord;
+  apiAuth?: ServerApiAuthContext;
 }
 
 export type IdTokenVerifier = (idToken: string) => Promise<DecodedIdToken>;
@@ -68,7 +83,9 @@ export function createAuthMiddleware(
 
     try {
       const decoded = await verifyIdToken(token);
-      req.firebaseUser = mapDecodedTokenToPrincipal(decoded);
+      const principal = mapDecodedTokenToPrincipal(decoded);
+      req.firebaseUser = principal;
+      req.apiAuth = { kind: 'firebase', firebaseUser: principal };
       next();
     } catch {
       res.status(401).json({ error: 'Authentication token is invalid or expired. Please sign in again.', code: 'INVALID_TOKEN' });
@@ -88,7 +105,9 @@ export function createAuthMiddleware(
 
     try {
       const decoded = await verifyIdToken(token);
-      req.firebaseUser = mapDecodedTokenToPrincipal(decoded);
+      const principal = mapDecodedTokenToPrincipal(decoded);
+      req.firebaseUser = principal;
+      req.apiAuth = { kind: 'firebase', firebaseUser: principal };
       next();
     } catch {
       res.status(401).json({ error: 'Authentication token is invalid or expired. Please sign in again.', code: 'INVALID_TOKEN' });
@@ -98,13 +117,94 @@ export function createAuthMiddleware(
   return { verifyOptionalAuth, requireAuth };
 }
 
+/**
+ * Unified mutation guard for `/api/*` endpoints.
+ * Accepts:
+ *  1. Verified Firebase ID token (`Authorization: Bearer ...`)
+ *  2. Verified TrustedIdentityService OIDC HttpOnly session cookie (`gamedev_ws_session`)
+ *  3. Ephemeral server-issued workspace session token (`X-Workspace-Session`) when local preview mode is enabled
+ * Fails closed with 401 whenever no valid credential is presented or when a presented credential is invalid.
+ */
+export function createApiAuthMiddleware(options: {
+  verifyIdToken?: IdTokenVerifier;
+  identityService?: TrustedIdentityService;
+  workspaceSessions?: WorkspaceSessionManager;
+  allowLocalPreviewSession?: () => boolean;
+} = {}) {
+  const verifyIdToken = options.verifyIdToken ?? ((token: string) => adminAuth.verifyIdToken(token));
+  const allowPreview = options.allowLocalPreviewSession ?? (() => false);
+
+  return async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    const authHeader = req.headers.authorization;
+    if (authHeader) {
+      const token = extractBearerToken(authHeader);
+      if (!token) {
+        res.status(401).json({ error: 'Invalid Authorization header format.', code: 'INVALID_AUTH_HEADER' });
+        return;
+      }
+      try {
+        const decoded = await verifyIdToken(token);
+        const principal = mapDecodedTokenToPrincipal(decoded);
+        req.firebaseUser = principal;
+        req.apiAuth = { kind: 'firebase', firebaseUser: principal };
+        next();
+        return;
+      } catch {
+        res.status(401).json({ error: 'Authentication token is invalid or expired. Please sign in again.', code: 'INVALID_TOKEN' });
+        return;
+      }
+    }
+
+    const oidcCookieToken = extractSessionTokenFromCookieHeader(req.headers.cookie);
+    if (oidcCookieToken && options.identityService) {
+      try {
+        const principal = options.identityService.verifySessionToken(oidcCookieToken);
+        req.oidcPrincipal = principal;
+        req.apiAuth = { kind: 'oidc', oidcPrincipal: principal };
+        next();
+        return;
+      } catch {
+        res.status(401).json({ error: 'Workspace session cookie is invalid or expired.', code: 'SESSION_INVALID' });
+        return;
+      }
+    }
+
+    const rawWorkspaceSession = req.headers[WORKSPACE_SESSION_HEADER];
+    const workspaceToken = Array.isArray(rawWorkspaceSession) ? rawWorkspaceSession[0] : rawWorkspaceSession;
+    if (workspaceToken && options.workspaceSessions && allowPreview()) {
+      const verifiedSession = options.workspaceSessions.verifySession(workspaceToken);
+      if (verifiedSession) {
+        req.workspaceSession = verifiedSession;
+        req.apiAuth = { kind: 'local_preview', workspaceSession: verifiedSession };
+        next();
+        return;
+      }
+      res.status(401).json({
+        error: 'Workspace session token is invalid or expired. Refresh the session and retry.',
+        code: 'INVALID_SESSION',
+      });
+      return;
+    }
+
+    res.status(401).json({
+      error: 'Authentication required. Sign in or establish a workspace session to perform this action.',
+      code: 'AUTHENTICATION_REQUIRED',
+    });
+  };
+}
+
 const defaultAuthMiddleware = createAuthMiddleware();
 export const verifyOptionalAuth = defaultAuthMiddleware.verifyOptionalAuth;
 export const requireAuth = defaultAuthMiddleware.requireAuth;
 
 /**
- * Validates that state-changing browser requests originate from the same host
- * (or configured APP_URL), protecting against cross-site request forgery.
+ * Validates that state-changing requests originate from the same host
+ * (or configured APP_URL), and rejects state-changing requests that omit `Origin`
+ * unless the socket peer is strictly loopback.
  */
 export function verifySameOrigin(req: Request, res: Response, next: NextFunction): void {
   const method = req.method.toUpperCase();
@@ -115,7 +215,14 @@ export function verifySameOrigin(req: Request, res: Response, next: NextFunction
 
   const origin = req.headers.origin;
   if (!origin) {
-    next();
+    if (isLoopbackRequest(req)) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      error: 'State-changing request without Origin header rejected from non-loopback address.',
+      code: 'MISSING_ORIGIN',
+    });
     return;
   }
 

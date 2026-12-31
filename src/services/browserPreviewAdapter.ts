@@ -10,7 +10,7 @@ import {
   savePreviewStateToStorage,
   type StorageLike,
 } from '../utils/previewPersistence';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch, getFreshAuthBearerHeader } from '../lib/firebase.ts';
 import { GITHUB_UPDATE_REPO, isAllowedUpdateReleaseUrl } from '../../shared/updateConfig';
 import type {
   ActivityLogEntry,
@@ -2175,31 +2175,109 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
 
   // --- Multi-Agent Team Collaboration (Persistent SQLite Express Hub API) ---
 
-  private async requestTeamApi<T>(url: string, init?: RequestInit): Promise<T> {
+  private workspaceSessionToken: string | null = null;
+  private workspaceSessionPromise: Promise<string | null> | null = null;
+
+  private async ensureWorkspaceSessionToken(forceRefresh = false): Promise<string | null> {
+    if (!forceRefresh && this.workspaceSessionToken) {
+      return this.workspaceSessionToken;
+    }
+    if (forceRefresh) {
+      this.workspaceSessionToken = null;
+    }
+    if (this.workspaceSessionPromise) {
+      return this.workspaceSessionPromise;
+    }
+    this.workspaceSessionPromise = (async () => {
+      try {
+        const res = await fetch('/api/auth/workspace-session', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (!res.ok) return null;
+        const data = (await res.json().catch(() => ({}))) as { sessionToken?: string };
+        if (typeof data.sessionToken === 'string' && data.sessionToken.trim()) {
+          this.workspaceSessionToken = data.sessionToken.trim();
+          return this.workspaceSessionToken;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        this.workspaceSessionPromise = null;
+      }
+    })();
+    return this.workspaceSessionPromise;
+  }
+
+  private async buildApiAuthHeaders(method?: string, forceRefreshSession = false): Promise<Record<string, string>> {
+    const headers: Record<string, string> = {};
+    const bearer = await getFreshAuthBearerHeader().catch(() => ({}) as Record<string, string>);
+    if (bearer.Authorization) {
+      headers['Authorization'] = bearer.Authorization;
+      return headers;
+    }
+    const normalizedMethod = (method || 'GET').toUpperCase();
+    if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
+      const sessionToken = await this.ensureWorkspaceSessionToken(forceRefreshSession);
+      if (sessionToken) {
+        headers['X-Workspace-Session'] = sessionToken;
+      }
+    }
+    return headers;
+  }
+
+  private async requestTeamApi<T>(url: string, init?: RequestInit, retried = false): Promise<T> {
+    const authHeaders = await this.buildApiAuthHeaders(init?.method, retried);
     const res = await fetch(url, {
       ...init,
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
+        ...authHeaders,
         ...(init?.headers ?? {}),
       },
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (res.status === 401 && !retried && (data.code === 'INVALID_SESSION' || data.code === 'AUTHENTICATION_REQUIRED')) {
+      const refreshed = await this.ensureWorkspaceSessionToken(true);
+      if (refreshed) {
+        return this.requestTeamApi<T>(url, init, true);
+      }
+    }
     if (!res.ok) {
-      throw new Error(data.error || `Team hub request failed (${res.status})`);
+      const err = new Error(data.error || `Team hub request failed (${res.status})`) as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = data.code;
+      throw err;
     }
     return data as T;
   }
 
   public async getTeamWorkspace(projectId: string): Promise<TeamWorkspaceSnapshot> {
-    const project = this.stores.get(projectId)?.project;
-    const params = new URLSearchParams();
-    if (project?.name) params.set('projectName', project.name);
-    if (project?.engineType) params.set('engineType', project.engineType);
-    if (project?.gitBranch) params.set('defaultBranch', project.gitBranch);
-    const qs = params.toString();
-    return this.requestTeamApi<TeamWorkspaceSnapshot>(
-      `/api/team/workspace/${encodeURIComponent(projectId)}${qs ? `?${qs}` : ''}`,
-    );
+    const encodedId = encodeURIComponent(projectId);
+    try {
+      return await this.requestTeamApi<TeamWorkspaceSnapshot>(`/api/team/workspace/${encodedId}`);
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const code = (err as { code?: string })?.code;
+      if (status !== 404 && code !== 'TEAM_WORKSPACE_NOT_INITIALIZED') {
+        throw err;
+      }
+      const project = this.stores.get(projectId)?.project;
+      return this.requestTeamApi<TeamWorkspaceSnapshot>(`/api/team/workspace/${encodedId}/init`, {
+        method: 'POST',
+        body: JSON.stringify({
+          projectName: project?.name,
+          engineType: project?.engineType,
+          defaultBranch: project?.gitBranch,
+        }),
+      });
+    }
   }
 
   public async createTeam(input: CreateTeamInput): Promise<TeamWorkspaceSnapshot> {
@@ -3124,16 +3202,10 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
     workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
   }> {
-    const res = await authFetch('/api/team/shared-mind/entries', {
+    return this.requestTeamApi('/api/team/shared-mind/entries', {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to submit Shared Project Mind entry.');
-    return data as {
-      entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
-      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
-    };
   }
 
   public async verifySharedMindEntry(
@@ -3142,16 +3214,10 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
     workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
   }> {
-    const res = await authFetch('/api/team/shared-mind/entries/verify', {
+    return this.requestTeamApi('/api/team/shared-mind/entries/verify', {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to verify Shared Project Mind entry.');
-    return data as {
-      entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
-      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
-    };
   }
 
   public async updateSharedMindEntry(
@@ -3162,18 +3228,10 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord | null;
     workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
   }> {
-    const res = await authFetch('/api/team/shared-mind/entries/update', {
+    return this.requestTeamApi('/api/team/shared-mind/entries/update', {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to update Shared Project Mind entry.');
-    return data as {
-      conflicted: boolean;
-      entry: import('../../shared/identityAndMindTypes').SharedMindEntry;
-      conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord | null;
-      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
-    };
   }
 
   public async resolveSharedMindConflict(
@@ -3182,16 +3240,10 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord;
     workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
   }> {
-    const res = await authFetch('/api/team/shared-mind/conflicts/resolve', {
+    return this.requestTeamApi('/api/team/shared-mind/conflicts/resolve', {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to resolve Shared Project Mind conflict.');
-    return data as {
-      conflict: import('../../shared/identityAndMindTypes').SharedMindConflictRecord;
-      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
-    };
   }
 
   public async runSharedMindEodSync(
@@ -3200,28 +3252,19 @@ export class BrowserPreviewWorkspaceAdapter implements WorkspaceBridgeApi {
     checkpoint: import('../../shared/identityAndMindTypes').SharedMindCheckpointRecord;
     workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
   }> {
-    const res = await authFetch('/api/team/shared-mind/eod-sync', {
+    return this.requestTeamApi('/api/team/shared-mind/eod-sync', {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to create End-of-Day handoff checkpoint.');
-    return data as {
-      checkpoint: import('../../shared/identityAndMindTypes').SharedMindCheckpointRecord;
-      workspace: import('../../shared/identityAndMindTypes').SharedMindWorkspaceSnapshot;
-    };
   }
 
   public async retrieveSharedMindContext(
     input: Parameters<import('../../shared/types').WorkspaceBridgeApi['retrieveSharedMindContext']>[0],
   ): Promise<import('../../shared/identityAndMindTypes').SharedMindRetrievedContext> {
-    const res = await authFetch('/api/team/shared-mind/retrieve', {
+    return this.requestTeamApi('/api/team/shared-mind/retrieve', {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((data as { error?: string }).error || 'Failed to retrieve Shared Project Mind context.');
-    return data as import('../../shared/identityAndMindTypes').SharedMindRetrievedContext;
   }
 
   private resolveProjectIdForTask(taskId: string): string | null {

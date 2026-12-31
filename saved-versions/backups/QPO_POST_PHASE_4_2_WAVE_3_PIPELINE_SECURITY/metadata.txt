@@ -1,7 +1,0 @@
-checkpoint=QPO_POST_PHASE_4_2_WAVE_3_PIPELINE_SECURITY
-created_at=2026-12-29T10:00:08.392Z
-files=233
-snapshot_sha256=a7d049c0d97cae5c337b9de3160d9e8be06985050934482bfb4195d8c34812be
-manifest_sha256=d8e6b1723eed7bae781d0469649827b7e8d3031c12af4a3f6da3ef6f57d1a413
-restore_verified=true
-note=Phase 4.2 Wave 3 (Pipeline 0.8.0+, OS localhost verifier, auth & Agent Skill consent, hardened create_project profiles & targetPath)

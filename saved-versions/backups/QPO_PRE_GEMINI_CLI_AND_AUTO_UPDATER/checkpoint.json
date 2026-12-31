@@ -1,9 +1,0 @@
-{
-  "checkpoint": "QPO_PRE_GEMINI_CLI_AND_AUTO_UPDATER",
-  "createdAt": "2026-12-28T10:52:01.397Z",
-  "fileCount": 176,
-  "restoredVerified": 176,
-  "tarSize": 1260170,
-  "tarSha256": "cab8798b0826948f1c35272b23c35eaa50c6bac6cd7f1e9cb29c75785d545685",
-  "manifestSha256": "845002f68983f95aabc8f98dbed6c860be494636254d53cc1599ea114de849c5"
-}

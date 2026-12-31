@@ -1,6 +1,0 @@
-checkpoint=QPO_POST_BEGINNER_HELP
-commit=957a49abee956a04de2f00444c0cd1196c253fbf
-files=387
-snapshot_sha256=122f370da0510a91d089be29e151fe50441d54446fefc7655a2c82db2028972f
-manifest_sha256=83579d4ebe1aea779a9305f747b56d57ce45e17813cc8e36aa9ef1fe1a12c067
-restore_verified=true

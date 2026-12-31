@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { APP_VERSION, APP_VERSION_TAG } from '../shared/workspaceCapabilities';
+import { SQLITE_MIGRATION_RANGE_LABEL } from '../shared/migrationRegistry';
 import { GUIDE_SECTIONS, GUIDE_VERSION } from '../src/components/HelpDocumentationWorkspace';
 
 const USER_GUIDE_PATH = path.resolve(process.cwd(), 'docs/USER_GUIDE.md');
@@ -16,7 +17,7 @@ test('Help Completeness 1: Authoritative version parity across app, in-app Help,
   assert.doesNotMatch(md, /v1\.8\.0/);
 });
 
-test('Help Completeness 2: All operational chapters (A..O), tutorials (1..14), glossary, and troubleshooting exist in exact order', () => {
+test('Help Completeness 2: All operational chapters (A..O), tutorials (1..15), glossary, and troubleshooting exist in exact order', () => {
   const chapters = GUIDE_SECTIONS.filter((s) => s.category === 'chapters').map((s) => s.id);
   assert.deepEqual(chapters, [
     'chapter-a',
@@ -52,6 +53,7 @@ test('Help Completeness 2: All operational chapters (A..O), tutorials (1..14), g
     'tutorial-12',
     'tutorial-13',
     'tutorial-14',
+    'tutorial-15',
   ]);
 
   const referenceIds = GUIDE_SECTIONS.filter((s) => s.category === 'reference').map((s) => s.id);
@@ -157,7 +159,7 @@ test('Help Completeness 5: Every major workspace section, modal, glossary, and t
     /Token Benchmark/i,
     /Native Unity CLI/i,
     /Confirm Destructive Action/i,
-    /Migrations 001–012/,
+    new RegExp(SQLITE_MIGRATION_RANGE_LABEL),
     /Glossary/i,
     /Troubleshooting/i,
   ];
@@ -166,6 +168,8 @@ test('Help Completeness 5: Every major workspace section, modal, glossary, and t
     assert.match(allInApp, pattern, `In-app HelpDocumentationWorkspace must cover ${pattern}`);
     assert.match(md, pattern, `docs/USER_GUIDE.md must cover ${pattern}`);
   }
+  assert.doesNotMatch(allInApp, /Migrations 001–012/, 'In-app Help must not retain stale Migrations 001–012 text');
+  assert.doesNotMatch(md, /Migrations 001–012/, 'docs/USER_GUIDE.md must not retain stale Migrations 001–012 text');
 });
 
 test('Help Completeness 6: Truthfulness guard — planned/deferred features are never labeled Available', () => {
@@ -176,10 +180,12 @@ test('Help Completeness 6: Truthfulness guard — planned/deferred features are 
   const roadmapText = JSON.stringify(roadmap);
   assert.match(roadmapText, /VFX & Environment/i);
   assert.match(roadmapText, /Suite D.*Blender/i);
-  assert.match(roadmapText, /Auto-Updater/i);
+  assert.match(roadmapText, /Desktop Auto-Updater Signed Production Releases/i);
+  assert.match(roadmapText, /Unsigned QA Build/i);
 
   const md = fs.readFileSync(USER_GUIDE_PATH, 'utf-8');
   assert.match(md, /VFX & Environment Animation.*Planned \/ Not yet implemented/i);
-  assert.match(md, /Production Desktop Auto-Updater.*Planned \/ Not yet implemented/i);
+  assert.match(md, /Desktop Auto-Updater \(Windows 11\).*Available with limitations/i);
+  assert.match(md, /Unsigned QA Build/i);
   assert.match(md, /Suite D.*Blender.*Deferred/i);
 });
