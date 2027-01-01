@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
@@ -118,6 +119,58 @@ const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
 const PACKAGE_FILENAME = 'GameDev-AI-Workspace-Windows11.zip';
 
+function isCloudRunProductionEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (
+    env.NODE_ENV !== 'development' &&
+    Boolean(env['K_SERVICE']?.trim() || env['K_REVISION']?.trim() || env['K_CONFIGURATION']?.trim())
+  );
+}
+
+function isDirectoryWritable(dirPath: string): boolean {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+    fs.accessSync(dirPath, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isFileWritableIfExists(filePath: string): boolean {
+  if (!fs.existsSync(filePath)) return true;
+  try {
+    fs.accessSync(filePath, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveDefaultDataDir(rootDir: string): string {
+  const explicitDir = process.env['GAMEDEV_DATA_DIR']?.trim();
+  if (explicitDir && isDirectoryWritable(explicitDir)) {
+    return explicitDir;
+  }
+  if (isCloudRunProductionEnv()) {
+    const cloudRunDir = path.join(os.tmpdir(), 'gamedev-ai-workspace-data');
+    fs.mkdirSync(cloudRunDir, { recursive: true });
+    return cloudRunDir;
+  }
+  const preferredDir = path.join(rootDir, '.data');
+  const preferredDb = path.join(preferredDir, 'gamedev-team-hub.sqlite');
+  if (
+    isDirectoryWritable(preferredDir) &&
+    isFileWritableIfExists(preferredDb) &&
+    isFileWritableIfExists(`${preferredDb}-wal`) &&
+    isFileWritableIfExists(`${preferredDb}-shm`)
+  ) {
+    return preferredDir;
+  }
+  const fallbackDir = path.join(os.tmpdir(), 'gamedev-ai-workspace-data');
+  fs.mkdirSync(fallbackDir, { recursive: true });
+  return fallbackDir;
+}
+
 function sendWindowsZip(_req: express.Request, res: express.Response) {
   try {
     const { buffer } = createWindowsPackageZipBuffer(ROOT_DIR);
@@ -196,7 +249,11 @@ export async function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}
   app.use('/api', verifySameOrigin);
 
   // Persistent SQLite Team, Deterministic Execution, Art Direction, Animation Studio & Token Benchmark Hub (Migrations 001–013)
-  const teamDbPath = options.dbPath ?? path.join(ROOT_DIR, '.data', 'gamedev-team-hub.sqlite');
+  const defaultDataDir =
+    options.dbPath && options.storageBaseDir && options.virtualUnityBaseDir
+      ? path.join(ROOT_DIR, '.data')
+      : resolveDefaultDataDir(ROOT_DIR);
+  const teamDbPath = options.dbPath ?? path.join(defaultDataDir, 'gamedev-team-hub.sqlite');
   const migrationsDir = path.join(ROOT_DIR, 'backend', 'database', 'migrations');
   const teamDb = new WorkspaceDatabase(teamDbPath, migrationsDir);
   const recoveryService = new RecoveryService(teamDb);
@@ -209,8 +266,8 @@ export async function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}
   const artDirectionService = new ArtDirectionService({ db: teamDb, teamService });
   const animationStudioService = new AnimationStudioService({
     db: teamDb,
-    storageBaseDir: options.storageBaseDir ?? path.join(ROOT_DIR, '.data', 'animation-artifacts'),
-    virtualUnityBaseDir: options.virtualUnityBaseDir ?? path.join(ROOT_DIR, '.data', 'virtual-unity-projects'),
+    storageBaseDir: options.storageBaseDir ?? path.join(defaultDataDir, 'animation-artifacts'),
+    virtualUnityBaseDir: options.virtualUnityBaseDir ?? path.join(defaultDataDir, 'virtual-unity-projects'),
     recoveryService,
   });
   const providerRegistry = new ExecutionProviderRegistry();
@@ -1971,15 +2028,21 @@ export async function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}
   });
 
   if (!options.skipStaticAndVite) {
-    if (process.env.NODE_ENV !== 'production') {
+    const distDir = path.join(ROOT_DIR, 'dist');
+    const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));
+    const useStaticDist = process.env.NODE_ENV === 'production' || (hasBuiltDist && isCloudRunProductionEnv());
+
+    if (!useStaticDist) {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: process.env.DISABLE_HMR === 'true' ? false : { host: '127.0.0.1' },
+        },
         appType: 'spa',
       });
       app.use(vite.middlewares);
     } else {
-      const distDir = path.join(ROOT_DIR, 'dist');
       app.use(express.static(distDir));
       app.get('*', (req, res, next) => {
         if (req.path.startsWith('/api/')) return next();
@@ -2010,9 +2073,24 @@ export async function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}
 
 async function startServer() {
   const { app, close } = await createWorkspaceApp();
+  const port = Number(process.env.PORT) || PORT;
   const bindHost = resolveServerBindHost(process.env);
-  const server = app.listen(PORT, bindHost, () => {
-    console.log(`GameDev AI Workspace server listening on http://${bindHost}:${PORT}`);
+  const server = app.listen(port, bindHost, () => {
+    console.log(`GameDev AI Workspace server listening on http://${bindHost}:${port}`);
+  });
+
+  let retriedFallbackHost = false;
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (!retriedFallbackHost && err.code === 'EADDRNOTAVAIL' && bindHost !== '0.0.0.0') {
+      retriedFallbackHost = true;
+      console.warn(
+        `[server] Address ${bindHost}:${port} not available (EADDRNOTAVAIL); retrying on 0.0.0.0:${port}`,
+      );
+      server.listen(port, '0.0.0.0');
+      return;
+    }
+    console.error('HTTP server listen error:', err);
+    process.exit(1);
   });
 
   const shutdown = () => {
