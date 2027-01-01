@@ -41,7 +41,6 @@ const FORBIDDEN_SEGMENTS = new Set([
   '.git',
   'dist',
   'dist-electron',
-  'dist-server',
   'release',
   'public',
   '.playwright-cli',
@@ -200,11 +199,7 @@ export function createWindowsPackageZipBuffer(rootDir = process.cwd()) {
 
 // When invoked directly via `node scripts/build-windows-zip.mjs`, write static asset to public/downloads/
 const currentFile = fileURLToPath(import.meta.url);
-if (
-  process.argv[1] &&
-  path.basename(process.argv[1]) === 'build-windows-zip.mjs' &&
-  path.resolve(process.argv[1]) === path.resolve(currentFile)
-) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(currentFile)) {
   const rootDir = path.resolve(path.dirname(currentFile), '..');
   const outDir = path.join(rootDir, 'public', 'downloads');
   fs.mkdirSync(outDir, { recursive: true });

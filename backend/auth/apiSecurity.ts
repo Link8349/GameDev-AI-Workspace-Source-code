@@ -57,9 +57,7 @@ export type ServerApiAuthContext =
 export function resolveServerBindHost(env: NodeJS.ProcessEnv = process.env): string {
   const explicitHost = env['HOST']?.trim();
   if (explicitHost) return explicitHost;
-  if (env['K_SERVICE']?.trim() || env['K_REVISION']?.trim() || env['K_CONFIGURATION']?.trim()) {
-    return '0.0.0.0';
-  }
+  if (env['K_SERVICE']?.trim()) return '0.0.0.0';
   return '127.0.0.1';
 }
 
